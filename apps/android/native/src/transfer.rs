@@ -10,21 +10,36 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
-mod archive;
+pub(super) mod archive;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Transfer {
-    Export { cursor: String },
-    Restore { cursor: String },
+    Export {
+        cursor: String,
+    },
+    ExportPreview {
+        pending: Value,
+        retired: Value,
+        acknowledged: Value,
+    },
+    Restore {
+        cursor: String,
+    },
     Upgrade {},
-    Previous { cursor: String },
+    Previous {
+        cursor: String,
+    },
     Resume {},
-    Activate { token: Id },
-    Pending { change: String },
+    Activate {
+        token: Id,
+    },
+    Pending {
+        change: String,
+    },
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 enum Slot {
     Initial,
     Copy(Id),
@@ -38,7 +53,7 @@ impl Slot {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Selection {
     current: Slot,
@@ -46,7 +61,7 @@ pub(super) struct Selection {
     activated: Id,
 }
 
-fn write_record(path: &Path, record: &impl Serialize) -> Result<()> {
+pub(super) fn write_record(path: &Path, record: &impl Serialize) -> Result<()> {
     let parent = path.parent().context("missing private directory")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     temp.write_all(&serde_json::to_vec(record)?)?;
@@ -60,8 +75,14 @@ pub(super) fn selection(base: &Path) -> Result<Selection> {
     let path = base.with_added_extension("selected");
     match fs::symlink_metadata(&path) {
         Ok(meta) => {
-            ensure!(meta.is_file(), "bad private selection");
-            Ok(serde_json::from_reader(File::open(path)?)?)
+            ensure!(
+                meta.is_file() && meta.len() <= 1024 * 1024,
+                "bad private selection"
+            );
+            let selected: Selection = serde_json::from_reader(File::open(path)?)?;
+            ensure!(!selected.activated.is_nil(), "missing activation");
+            selected.validate()?;
+            Ok(selected)
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Selection {
             current: Slot::Initial,
@@ -72,6 +93,21 @@ pub(super) fn selection(base: &Path) -> Result<Selection> {
     }
 }
 impl Selection {
+    pub(super) fn validate(&self) -> Result<()> {
+        use std::collections::HashSet;
+        let mut seen = HashSet::new();
+        for slot in self.history.iter().chain([&self.current]) {
+            ensure!(
+                !matches!(slot, Slot::Copy(id) if id.is_nil()) && seen.insert(slot),
+                "invalid selection"
+            );
+        }
+        ensure!(
+            !self.activated.is_nil() || (self.current == Slot::Initial && self.history.is_empty()),
+            "inactive copy"
+        );
+        Ok(())
+    }
     pub(super) fn root(&self, base: &Path) -> Result<PathBuf> {
         let path = self.current.path(base);
         ensure!(!path.is_symlink(), "invalid root");
@@ -155,33 +191,19 @@ pub(super) fn run(base: &Path, operation: Transfer) -> Result<String> {
             let digest = archive::export(&db, &out)?;
             return Ok(json!({"ok":true,"sha256":digest,"count":db.current()?.items().count(),"target":db.head()}).to_string());
         }
-        Transfer::Pending { change } => {
-            // Only a previously issued Android request on the same logical root
-            // in a retired epoch may be reconciled this way. Never replay it.
-            let db = Workspace::open(&root)?;
-            let command: Input = serde_json::from_str(&change)?;
-            let pending = command
-                .request()
-                .ok()
-                .flatten()
-                .context("expected pending change")?;
-            ensure!(
-                pending.base.root == db.head().root && pending.base.epoch != db.head().epoch,
-                "not a pending migration"
-            );
-            let old = db.receipt(pending.request_id)?;
-            if let Some(r) = &old {
-                ensure!(
-                    r.cursor.root == pending.base.root
-                        && r.cursor.epoch == pending.base.epoch
-                        && r.actor.as_ref().is_some_and(|a| a.input == "android"),
-                    "different receipt"
-                );
-            }
+        Transfer::ExportPreview {
+            pending,
+            retired,
+            acknowledged,
+        } => {
             return Ok(
-                json!({"ok":true,"receipt":old.is_some(),"request_id":pending.request_id})
-                    .to_string(),
+                super::handoff::export_preview(base, pending, retired, acknowledged)?.to_string(),
             );
+        }
+        Transfer::Pending { change } => {
+            let db = Workspace::open(&root)?;
+            let (request_id, found) = reconcile(&db, &change)?;
+            return Ok(json!({"ok":true,"receipt":found,"request_id":request_id}).to_string());
         }
         Transfer::Resume {} => return Ok(Preview::checked(base, &selected)?.view().to_string()),
         Transfer::Activate { token } => {
@@ -248,4 +270,28 @@ pub(super) fn run(base: &Path, operation: Transfer) -> Result<String> {
         File::open(parent)?.sync_all()?;
     }
     Ok(preview.view().to_string())
+}
+
+/// Match the entire original Android intent, even after an epoch change.
+/// Never send a Daily command: a missing receipt must stay missing.
+pub(super) fn reconcile(db: &Workspace, change: &str) -> Result<(Id, bool)> {
+    let input: Input = serde_json::from_str(change)?;
+    let request = input
+        .request()
+        .ok()
+        .flatten()
+        .context("expected pending change")?;
+    let receipt = db.receipt_for(&request)?;
+    if let Some(r) = &receipt {
+        ensure!(
+            r.request_id == request.request_id
+                && r.cursor.root == request.base.root
+                && r.cursor.epoch == request.base.epoch
+                && r.actor.as_ref().is_some_and(|a| a.input == "android"
+                    && a.session.is_none()
+                    && a.scope == request.base.root),
+            "different receipt"
+        );
+    }
+    Ok((request.request_id, receipt.is_some()))
 }

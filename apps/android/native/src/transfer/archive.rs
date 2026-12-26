@@ -11,7 +11,11 @@ use std::{
 const LIMIT: u64 = 256 * 1024 * 1024;
 const ENTRIES: usize = 8192;
 
-fn unpack(file: &mut File, dir: &Path) -> Result<String> {
+const HANDOFF: &str = "android-handoff.json";
+const MAX_RECORD: u64 = 4 * 1024 * 1024;
+
+fn unpack(file: &mut File, dir: &Path) -> Result<(String, Option<Vec<u8>>)> {
+    let mut note = None;
     let len = file.metadata()?.len();
     ensure!(
         (1536..=LIMIT).contains(&len) && len.is_multiple_of(512),
@@ -38,6 +42,19 @@ fn unpack(file: &mut File, dir: &Path) -> Result<String> {
                 && name.components().all(|c| matches!(c, Component::Normal(_))),
             "invalid path"
         );
+        if name == Path::new(HANDOFF) {
+            ensure!(
+                n == 0
+                    && entry.header().entry_type() == tar::EntryType::Regular
+                    && entry.size() <= MAX_RECORD,
+                "invalid handoff"
+            );
+            let mut bytes = vec![];
+            entry.read_to_end(&mut bytes)?;
+            ensure!(bytes.len() as u64 == entry.size(), "truncated handoff");
+            note = Some(bytes);
+            continue;
+        }
         let first = name
             .iter()
             .next()
@@ -81,18 +98,33 @@ fn unpack(file: &mut File, dir: &Path) -> Result<String> {
         tail == [0; 512] && file.stream_position()? == len,
         "invalid archive trailer"
     );
-    Ok(hex::encode(digest.finalize()))
+    Ok((hex::encode(digest.finalize()), note))
 }
 pub(super) fn import(input: &Path, path: &Path) -> Result<String> {
+    let (digest, note, _) = restore(input, path, false)?;
+    ensure!(note.is_none(), "unexpected handoff");
+    Ok(digest)
+}
+
+pub(crate) fn restore(
+    input: &Path,
+    path: &Path,
+    bundle: bool,
+) -> Result<(String, Option<Vec<u8>>, Cursor)> {
     ensure!(input.symlink_metadata()?.is_file(), "invalid file");
     let scratch = tempfile::Builder::new()
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .tempdir_in(path.parent().context("missing parent")?)?;
-    let sha = unpack(&mut File::open(input)?, scratch.path())?;
-    Workspace::restore(scratch.path(), path)?;
-    Ok(sha)
+    let (sha, note) = unpack(&mut File::open(input)?, scratch.path())?;
+    ensure!(note.is_some() == bundle, "different archive kind");
+    let original = Workspace::restore(scratch.path(), path)?.snapshot.cursor;
+    Ok((sha, note, original))
 }
 pub(super) fn export(db: &Workspace, out: &Path) -> Result<String> {
+    export_with(db, out, None)
+}
+
+pub(crate) fn export_with(db: &Workspace, out: &Path, note: Option<&[u8]>) -> Result<String> {
     let parent = out.parent().context("missing parent")?;
     let dir = tempfile::tempdir_in(parent)?;
     let backup = dir.path().join("backup");
@@ -101,12 +133,21 @@ pub(super) fn export(db: &Workspace, out: &Path) -> Result<String> {
     {
         let mut tar = tar::Builder::new(file.as_file_mut());
         tar.follow_symlinks(false);
+        if let Some(bytes) = note {
+            ensure!(bytes.len() as u64 <= MAX_RECORD, "handoff too large");
+            let mut header = tar::Header::new_ustar();
+            header.set_mode(0o600);
+            header.set_size(bytes.len() as u64);
+            header.set_cksum();
+            tar.append_data(&mut header, HANDOFF, bytes)?;
+        }
         tar.append_dir_all("", &backup)?;
         tar.finish()?;
     }
     let check = dir.path().join("extracted");
     fs::DirBuilder::new().mode(0o700).create(&check)?;
-    let sha = unpack(file.as_file_mut(), &check)?;
+    let (sha, read_back) = unpack(file.as_file_mut(), &check)?;
+    ensure!(read_back.as_deref() == note, "handoff verification failed");
     let restored = Workspace::restore(&check, &dir.path().join("verified"))?;
     ensure!(snapshot == restored.snapshot, "backup verification failed");
     file.as_file().sync_all()?;

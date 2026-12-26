@@ -1,0 +1,587 @@
+//! First launch of the shared workbench. A file selected through SAF and an
+//! inherited private root both lead to the same offline review. A durable
+//! approval precedes the only publication point, a no-replace directory rename.
+use super::{
+    Cursor, Id, Workspace,
+    transfer::{Selection, archive, reconcile, selection, write_record},
+};
+use anyhow::{Context, Result, ensure};
+use mcbtodo_platform::{
+    WorkspacePaths,
+    private_file::{metadata_if_present, open_private_file, read_private_file},
+    workspace::manifest::{requires_upgrade, workspace_id},
+};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    path::{Path, PathBuf},
+};
+
+const JOURNAL: &str = "android-handoff.json";
+const INPUT: &str = "workspace.in.tar";
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Operation {
+    Prepare {
+        pending: Value,
+        #[serde(default)]
+        has_history: bool,
+    },
+    Import {
+        pending: Value,
+        #[serde(default)]
+        has_history: bool,
+    },
+    Confirm {
+        token: Id,
+        pending: Value,
+        #[serde(default)]
+        has_history: bool,
+    },
+    Cancel {
+        token: Id,
+    },
+    Review {},
+    ExportLab {},
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum Package {
+    Native,
+    Preview,
+    Lab,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decisions {
+    pending: Option<String>,
+    retired: Option<String>,
+    acknowledged: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Source {
+    package: Package,
+    selection: Option<Selection>,
+    cursor: Cursor,
+    decisions: Decisions,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    version: u8,
+    snapshot: Cursor,
+    source: Source,
+    sha256: String,
+}
+
+fn digest(data: &[u8]) -> String {
+    hex::encode(Sha256::digest(data))
+}
+
+impl Envelope {
+    fn checksum(&self) -> Result<String> {
+        Ok(digest(&serde_json::to_vec(&(
+            self.version,
+            &self.snapshot,
+            &self.source,
+        ))?))
+    }
+
+    fn verified(self, snapshot: &Cursor) -> Result<Source> {
+        ensure!(
+            self.version == 1
+                && self.snapshot == *snapshot
+                && self.source.cursor.root == snapshot.root
+                && self.sha256 == self.checksum()?,
+            "invalid handoff metadata"
+        );
+        match (self.source.package, &self.source.selection) {
+            (Package::Preview, Some(selected)) => selected.validate()?,
+            (Package::Lab, None) => {
+                let d = &self.source.decisions;
+                ensure!(
+                    d.pending.is_none() && d.retired.is_none() && d.acknowledged.is_none(),
+                    "unexpected native decisions"
+                );
+            }
+            _ => anyhow::bail!("unrecognized source"),
+        }
+        Ok(self.source)
+    }
+}
+
+// An old SQLite root must never be opened directly. Core upgrade already
+// restores an independent epoch. Current roots take the normal backup route.
+fn copy_root(root: &Path, dest: &Path) -> Result<Cursor> {
+    ensure!(root.symlink_metadata()?.is_dir(), "invalid source");
+    if requires_upgrade(root)? {
+        return Ok(Workspace::upgrade(root, dest)?.source);
+    }
+    let scratch = tempfile::tempdir_in(dest.parent().context("missing parent")?)?;
+    let backup = scratch.path().join("backup");
+    let info = Workspace::backup_root(root, &backup)?;
+    ensure!(
+        Workspace::restore(&backup, dest)?.snapshot == info,
+        "backup changed"
+    );
+    Ok(info.cursor)
+}
+
+fn export(
+    root: &Path,
+    out: &Path,
+    package: Package,
+    selected: Option<Selection>,
+    decisions: Decisions,
+) -> Result<Value> {
+    let scratch = tempfile::tempdir_in(out.parent().context("missing parent")?)?;
+    ensure!(root.symlink_metadata()?.is_dir(), "invalid source");
+    let (cursor, db) = if requires_upgrade(root)? {
+        let upgraded = scratch.path().join("upgraded");
+        let cursor = Workspace::upgrade(root, &upgraded)?.source;
+        (cursor, Workspace::open(&upgraded)?)
+    } else {
+        let db = Workspace::open(root)?;
+        (db.head().clone(), db)
+    };
+    let mut note = Envelope {
+        version: 1,
+        snapshot: db.head().clone(),
+        sha256: String::new(),
+        source: Source {
+            package,
+            selection: selected,
+            cursor,
+            decisions,
+        },
+    };
+    note.sha256 = note.checksum()?;
+    let sha256 = archive::export_with(&db, out, Some(&serde_json::to_vec(&note)?))?;
+    Ok(json!({"ok":true, "count":db.current()?.items().count(), "sha256":sha256}))
+}
+
+pub(super) fn export_preview(
+    base: &Path,
+    pending: Value,
+    retired: Value,
+    acknowledged: Value,
+) -> Result<Value> {
+    let selected = selection(base)?;
+    let decisions = Decisions {
+        pending: serde_json::from_value(pending)?,
+        retired: serde_json::from_value(retired)?,
+        acknowledged: serde_json::from_value(acknowledged)?,
+    };
+    export(
+        &selected.root(base)?,
+        &base.with_added_extension("out.tar"),
+        Package::Preview,
+        Some(selected),
+        decisions,
+    )
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Receipt {
+    None,
+    Matched(Id),
+    Missing(Id),
+    Unverified,
+}
+
+impl Receipt {
+    fn lookup(db: &Workspace, pending: Option<&str>) -> Self {
+        let Some(change) = pending else {
+            return Self::None;
+        };
+        match reconcile(db, change) {
+            Ok((id, true)) => Self::Matched(id),
+            Ok((id, false)) => Self::Missing(id),
+            Err(_) => Self::Unverified,
+        }
+    }
+    fn description(&self) -> String {
+        match self {
+            Self::None => "没有待核对请求。".into(),
+            Self::Matched(id) => {
+                format!("请求 {id} 的编号、内容和原工作区世代与回执相符。请勿重复提交。")
+            }
+            Self::Missing(id) => format!("未查到请求 {id} 的回执，结果未知。请先核对任务。"),
+            Self::Unverified => {
+                "无法核对原请求的内容、工作区或回执，结果未知。请保留原数据。".into()
+            }
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    token: Id,
+    source: Source,
+    sha256: Option<String>,
+    target: Cursor,
+    count: usize,
+    receipt: Receipt,
+    approved: bool,
+    // No-op writes can change the durable decision seal without advancing
+    // the business cursor. Observe both before accepting the user's review.
+    source_seal: Option<String>,
+    target_seal: String,
+}
+
+fn confirmation(root: &Path) -> Result<String> {
+    let seal = root.join(".mcb/confirmed");
+    ensure!(seal.symlink_metadata()?.is_file(), "missing confirmation");
+    Ok(digest(&fs::read(seal)?))
+}
+
+impl Record {
+    fn view(&self) -> Value {
+        let from = &self.source.cursor;
+        let label = match self.source.package {
+            Package::Native => "本机旧版",
+            Package::Preview => "原生测试版 .preview",
+            Package::Lab => "实验版 .desktop.lab",
+        };
+        let mut message = format!(
+            "{label}\n工作区 {}\n原世代 {} · 版本 {}\n新世代 {}\n共 {} 项工作。\n\n{}",
+            from.root,
+            from.epoch,
+            from.seq,
+            self.target.epoch,
+            self.count,
+            self.receipt.description()
+        );
+        if let Some(change) = &self.source.decisions.pending {
+            message.push_str(&format!("\n原请求（保留原文，不会重发）\n{change}"));
+        }
+        if let Some(sha) = &self.sha256 {
+            message.push_str(&format!("\n\n请与导出时的 SHA-256 核对\n{sha}"));
+        }
+        if !self.approved {
+            message.push_str("\n\n请核对以上内容。确认后启用副本，原库保留。");
+        }
+        json!({"ok":true,"status":if self.approved {"ready"} else {"review"},
+            "token":self.token,"count":self.count,"source":from,"target":self.target,
+            "imported":self.sha256.is_some(),"sha256":self.sha256, "message":message,
+            "pending":self.source.decisions.pending, "receipt":self.receipt,
+            "selection":self.source.selection})
+    }
+}
+
+struct Install {
+    base: PathBuf,
+    input: PathBuf,
+    data: PathBuf,
+    vault: PathBuf,
+    review: PathBuf,
+}
+
+fn exists(path: &Path) -> Result<bool> {
+    Ok(metadata_if_present(path)?.is_some())
+}
+
+fn publish(source: &Path, target: &Path) -> Result<()> {
+    renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE)?;
+    File::open(target.parent().context("missing destination parent")?)?.sync_all()?;
+    File::open(source.parent().context("missing source parent")?)?.sync_all()?;
+    Ok(())
+}
+
+fn status(label: &str) -> Value {
+    json!({"ok":true,"status":label})
+}
+
+impl Install {
+    fn open(files: &Path) -> Result<Self> {
+        ensure!(
+            files.is_absolute() && files.symlink_metadata()?.is_dir(),
+            "invalid application directory"
+        );
+        let paths = WorkspacePaths::from_home(files.canonicalize()?);
+        paths.prepare_state()?;
+        let data = paths.data_dir();
+        Ok(Self {
+            base: files.join("workspace"),
+            input: files.join(INPUT),
+            vault: paths.vault_root(),
+            review: data.join("android-handoff"),
+            data,
+        })
+    }
+
+    fn record(&self) -> Result<Record> {
+        ensure!(
+            self.review.symlink_metadata()?.is_dir(),
+            "bad handoff directory"
+        );
+        let file = read_private_file(&self.review.join(JOURNAL))?;
+        ensure!(
+            file.metadata()?.len() <= 8 * 1024 * 1024,
+            "handoff too large"
+        );
+        let record: Record = serde_json::from_reader(file)?;
+        ensure!(
+            !record.token.is_nil()
+                && record.source.cursor.root == record.target.root
+                && record.sha256.is_some() == (record.source.package != Package::Native),
+            "invalid migration"
+        );
+        Ok(record)
+    }
+
+    fn stage(&self, pending: Option<String>, import: bool) -> Result<Value> {
+        let temp = tempfile::tempdir_in(&self.data)?;
+        let staged = temp.path().join("candidate");
+        let (source, sha256, source_seal) = if import {
+            let (sha, note, snapshot) = archive::restore(&self.input, &staged, true)?;
+            let envelope: Envelope = serde_json::from_slice(&note.context("missing handoff")?)?;
+            (envelope.verified(&snapshot)?, Some(sha), None)
+        } else {
+            let selected = selection(&self.base)?;
+            let root = selected.root(&self.base)?;
+            let cursor = copy_root(&root, &staged)?;
+            let decisions = Decisions {
+                pending,
+                retired: None,
+                acknowledged: None,
+            };
+            (
+                Source {
+                    package: Package::Native,
+                    selection: Some(selected),
+                    cursor,
+                    decisions,
+                },
+                None,
+                Some(confirmation(&root)?),
+            )
+        };
+        let db = Workspace::open(&staged)?;
+        ensure!(
+            source.cursor.root == db.head().root && source.cursor.epoch != db.head().epoch,
+            "copy identity"
+        );
+        let record = Record {
+            token: Id::new_v4(),
+            target: db.head().clone(),
+            count: db.current()?.items().count(),
+            receipt: Receipt::lookup(&db, source.decisions.pending.as_deref()),
+            source,
+            sha256,
+            source_seal,
+            approved: false,
+            target_seal: confirmation(&staged)?,
+        };
+        drop(db);
+        write_record(&temp.path().join(JOURNAL), &record)?;
+        // Never expose half of an import: publish the record with its copy.
+        publish(temp.path(), &self.review)?;
+        let _ = temp.keep();
+        Ok(record.view())
+    }
+
+    fn resume(
+        &self,
+        pending: Option<String>,
+        has_history: bool,
+        token: Option<Id>,
+    ) -> Result<Value> {
+        let mut record = self.record()?;
+        let source = &record.source;
+        ensure!(
+            token.is_none_or(|id| id == record.token),
+            "different review"
+        );
+        if source.package == Package::Native {
+            ensure!(
+                source.decisions.pending == pending
+                    && source.selection.as_ref() == Some(&selection(&self.base)?),
+                "pending request or selected copy changed"
+            );
+        } else {
+            ensure!(
+                !has_history && pending.is_none() && !legacy_exists(&self.base)?,
+                "native history present"
+            );
+        }
+        let staged = self.review.join("candidate");
+        if exists(&self.vault)? {
+            ensure!(
+                record.approved
+                    && !exists(&staged)?
+                    && self.vault.symlink_metadata()?.is_dir()
+                    && workspace_id(&self.vault)? == record.target.root,
+                "unexpected destination"
+            );
+            // A live Desk may already own the database. Do not reopen it, and
+            // do not reject subsequent legitimate edits in the new workspace.
+            return Ok(status("ready"));
+        }
+        ensure!(
+            staged.symlink_metadata()?.is_dir(),
+            "staged workspace missing"
+        );
+        if source.package == Package::Native {
+            let root = selection(&self.base)?.root(&self.base)?;
+            ensure!(root.symlink_metadata()?.is_dir(), "invalid root");
+            let current = if requires_upgrade(&root)? {
+                let scratch = tempfile::tempdir_in(&self.data)?;
+                Workspace::upgrade(&root, &scratch.path().join("verify"))?.source
+            } else {
+                Workspace::open(&root)?.head().clone()
+            };
+            ensure!(
+                current == source.cursor && record.source_seal == Some(confirmation(&root)?),
+                "source changed"
+            );
+        }
+        let db = Workspace::open(&staged)?;
+        ensure!(
+            db.head() == &record.target
+                && record.target_seal == confirmation(&staged)?
+                && record.receipt == Receipt::lookup(&db, source.decisions.pending.as_deref()),
+            "review changed"
+        );
+        drop(db);
+        if !record.approved {
+            if token.is_none() {
+                return Ok(record.view());
+            }
+            record.approved = true;
+            write_record(&self.review.join(JOURNAL), &record)?;
+        }
+        publish(&staged, &self.vault)?;
+        Ok(status("ready"))
+    }
+
+    fn cancel(&self, token: Id) -> Result<Value> {
+        let record = self.record()?;
+        ensure!(
+            token == record.token
+                && record.sha256.is_some()
+                && !record.approved
+                && !exists(&self.vault)?
+                && !legacy_exists(&self.base)?,
+            "not a cancellable import"
+        );
+        let scratch = tempfile::tempdir_in(&self.data)?;
+        if exists(&self.input)? {
+            fs::remove_file(&self.input)?;
+        }
+        publish(&self.review, &scratch.path().join("cancelled"))?;
+        Ok(status("fresh"))
+    }
+
+    fn run(&self, operation: Operation) -> Result<Value> {
+        let lock = open_private_file(&self.data.join("android-handoff.lock"))?;
+        lock.lock()?;
+        match operation {
+            Operation::Review {} => Ok(self.record()?.view()),
+            Operation::Cancel { token } => self.cancel(token),
+            Operation::ExportLab {} => export(
+                &self.vault,
+                &self.base.with_added_extension("out.tar"),
+                Package::Lab,
+                None,
+                Decisions {
+                    pending: None,
+                    retired: None,
+                    acknowledged: None,
+                },
+            ),
+            Operation::Confirm {
+                pending,
+                has_history,
+                token,
+            } => self.resume(serde_json::from_value(pending)?, has_history, Some(token)),
+            Operation::Import {
+                pending,
+                has_history,
+            } => {
+                ensure!(
+                    pending.is_null()
+                        && !has_history
+                        && !exists(&self.review)?
+                        && !exists(&self.vault)?
+                        && !legacy_exists(&self.base)?,
+                    "workspace already exists"
+                );
+                self.stage(None, true)
+            }
+            Operation::Prepare {
+                pending,
+                has_history,
+            } => {
+                let pending: Option<String> = serde_json::from_value(pending)?;
+                if exists(&self.review)? {
+                    return self.resume(pending, has_history, None);
+                }
+                if legacy_exists(&self.base)? {
+                    ensure!(!exists(&self.vault)?, "ambiguous workspaces");
+                    return self.stage(pending, false);
+                }
+                ensure!(
+                    !has_history && pending.is_none(),
+                    "missing legacy workspace"
+                );
+                if exists(&self.vault)? {
+                    ensure!(
+                        self.vault.symlink_metadata()?.is_dir(),
+                        "invalid destination"
+                    );
+                    workspace_id(&self.vault)?;
+                    return Ok(status("ready"));
+                }
+                if exists(&self.input)? {
+                    return self.stage(None, true);
+                }
+                Ok(status("fresh"))
+            }
+        }
+    }
+}
+
+pub(super) fn legacy_exists(base: &Path) -> Result<bool> {
+    if exists(base)?
+        || exists(&base.with_added_extension("selected"))?
+        || exists(&base.with_added_extension("preview"))?
+    {
+        return Ok(true);
+    }
+    let prefix = base.with_added_extension("copy-");
+    let name = prefix
+        .file_name()
+        .context("missing name")?
+        .as_encoded_bytes();
+    for file in fs::read_dir(base.parent().context("missing parent")?)? {
+        if file?.file_name().as_encoded_bytes().starts_with(name) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Local JNI adapter for UpgradeActivity. The pending key is mandatory even
+/// when its value is null. No request contains an arbitrary filesystem path.
+pub fn dispatch(files: &Path, request: &str) -> String {
+    let result = std::panic::catch_unwind(|| {
+        let op = serde_json::from_str(request)?;
+        Install::open(files)?.run(op)
+    });
+    match result {
+        Ok(Ok(view)) => view,
+        _ => json!({"ok":false,"error":"无法核对本机工作区或迁移文件。请保留原应用、数据及请求，检查文件和可用空间后重试。"}),
+    }.to_string()
+}

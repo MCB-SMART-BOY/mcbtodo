@@ -2,12 +2,14 @@
 //! the desktop's private workspace owner. Only the app's own Java bridge calls
 //! this API. It never accepts a caller identity or an arbitrary core command.
 
+pub mod handoff;
 mod transfer;
 
 use std::{fs, path::Path, sync::Mutex};
 
 use chrono::NaiveDate;
 use chrono_tz::Tz;
+#[cfg(feature = "native-ui")]
 use jni::{
     EnvUnowned,
     errors::LogErrorAndDefault,
@@ -197,6 +199,16 @@ fn run(root: &Path, request: &str) -> Result<String, Failure> {
         Failure::Unavailable
     };
 
+    if write.is_none()
+        && !root.try_exists().map_err(|_| unavailable)?
+        && !root
+            .with_added_extension("selected")
+            .try_exists()
+            .map_err(|_| unavailable)?
+        && handoff::legacy_exists(root).map_err(|_| unavailable)?
+    {
+        return Err(unavailable);
+    }
     let selected = transfer::selection(root)
         .and_then(|s| s.root(root))
         .map_err(|_| unavailable)?;
@@ -251,6 +263,7 @@ pub fn dispatch(root: &Path, request: &str) -> String {
 
 // SAFETY: This is the only export with the name and signature declared by
 // NativeBridge.dispatch(String, String). with_env also catches JNI panics.
+#[cfg(feature = "native-ui")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_mcbsmartboy_mcbtodo_NativeBridge_dispatch<'local>(
     mut env: EnvUnowned<'local>,
