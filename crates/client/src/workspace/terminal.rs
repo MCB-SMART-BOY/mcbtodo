@@ -52,6 +52,7 @@ impl Workspace {
         let (root, access) = target.into_parts("cli");
         let ticket = access.scope();
         let mut workspace = Self {
+            material: Default::default(),
             root,
             scope,
             route: Route::Pending {

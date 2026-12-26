@@ -19,6 +19,7 @@ fn day_label(actions: &[Action]) -> &'static str {
         [Action::Inbox { present: true, .. }] => "移入收件箱",
         [Action::Schedule { block: None, .. }] => "取消排期，保留工作",
         [Action::Schedule { .. }] => "调整工作时段",
+        [Action::Segments { .. }] => "调整分段排期",
         [Action::Due { due: None, .. }] => "清除截止日期",
         [Action::Due { .. }] => "调整截止日期",
         [Action::Edit { .. }] => "修改工作标题",
@@ -230,6 +231,13 @@ pub(super) fn decision(plan: &DayPlan, timezone: &str, undo: bool) -> Result<Str
             row.id
         ));
     }
+    if let Some(basis) = &plan.basis {
+        lines.push(format!(
+            "范围资料 · {} 份正文，{} 份省略",
+            basis.notes.iter().filter(|n| n.included).count(),
+            basis.omitted_count()
+        ));
+    }
     for issue in &plan.issues {
         lines.push(format!("注意 · {}", quoted(issue)?));
     }
@@ -253,14 +261,13 @@ pub(super) fn calendar(
     let mut count = 0;
     let mut minutes = 0;
     for row in &view.rows {
-        if !row.item.inbox
-            && row.item.status.is_active()
-            && let Some(block) = row.item.block
-            && block.start < end
-            && block.end > start
-        {
-            count += 1;
-            minutes += (block.end.min(end) - block.start.max(start)).num_minutes();
+        if !row.item.inbox && row.item.status.is_active() {
+            let mut active = false;
+            for block in row.item.blocks().filter(|b| b.start < end && b.end > start) {
+                active = true;
+                minutes += (block.end.min(end) - block.start.max(start)).num_minutes();
+            }
+            count += usize::from(active);
         }
     }
     let basis = if limit.is_some_and(|max| view.rows.len() >= max) {
@@ -361,6 +368,7 @@ mod tests {
         let id = Id::new_v4();
         let mut row = Row {
             item: WorkItem {
+                extra_blocks: vec![],
                 execution: Default::default(),
                 id,
                 home: id,
@@ -422,6 +430,7 @@ mod tests {
             title: "新\n原始参数\n伪造".into(),
         };
         let plan = DayPlan {
+            basis: None,
             id: Id::new_v4(),
             source: "CLI".into(),
             status: PlanStatus::Applied,

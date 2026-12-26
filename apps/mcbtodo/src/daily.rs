@@ -282,11 +282,17 @@ fn execute(
         let target = crate::workspace_cli::Target::resolve(&paths, root.as_deref())
             .map_err(workspace_failure)?;
         if target.is_workspace().map_err(workspace_failure)? {
-            if !prepare && let Action::Plan { command, format } = action {
+            if !prepare
+                && let Action::Plan {
+                    mut command,
+                    format,
+                } = action
+            {
                 let zone = crate::workspace_cli::timezone(&paths, timezone)
                     .map_err(|e| Failure(1, e.to_string()))?;
                 let mut client = crate::workspace_cli::client(&paths, target, false, scope)
                     .map_err(workspace_failure)?;
+                plan::bind_notes(&mut command, &mut client)?;
                 let invocation = plan::invocation(root.as_deref(), timezone, scope);
                 return plan::run(command, format, out, &invocation, |request| {
                     client.plan(zone, request).map_err(workspace_failure)

@@ -26,13 +26,15 @@ mod task_center;
 pub use crate::ScopeMember;
 #[cfg(target_os = "linux")]
 pub use grants::WindowOwner;
-pub use grants::{GrantEdit, ScopeAccess};
+pub use grants::{Duty, GrantEdit, ScopeAccess};
 pub use mcbtodo_domain::workspace::access::Right as ScopeRight;
-pub use mcbtodo_domain::workspace::{Assignment, Execution, Performer, Run, RunStatus, RunUpdate};
+pub use mcbtodo_domain::workspace::{
+    AgentDelivery, Assignment, Execution, Performer, Run, RunStatus, RunUpdate,
+};
 mod agent;
 #[cfg(all(target_os = "linux", feature = "native-agent", feature = "host"))]
 pub use agent::background::{BackgroundJob, BackgroundState};
-pub use agent::{AgentApproval, AgentProgram, ModelService, VaultSkill};
+pub use agent::{AgentApproval, AgentProgram, ModelService, QuestionProgress, VaultSkill};
 mod batch;
 mod conversations;
 use conversations::Chats;
@@ -120,6 +122,7 @@ impl Frontend {
 
 #[derive(Clone, Debug)]
 pub struct Desk {
+    material: Option<Box<PlanBasis>>,
     sdk: Option<crate::Client>,
     writes: Writes,
     #[cfg(target_os = "linux")]
@@ -159,12 +162,14 @@ pub struct Desk {
     chats: Chats,
     stream: Arc<std::sync::Mutex<Option<Message>>>,
     turn: agent::Control,
+    question: QuestionProgress,
     pub confirm: bool,
     pub focus: Option<Id>,
 }
 
 #[derive(Clone, Debug, Default)]
 struct LocalSession {
+    material: Option<Box<PlanBasis>>,
     writes: Writes,
     drafting: bool,
     history: History,
@@ -182,6 +187,7 @@ impl Desk {
     /// Each window polls from its own cursor after the first copy-on-write.
     pub fn independent_view(&self) -> Self {
         let mut window = Self {
+            material: None,
             sdk: self.sdk.clone(),
             writes: Writes::default(),
             #[cfg(target_os = "linux")]
@@ -221,6 +227,7 @@ impl Desk {
             chats: Chats::default(),
             stream: Default::default(),
             turn: Default::default(),
+            question: Default::default(),
         };
         // Polling keeps the new, unsaved tab selected while listing archived
         // conversations. Opening a window must not write to the archive.
@@ -236,6 +243,7 @@ impl Desk {
         view: View,
     ) -> Self {
         Self {
+            material: None,
             sdk: None,
             writes: Writes::default(),
             #[cfg(target_os = "linux")]
@@ -274,6 +282,7 @@ impl Desk {
             chats: Chats::default(),
             stream: Default::default(),
             turn: Default::default(),
+            question: Default::default(),
             confirm: false,
         }
     }
@@ -430,7 +439,21 @@ impl Desk {
                 && session.context.epoch.0 == self.view.cursor.epoch,
             crate::ClientError::ContextMismatch
         );
+        *session.material.lock().expect("scope material") = self.material.clone();
         Ok(session)
+    }
+
+    /// Aggregate the owner's visible homes without changing the current write target.
+    pub fn my_week(&self, date: NaiveDate) -> Result<mcbtodo_domain::workspace::service::Week> {
+        let result = self
+            .sdk_session()?
+            .workspace()
+            .my_week(self.is_owner(), self.zone, date)?;
+        ensure!(
+            result.cursor == self.view.cursor,
+            "工作区有变化，请刷新再查看一周"
+        );
+        Ok(result)
     }
 
     fn scope_notes(&self) -> Result<Box<ScopeNotes>> {
@@ -525,6 +548,7 @@ impl Desk {
         std::mem::swap(&mut self.history, &mut prior.history);
         std::mem::swap(&mut self.writes, &mut prior.writes);
         std::mem::swap(&mut self.drafting, &mut prior.drafting);
+        std::mem::swap(&mut self.material, &mut prior.material);
         prior.focus = self.focus;
         prior.plan = self.plan.as_ref().map(|p| p.id);
         prior.date = self.date;
@@ -766,10 +790,7 @@ impl Desk {
         if view.rows.is_empty() {
             answer.push_str(" · 暂无");
         }
-        let timeline = today
-            .then(|| view.group_indices(self.zone))
-            .map(|[_, _, lane]| lane);
-        for (index, row) in view.rows.iter().take(count).enumerate() {
+        for row in view.rows.iter().take(count) {
             answer.push('\n');
             answer.push_str(&row.item.title);
             if let Some(due) = row.item.due
@@ -777,9 +798,7 @@ impl Desk {
             {
                 answer.push_str(&format!(" · {due} 截止"));
             }
-            if let Some(block) = row.item.block
-                && timeline.as_ref().is_some_and(|lane| lane.contains(&index))
-            {
+            for block in row.item.blocks_on(view.date, self.zone).filter(|_| today) {
                 let start = block.start.with_timezone(&self.zone);
                 let end = block.end.with_timezone(&self.zone);
                 let fmt = if start.date_naive() == end.date_naive() {
@@ -1078,6 +1097,11 @@ impl Desk {
                 self.say(notice);
                 return Ok(());
             }
+            "/notes" if arg == "off" => {
+                self.material = None;
+                self.say("已停止为新草案绑定范围说明。已有计划仍保留原始依据。");
+                return Ok(());
+            }
             "/notes" => Op::Notes,
             "/whoami" => Op::Whoami,
             "/agent" => return self.select_chat_agent(arg),
@@ -1205,6 +1229,10 @@ impl FocusEdit {
                 date: None,
             },
             Self::Unschedule {} => {
+                ensure!(
+                    work.extra_blocks.is_empty(),
+                    "请在工作详情中选择要移除的时段，或使用 unschedule --from"
+                );
                 let b = work.block.context("当前工作尚未排期")?;
                 Edit::Unschedule {
                     target,
@@ -1232,7 +1260,7 @@ const HELP: &str = concat!(
     "/new 新草稿 · /plan 序号 · /toggle 行 · /set 行 新值 · /review · /confirm · /cancel。",
     "查询 /today 所选日安排和截止 · /next 可执行工作 · /why 前置。\n",
     "/sessions 列出对话 · /switch 序号 · /chat-new [标题] · /chat-title 标题。\n",
-    "/day 日期或 today 切换日期。/scopes 查看范围，/scope 编号 切换会话，/notes 阅读说明。\n",
+    "/day 日期或 today 切换日期。/scopes 查看范围，/scope 编号 切换会话，/notes 阅读说明并绑定后续草案，/notes off 停止为新草案绑定。\n",
     "/whoami 查看主体与权限 · /focus [标题或 UUID] 查看或选择工作。\n",
     "/write-status 查看最近一次写入状态。手动核实后 /dismiss-write 请求ID 停止核对，原请求仍可能生效。\n",
     "/recover 查看上次未完成的提问，不自动重发。\n",
@@ -1312,6 +1340,7 @@ fn reset_drops_an_inaccessible_plan_and_never_retargets_confirmation() -> Result
         view.clone(),
     );
     let old = DayPlan {
+        basis: None,
         id: Id::new_v4(),
         status: PlanStatus::Draft,
         source: "shared".into(),

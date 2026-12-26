@@ -430,10 +430,11 @@ impl Bridge<'_> {
     pub(super) fn send(&mut self, value: Value) -> Result<()> {
         // Initializing and resuming a provider may take several seconds.
         // Recheck the reviewed destination before releasing the prompt.
-        if matches!(
+        let prompt = matches!(
             value["method"].as_str(),
             Some("session/prompt" | "turn/start")
-        ) {
+        );
+        if prompt {
             self.desk.verify_dispatch()?;
             if let Some(adapter) = &self.desk.agent {
                 self.desk.check_skills(&adapter.skills)?;
@@ -472,7 +473,12 @@ impl Bridge<'_> {
             }
             match self.input.write(data) {
                 Ok(0) => bail!("Agent 输入已关闭"),
-                Ok(n) => data = &data[n..],
+                Ok(n) => {
+                    if prompt {
+                        self.desk.turn.mark_sent();
+                    }
+                    data = &data[n..];
+                }
                 Err(e) if e.kind() == ErrorKind::WouldBlock && !cancelling => sleep(TICK),
                 Err(e) => return Err(e.into()),
             }

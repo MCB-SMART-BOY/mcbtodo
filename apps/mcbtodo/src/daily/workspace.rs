@@ -400,7 +400,7 @@ fn headline(row: &Row, zone: Tz, out: &mut impl Write) -> Result<()> {
         }
     }
     writeln!(out, "\n  {}", item.id)?;
-    if let Some(block) = item.block {
+    for block in item.blocks() {
         writeln!(
             out,
             "  {} → {}",
@@ -573,16 +573,21 @@ impl Session {
                 format,
             } => {
                 let (base, item) = self.one(work)?;
-                self.select(&item, from, until)?;
-                (
-                    base,
+                let index = self.select(&item, from, until)?;
+                let action = if item.extra_blocks.is_empty() {
                     Change::Schedule {
                         id: item.id,
                         block: None,
-                    },
-                    Some(item.id),
-                    format,
-                )
+                    }
+                } else {
+                    let mut blocks: Vec<_> = item.blocks().collect();
+                    blocks.remove(index);
+                    Change::Segments {
+                        id: item.id,
+                        blocks,
+                    }
+                };
+                (base, action, Some(item.id), format)
             }
         };
         self.save(base, vec![action], target, format, out)
@@ -612,23 +617,37 @@ impl Session {
         )
     }
 
-    fn select(&self, item: &WorkItem, from: Option<String>, until: Option<String>) -> Result<()> {
-        let block = item
-            .block
-            .context("no time block. Use schedule to create one")?;
-        if let Some(start) = from {
-            let matches = if let Some(end) = until {
-                let span = parse_block(&start, &end, self.zone).map_err(anyhow::Error::msg)?;
-                span.start_utc() == block.start && span.end_utc() == block.end
-            } else {
+    fn select(
+        &self,
+        item: &WorkItem,
+        from: Option<String>,
+        until: Option<String>,
+    ) -> Result<usize> {
+        ensure!(
+            item.block.is_some(),
+            "no time block. Use schedule to create one"
+        );
+        let Some(start) = from else {
+            ensure!(
+                item.extra_blocks.is_empty(),
+                "several time blocks. Select one with --from and optionally --until"
+            );
+            return Ok(0);
+        };
+        let (start, end) = if let Some(end) = until {
+            let span = parse_block(&start, &end, self.zone).map_err(anyhow::Error::msg)?;
+            (span.start_utc(), Some(span.end_utc()))
+        } else {
+            (
                 parse_start(&start, self.zone)
                     .map_err(anyhow::Error::msg)?
-                    .to_utc()
-                    == block.start
-            };
-            ensure!(matches, "time block changed. Check show before editing")
-        }
-        Ok(())
+                    .to_utc(),
+                None,
+            )
+        };
+        item.blocks()
+            .position(|b| b.start == start && end.is_none_or(|e| e == b.end))
+            .context("time block changed. Check show before editing")
     }
 
     fn schedule(
@@ -639,20 +658,36 @@ impl Session {
     ) -> Result<()> {
         let span = parse_block(&block.start, &block.end, self.zone).map_err(anyhow::Error::msg)?;
         let (base, item) = self.one(block.work)?;
-        if let Some((from, until)) = original {
-            self.select(&item, from, until)?
+        let next = TimeBlock {
+            start: span.start_utc(),
+            end: span.end_utc(),
+        };
+        let index = if let Some((from, until)) = original {
+            ensure!(!block.append, "--append applies to schedule only, not move");
+            Some(self.select(&item, from, until)?)
         } else {
             ensure!(
-                item.block.is_none(),
-                "a time block exists. Use move to change it"
-            )
+                block.append || item.block.is_none(),
+                "a time block exists. Use --append to add a segment or move to change it"
+            );
+            None
         };
-        let action = Change::Schedule {
-            id: item.id,
-            block: Some(TimeBlock {
-                start: span.start_utc(),
-                end: span.end_utc(),
-            }),
+        let action = if item.block.is_some() && (block.append || !item.extra_blocks.is_empty()) {
+            let mut blocks: Vec<_> = item.blocks().collect();
+            if let Some(index) = index {
+                blocks[index] = next;
+            } else {
+                blocks.push(next);
+            }
+            Change::Segments {
+                id: item.id,
+                blocks,
+            }
+        } else {
+            Change::Schedule {
+                id: item.id,
+                block: Some(next),
+            }
         };
         self.preview = block.preview;
         self.confirm = block.confirm;

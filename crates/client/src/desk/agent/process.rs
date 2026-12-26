@@ -187,7 +187,10 @@ impl Profile {
                 wait(&input, PollFlags::OUT, deadline, &mut validate)?;
                 match input.write(remaining) {
                     Ok(0) => bail!("Agent 提前关闭输入"),
-                    Ok(n) => remaining = &remaining[n..],
+                    Ok(n) => {
+                        control.mark_sent();
+                        remaining = &remaining[n..];
+                    }
                     Err(e)
                         if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
                     Err(e) => return Err(e.into()),

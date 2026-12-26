@@ -55,6 +55,9 @@ from mcbtodo workbench --json (item.id and cursor.digest on SQLite). Actions and
   depend       prerequisite
   undepend     prerequisite"#)]
     Draft {
+        /// Bind this draft to an unchanged JSON response from mcbtodo notes (SQLite only).
+        #[arg(long, value_name = "FILE")]
+        notes_basis: Option<std::path::PathBuf>,
         /// Read one JSON array of edits instead of flags.
         #[arg(long,required_unless_present_any=["schedule","due"],conflicts_with_all=["schedule","due"])]
         stdin: bool,
@@ -123,6 +126,40 @@ fn stale(id: Id, invocation: &str) -> Failure {
             "The plan or its work changed. Review the new differences with {invocation} plan show {id}."
         ),
     )
+}
+
+/// Compare the file with a live, authorized read before drafting. The SDK
+/// carries only revision identifiers to the final atomic check at the resident.
+pub(super) fn bind_notes(
+    command: &mut Command,
+    client: &mut mcbtodo_client::workspace::Workspace,
+) -> Result<(), Failure> {
+    let Command::Draft { notes_basis, .. } = command else {
+        return Ok(());
+    };
+    let Some(path) = notes_basis.take() else {
+        return Ok(());
+    };
+    let file = std::fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(invalid("expected a regular notes file"));
+    }
+    let mut data = Vec::new();
+    // Allow escaped JSON and whitespace in addition to the 16 KiB of text.
+    const LIMIT: u64 = 256 * 1024;
+    file.take(LIMIT + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > LIMIT {
+        return Err(invalid("notes file exceeds 256 KiB"));
+    }
+    let mut saved: mcbtodo_client::workspace::ScopeNotes = serde_json::from_slice(&data)
+        .map_err(|_| invalid("expected the complete JSON response from mcbtodo notes"))?;
+    let current = client.notes().map_err(super::workspace_failure)?;
+    saved.cursor.seq = current.cursor.seq;
+    saved.cursor.digest.clone_from(&current.cursor.digest);
+    if saved != *current {
+        return Err(invalid("范围资料或工作区已变化，请重新阅读并起草计划"));
+    }
+    Ok(())
 }
 
 fn read_edits() -> Result<Vec<Edit>, Failure> {
@@ -241,6 +278,11 @@ pub(super) fn run(
         }
         Command::Show { id } => PlanRequest::Show { id },
         Command::Draft {
+            notes_basis: Some(_),
+            ..
+        } => return Err(invalid("--notes-basis requires a SQLite workspace")),
+        Command::Draft {
+            notes_basis: None,
             stdin,
             schedule,
             due,
@@ -336,6 +378,27 @@ fn header(out: &mut impl Write, plan: &PlanSummary) -> io::Result<()> {
 
 fn render(out: &mut impl Write, plan: &DayPlan, show: bool, invocation: &str) -> io::Result<()> {
     header(out, &plan.summary())?;
+    if let Some(basis) = &plan.basis {
+        writeln!(
+            out,
+            "  Scope materials  {} read, {} omitted",
+            basis.notes.iter().filter(|n| n.included).count(),
+            basis.omitted_count()
+        )?;
+        for note in &basis.notes {
+            writeln!(
+                out,
+                "  {}  revision {}  {}",
+                note.resource,
+                note.revision,
+                if note.included {
+                    "read"
+                } else {
+                    "text omitted"
+                }
+            )?;
+        }
+    }
     for edge in mcbtodo_client::creation_graph(plan) {
         writeln!(out, "  Prerequisite  {edge}")?;
     }

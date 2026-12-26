@@ -34,6 +34,17 @@ pub enum RunStatus {
     Stopped,
 }
 
+/// Timed foreground questions record receipt independently of a human's
+/// decision to share a result. Older runs have no delivery marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentDelivery {
+    ReceiptOnly,
+    Shared,
+}
+
+const PRIVATE_RECEIPT: &str = "已收到 Agent 返回。只记录收件，尚未共享成果。请向发起人核对。";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
@@ -48,6 +59,8 @@ pub struct Run {
     pub ended_by: Option<Id>,
     pub status: RunStatus,
     pub result: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_delivery: Option<AgentDelivery>,
     pub feedback: String,
     pub reviewed_by: Option<Id>,
     pub reviewed_with: Option<Assignment>,
@@ -86,6 +99,14 @@ pub enum RunUpdate {
         success: bool,
         result: String,
     },
+    /// Stop the timer without publishing a private reply.
+    Receive {
+        item: Id,
+        run: Id,
+        at: DateTime<Utc>,
+    },
+    /// Publish one checked result before review, preserving the end time.
+    Deliver { item: Id, run: Id, result: String },
     Stop {
         item: Id,
         run: Id,
@@ -105,6 +126,8 @@ impl RunUpdate {
         match self {
             Self::Start { item, .. }
             | Self::Finish { item, .. }
+            | Self::Receive { item, .. }
+            | Self::Deliver { item, .. }
             | Self::Stop { item, .. }
             | Self::Review { item, .. } => *item,
         }
@@ -207,6 +230,10 @@ impl State {
                 match update {
                     RunUpdate::Start { .. } => responsible(execution.assignment.executor.as_ref()),
                     RunUpdate::Review { .. } => responsible(execution.assignment.reviewer.as_ref()),
+                    RunUpdate::Receive { .. } | RunUpdate::Deliver { .. } => execution
+                        .runs
+                        .last()
+                        .is_some_and(|run| run.started_by == user),
                     RunUpdate::Finish { .. } | RunUpdate::Stop { .. } => {
                         execution.runs.last().is_some_and(|run| {
                             run.started_by == user
@@ -273,7 +300,13 @@ impl State {
                     if matches!(update, RunUpdate::Start { .. }) {
                         check(self.ready(id), "work is inactive, in the inbox or blocked")?;
                     }
-                    work.execution.update(update, user, work.block, now)?;
+                    // Bind the run to the actual interval containing its recorded
+                    // start, including starts recorded later by another client.
+                    let planned = match update {
+                        RunUpdate::Start { at, .. } => work.planned_at(*at),
+                        _ => None,
+                    };
+                    work.execution.update(update, user, planned, now)?;
                 }
                 _ => unreachable!(),
             }
@@ -329,18 +362,13 @@ impl Execution {
                     feedback: String::new(),
                     reviewed_by: None,
                     reviewed_with: None,
+                    agent_delivery: None,
                     review_assigned_by: None,
                 });
             }
-            RunUpdate::Finish {
-                run, at, result, ..
-            }
-            | RunUpdate::Stop {
-                run,
-                at,
-                reason: result,
-                ..
-            } => {
+            RunUpdate::Finish { run, at, .. }
+            | RunUpdate::Receive { run, at, .. }
+            | RunUpdate::Stop { run, at, .. } => {
                 let active = self
                     .runs
                     .last_mut()
@@ -350,16 +378,48 @@ impl Execution {
                     at.timestamp_micros() <= now,
                     "actual end cannot be in the future",
                 )?;
-                active.status = if matches!(update, RunUpdate::Stop { .. }) {
-                    RunStatus::Stopped
-                } else if matches!(update, RunUpdate::Finish { success: true, .. }) {
-                    RunStatus::PendingReview
-                } else {
-                    RunStatus::Failed
+                let (status, result) = match update {
+                    RunUpdate::Receive { .. } => {
+                        check(
+                            active.started_by == user
+                                && matches!(active.executor, Performer::Agent(_)),
+                            "expected the starter of an agent run",
+                        )?;
+                        active.agent_delivery = Some(AgentDelivery::ReceiptOnly);
+                        (RunStatus::PendingReview, PRIVATE_RECEIPT)
+                    }
+                    RunUpdate::Stop { reason, .. } => (RunStatus::Stopped, reason.as_str()),
+                    RunUpdate::Finish {
+                        result, success, ..
+                    } => (
+                        if *success {
+                            RunStatus::PendingReview
+                        } else {
+                            RunStatus::Failed
+                        },
+                        result.as_str(),
+                    ),
+                    _ => unreachable!(),
                 };
-                active.result.clone_from(result);
+                active.status = status;
+                active.result = result.to_owned();
                 active.ended = Some(*at);
                 active.ended_by = Some(user);
+            }
+            RunUpdate::Deliver { run, result, .. } => {
+                let active = self
+                    .runs
+                    .last_mut()
+                    .filter(|r| r.id == *run && r.can_deliver(user))
+                    .ok_or(Invalid(
+                        "expected an unreviewed agent receipt from this starter",
+                    ))?;
+                check(
+                    result.trim() != PRIVATE_RECEIPT,
+                    "expected a checked result",
+                )?;
+                active.result.clone_from(result);
+                active.agent_delivery = Some(AgentDelivery::Shared);
             }
             RunUpdate::Review {
                 run,
@@ -428,6 +488,15 @@ impl Assignment {
 }
 
 impl Run {
+    /// Also requires current write access and this run still being the last one.
+    pub fn can_deliver(&self, user: Id) -> bool {
+        self.agent_delivery == Some(AgentDelivery::ReceiptOnly)
+            && self.status == RunStatus::PendingReview
+            && self.started_by == user
+            && self.ended_by == Some(user)
+            && matches!(self.executor, Performer::Agent(_))
+    }
+
     fn pending(&self) -> bool {
         matches!(self.status, RunStatus::Running | RunStatus::PendingReview)
     }
@@ -466,6 +535,20 @@ impl Run {
                     && self.result.len() <= 8192
                     && !self.result.contains('\0'),
                 "expected a result up to 8192 bytes",
+            )?;
+        }
+        if let Some(delivery) = self.agent_delivery {
+            check(
+                matches!(self.executor, Performer::Agent(_))
+                    && self.started_by == self.assigned_by
+                    && self.ended_by == Some(self.started_by)
+                    && matches!(
+                        self.status,
+                        RunStatus::PendingReview | RunStatus::Approved | RunStatus::Returned
+                    )
+                    && ((delivery == AgentDelivery::ReceiptOnly)
+                        == (self.result.trim() == PRIVATE_RECEIPT)),
+                "invalid agent delivery",
             )?;
         }
         if matches!(self.status, RunStatus::Approved | RunStatus::Returned) {

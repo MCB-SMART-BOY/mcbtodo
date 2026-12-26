@@ -367,6 +367,10 @@ impl Desk {
                         title: t.clone(),
                     }),
                     Previous::Due(date) => Some(Action::Due { id, due: *date }),
+                    Previous::Segments(blocks) => Some(Action::Segments {
+                        id,
+                        blocks: blocks.clone(),
+                    }),
                     Previous::Block(b) => Some(Action::Schedule { id, block: *b }),
                     _ => None,
                 };
@@ -421,6 +425,7 @@ impl Desk {
         let label = match &action {
             Action::Add { title, .. } => format!("新建 · {title}"),
             Action::Edit { title, .. } => format!("改名 · {name} → {title}"),
+            Action::Segments { blocks, .. } => format!("分段排期 · {name} · {} 段", blocks.len()),
             Action::Schedule { block: None, .. } => format!("取消排期 · {name}"),
             Action::Schedule { .. } => format!("安排时间 · {name}"),
             Action::Due { .. } => format!("调整截止日 · {name}"),

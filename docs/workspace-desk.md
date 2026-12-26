@@ -40,6 +40,14 @@ mcbtodo --scope "$design" tui --chat
 
 `--vault PATH` 只指定本次目标。要切换后续启动的工作区，退出使用旧库的客户端并停止原服务，再用 `mcbtodo --vault PATH workspace use`。也可打开 `mcbtodo-desktop --choose`，选择并确认现有工作区。设备在 `~/.mcbtodo/state/workspace.json` 记录路径和根身份。选中的库不可用时请重新选择，程序不会改用另一个库。显示时区依次取显式参数、本机配置、`TZ`、可识别的系统时区和 UTC。
 
+## 用一周核对范围
+
+在 SQLite 工作区用 `mcbtodo week --date 2026-12-24 --timezone Asia/Shanghai --json` 查看 12 月 21 日周一至 27 日周日。未给日期时取显示时区的今天。可在命令前指定范围，例如 `mcbtodo --scope 范围UUID week --json`。
+
+- 落在这周的截止日和与这周相交的[所有时段](workspace-segments.md)都计入。另收录仍在处理的收件、在这周之前已逾期的工作，以及没有截止日且从周一起没有任何时段的工作。按首次排期或截止日期分组。相同工作只出现一次，已完成的排期也可以回看。
+- 所有者不选范围时可汇总全库。指定范围后仅看归属或直接收录的工作。普通成员票据始终遵守绑定范围及其读取授权，只看直接归属的工作。周视图不包含资料正文或私人对话。
+- 用 `id` 区分同名工作，`home` 表示归属，`targets` 是当前视图内可选择的目标，`can_draft` 与 `can_write` 分别表示起草和写入权限。归属与收录不互相代替。起草时每个范围分别确认，提交时仍要复核最新游标和授权。
+
 ## 三个页面和一个操作环境
 
 - **工作台**把待处理、可执行和时间轴放在一起。过期、昨天遗留、未排期和受阻的工作可能重合，日清单只列一次。桌面和终端都能在清单与时间轴上定位同一项，桌面选中后可在日程、工作项、关系图和画布间继续查看同一项。只有实际占用当天时段的工作才上时间轴。截止日不占时长。收件项先用 `mcbtodo inbox` 整理归档。
@@ -127,13 +135,15 @@ mcbtodo workspace scopes --on 2026-11-20
 doc=$(printf '# Rust OS\n\n页表管理\n' |
   mcbtodo workspace resource put --home "$os" | jq -er '.created[0]')
 mcbtodo workspace link "$os" "$doc"
-mcbtodo --scope "$os" notes
+basis=$(mktemp)
+mcbtodo --scope "$os" notes > "$basis"
+cat "$basis"
 ```
 
-先核对说明和修订。若需独立 Agent 阅读，按[说明授权](mcp-daily.md#委托读取范围说明)单独开放 `scope_notes`。下方是预先写好的拆分示例。保存草稿不会自动记录它参考了哪一份说明。
+先核对说明和修订。若需独立 Agent 阅读，按[说明授权](mcp-daily.md#委托读取范围说明)单独开放 `scope_notes`。下方示例用 `--notes-basis` 提供上一步的原始 JSON。文件含正文，请只存入私有临时文件，用完即删。CLI 对照本次授权读取的结果，计划只存修订信息和省略情况。直接执行未带该选项的独立 CLI 命令不会继承上次进程的阅读记录。
 
 ```sh
-id=$(mcbtodo --scope "$os" plan draft --stdin --ids <<'JSON'
+id=$(mcbtodo --scope "$os" plan draft --notes-basis "$basis" --stdin --ids <<'JSON'
 [
   {"action":"create","key":"test","title":"运行测试","requires":["@map","@translate"]},
   {"action":"create","key":"map","title":"实现映射","requires":["@read"]},
@@ -142,6 +152,7 @@ id=$(mcbtodo --scope "$os" plan draft --stdin --ids <<'JSON'
 ]
 JSON
 )
+rm -f "$basis"
 mcbtodo --scope "$os" plan show "$id"
 mcbtodo --scope "$os" next
 ```
@@ -179,7 +190,7 @@ mcbtodo --scope "$os" plan show "$id"
 ## 冲突、断线和恢复
 
 1. [同一个计划服务](../crates/application/src/workspace/plans.rs)解析最多 24 行、64 KiB 的创建、标题、截止日、安排或移除时间块、增删前置。完整字段见 [MCP 与 CLI 输入](mcp-daily.md)。用标题定位时必须在当前范围唯一。勾选同一字段两次、无变化、环、错误原时段都会阻止发布。同时段工作按勾选后的最终日程计算。即使重叠超过 64 处也可并行安排。预览最多展示 64 条提示，超过时末条说明省略情况，全部变更、依赖和相关时段仍参与校验。
-2. 预览绑定根、世代、Scope、计划修订、时区、工作修订、依赖身份和重叠时段。`proof` 只能识别所见差异。无关工作变化通常不影响决策。目标移出范围后只能查看历史差异，不能按旧预览提交。
+2. 预览绑定根、世代、Scope、计划修订、时区、工作修订、依赖身份和重叠时段。带 `basis` 的计划还核对范围和资料修订。资料变化后须重新阅读并另起草案。`proof` 只能识别所见差异。无关工作变化通常不影响决策。目标移出范围后只能查看历史差异，不能按旧预览提交。
 3. 草拟和调整各自推进一次游标。采纳或撤回时，选中工作的变化、计划状态和回执同一事务落盘。重试已决定的同一动作和证明不会再次写入。新草稿丢应答先查列表，普通业务请求丢应答按原请求 UUID 查回执或原样重试。不要凭超时推断失败。
 4. [工作台](../crates/application/src/workspace/views.rs)按游标返回最终变化行、移除编号与变化计划摘要。桌面端额外请求当前范围的日历记录和直接关系，包括已完成项。依赖增删刷新两端，部分解锁也刷新后续的待完成数。归属变化时重新核对可见范围。目录有变化时单独替换目录。跨日、窗口淘汰、重启后有缺口时重读当前视图。换范围或时区从完整视图开始。路径相同却换了根或世代时，旧会话拒绝继续写。需要每笔事件时使用[持久日志](workspace-resident.md#两种追赶语义)。
 

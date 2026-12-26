@@ -775,6 +775,7 @@ mod tests {
         let mut db = store()?;
         let root = Id::from_u128(1);
         let first = WorkItem {
+            extra_blocks: vec![],
             execution: Default::default(),
             id: Id::from_u128(2),
             home: root,

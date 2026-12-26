@@ -38,6 +38,7 @@ impl PlanRow {
 pub struct PlanReview {
     context: Context,
     zone: TimeZone,
+    basis: Option<Box<crate::PlanBasis>>,
     summary: PlanSummary,
     rows: Vec<PlanRow>,
     proof: String,
@@ -54,6 +55,10 @@ impl PlanReview {
     }
     pub fn scope(&self) -> ScopeId {
         self.context.scope
+    }
+    /// Exact scope material used by a note-based draft. Excludes text.
+    pub fn basis(&self) -> Option<&crate::PlanBasis> {
+        self.basis.as_deref()
     }
     pub fn summary(&self) -> &PlanSummary {
         &self.summary
@@ -85,6 +90,7 @@ impl PlanReview {
             context,
             zone,
             summary: PlanSummary(plan.summary()),
+            basis: plan.basis,
             rows: plan.rows.into_iter().map(PlanRow).collect(),
             proof: plan.proof,
             conflicts: plan.conflicts,
@@ -223,6 +229,7 @@ mod tests {
     }
     fn plan(id: PlanId, status: planning::PlanStatus, proof: &str) -> Reply {
         Reply::Plan(PlanResponse::Plan(Box::new(planning::DayPlan {
+            basis: None,
             id: id.0,
             status,
             proof: proof.into(),

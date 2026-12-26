@@ -37,6 +37,16 @@ mod tests;
 const LIMIT: usize = 64 * 1024;
 const FILE: &str = "shell-agents.toml";
 
+/// Evidence about a single question, independent of storage or publication.
+/// The first successful write of prompt bytes makes a replay unsafe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuestionProgress {
+    #[default]
+    NotSent,
+    Unknown,
+    Received,
+}
+
 /// Shared settings model. On hosts without the native sandbox, local
 /// conversation and workspace commands remain available but services do not.
 #[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
@@ -179,6 +189,14 @@ impl Desk {
 
     pub fn agent_name(&self) -> &str {
         self.agent.as_ref().map_or("local", |a| a.name.as_str())
+    }
+
+    /// Whether the selected protocol can carry single-work edits. The caller
+    /// must additionally attach work and check the effective draft policy.
+    pub fn accepts_focus_edits(&self) -> bool {
+        self.agent.as_ref().is_some_and(|a| {
+            matches!(a.name.as_str(), "codex" | "opencode") || a.profile.protocol == Protocol::Json
+        })
     }
 
     pub fn active_model(&self) -> Option<(&str, bool)> {
@@ -362,13 +380,17 @@ impl Desk {
         ensure!(!prompt.trim().is_empty(), "请输入 /ask [--focus] 问题");
         let data = if focus {
             let row = self.chosen()?;
-            json!({
+            let mut data = json!({
                 "prompt": prompt, "date": self.view.date, "timezone": self.zone.name(),
                 "focus": {
                     "title": row.item.title, "due": row.item.due,
                     "block": row.item.block, "ready": row.ready
                 }
-            })
+            });
+            if !row.item.extra_blocks.is_empty() {
+                data["focus"]["extra_blocks"] = json!(row.item.extra_blocks);
+            }
+            data
         } else {
             json!({"prompt":prompt})
         };
@@ -378,7 +400,50 @@ impl Desk {
         Ok(encoded)
     }
 
+    /// Progress of the last checked question on this worker clone.
+    pub fn question_progress(&self) -> QuestionProgress {
+        self.question
+    }
+
+    pub(super) fn prepare_question(
+        &self,
+        prompt: &str,
+        focus: bool,
+        skills: &[VaultSkill],
+    ) -> Result<Vec<u8>> {
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
+        {
+            ensure!(!self.agent_running(), "当前对话正在回复");
+            self.verify_dispatch()?;
+            let adapter = self.agent.as_ref().context("请先选择 Agent")?;
+            adapter.profile.executable()?;
+            if adapter.profile.protocol == Protocol::Pi {
+                adapter.profile.pi_settings()?;
+            }
+            if !skills.is_empty()
+                || adapter.profile.protocol != Protocol::Json
+                || matches!(adapter.name.as_str(), "codex" | "opencode")
+            {
+                ensure!(
+                    std::path::Path::new("/usr/bin/bwrap").is_file(),
+                    "缺少隔离环境"
+                );
+            }
+            if matches!(adapter.name.as_str(), "codex" | "opencode") {
+                self.native_program(&adapter.name)?;
+            }
+            self.check_agent_rules(self.authorize_agent(focus)?)?;
+            self.skill_payload(self.payload(prompt.trim(), focus)?, skills)
+        }
+        #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
+        {
+            let _ = (prompt, focus, skills);
+            Self::unsupported_agent()
+        }
+    }
+
     pub(super) fn ask_question(&mut self, prompt: &str, focus: bool) -> Result<()> {
+        self.question = QuestionProgress::NotSent;
         let adapter = self
             .agent
             .as_ref()
@@ -433,6 +498,9 @@ impl Desk {
         }) {
             Ok(reply) => reply,
             Err(error) => {
+                if self.turn.sent() {
+                    self.question = QuestionProgress::Unknown;
+                }
                 if let Some(mut msg) = last
                     && self.identity().is_ok()
                 {
@@ -454,6 +522,7 @@ impl Desk {
             }
         };
         drop(_turn);
+        self.question = QuestionProgress::Received;
         let text = if message.trim().is_empty() {
             name.clone()
         } else {

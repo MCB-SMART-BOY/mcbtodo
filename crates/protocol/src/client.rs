@@ -108,6 +108,7 @@ fn route(command: &Request) -> (Duration, Exchange) {
                     Exchange::Reply
                 }
                 PlanRequest::Draft { .. }
+                | PlanRequest::DraftFromNotes { .. }
                 | PlanRequest::Revise { .. }
                 | PlanRequest::Apply { .. }
                 | PlanRequest::Undo { .. } => Exchange::Receipt,

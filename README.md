@@ -6,6 +6,8 @@
   </picture>
 </h1>
 
+> **本地预览版**　核心 `0.11.0-rc.1` 配套 SDK 和桌面 `0.12.0-rc.1`，工作区 IPC 10。下方公开下载链接对应已发行版本。试用请用独立启动器或新建测试库。旧版无法读取写入新格式的库，回退请恢复升级前的完整备份。
+
 在终端里安排一天，用 Markdown 记录说明。`mcbtodo today` 查看今天，`mcbtodo next` 找到现在能开始的工作，`mcbtodo why` 解释一件事卡在哪里。完成前置任务时，mcbtodo 会列出刚刚解锁的工作。
 
 [文档目录](docs/README.md) · [安装与升级](distro/README.md) · [日常操作](docs/daily-loop.md) · [数据恢复](docs/recovery-daily.md) · [设计书](docs/design.md)

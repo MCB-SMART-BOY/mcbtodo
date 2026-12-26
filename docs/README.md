@@ -8,9 +8,11 @@
 
 Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows 也使用同一套 SQLite 工作台，同一桌面进程内的窗口通过私有管道共享核心。安装、退出和平台限制见[启动与退出](release-0.9.0.md#启动与退出)。
 
-**从[统一产品蓝图](blueprint-review.md)看全貌。** 这里按用户场景选择手册。计时、提醒、工作流与原日历视图在独立的 Markdown 入口。单根的业务和恢复请优先使用下一节。
+**从[统一产品蓝图](blueprint-review.md)看全貌。** 这里按用户场景选择手册。专注计时、自定义提醒、工作流与原日历视图在独立的 Markdown 入口。单根的业务和恢复请优先使用下一节。
 
 ## 运行单根工作区
+
+[给同一份工作安排多个时段](workspace-segments.md)介绍桌面分段拖动、开始提醒、撤回、CLI 和 SDK 接入。
 
 按[示例](../examples/README.md)从空目录生成默认 Vault，再看[工作区请求、撤回和文档修订](workspace-root.md)与[常驻日常命令、游标和实测](workspace-resident.md)。单根 CLI、TUI、GUI 和 MCP 的共同入口见[今日工作台与各范围会话](workspace-desk.md)。[Scope Shell 操作手册](scope-shell.md)说明怎样为独立 User 签发会话、委托、切换输入程序和撤权。主体、接入方式和验收责任的区别见[设计检验清单](mcbtodo-design-principles.md)。桌面支持[范围目录与集合](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作环境和集合)、[本机多会话](scope-shell.md#本机对话和流式回复)、[新建依赖图草稿](workspace-desk.md#从一份草稿创建依赖图)、[项目活动期](workspace-root.md#按日期找项目)和[单根离线换机](migration.md)。0.3.1 的 SQLite 工作区请先按升级说明转换到新目录。
 

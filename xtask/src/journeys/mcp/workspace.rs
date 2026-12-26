@@ -281,6 +281,11 @@ fn scoped_session(
     ])?;
     let inside = ws.cli(&["add", "核实清单", "--to", scope, "--ids"])?;
     let item = inside.trim();
+    let week = root.call("daily_week", json!({"date":DATE}))?;
+    ensure!(
+        week == ws.json(&["week", "--date", DATE])? && week["scope"].is_null(),
+        "unscoped MCP week differs from CLI"
+    );
     let scopes = root.call("workspace_scopes", json!({}))?;
     ensure!(ids(&scopes["scopes"])?.contains(&scope), "scope discovery");
     ensure!(
@@ -302,6 +307,15 @@ fn scoped_session(
         ensure!(tools.get(name).is_none(), "scope leaked {name}");
         session.denied(name, json!({}))?;
     }
+    let week = session.call("daily_week", json!({"date":DATE}))?;
+    ensure!(
+        week == ws.json(&["--scope", scope, "week", "--date", DATE])?
+            && week["scope"] == scope
+            && week["rows"][0]["id"] == item
+            && list(&week["rows"])?.len() == 1
+            && !week.to_string().contains("execution"),
+        "scoped MCP week differs from CLI"
+    );
     let board = session.call("daily_workbench", json!({"date":DATE}))?;
     ensure!(
         list(&board["view"]["rows"])?.len() == 1

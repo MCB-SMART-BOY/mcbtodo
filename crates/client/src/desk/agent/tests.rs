@@ -126,6 +126,7 @@ fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch()
     desk.confirm = true;
     desk.send("/agent helper")?;
     assert_eq!(desk.agent_name(), "helper");
+    assert!(desk.accepts_focus_edits());
     assert!(!desk.confirm);
     #[cfg(all(target_os = "linux", feature = "native-agent"))]
     {
@@ -164,6 +165,15 @@ fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch()
             .to_string()
             .contains("配置已变化")
     );
+    let action = crate::desk::DeskAction::Ask {
+        prompt: "private".into(),
+        focus: false,
+    };
+    let err = desk
+        .ask_checked(action, &[], |_| panic!("started with changed profile"))
+        .unwrap_err();
+    assert!(err.to_string().contains("配置已变化"));
+    assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
     fs::rename(&config, home.path().join("other"))?;
     symlink(home.path().join("other"), &config)?;
     assert!(desk.send("/agent helper").is_err());

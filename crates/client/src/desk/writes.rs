@@ -58,6 +58,18 @@ impl Desk {
         self.write(Action::Done { items: vec![id] })
     }
 
+    /// Replace all appointments on the selected task at its exact observed cursor.
+    pub fn set_segments(
+        &mut self,
+        id: Id,
+        seen: &Cursor,
+        blocks: Vec<mcbtodo_domain::workspace::TimeBlock>,
+    ) -> Result<()> {
+        self.check_selected(id, seen)?;
+        ensure!(self.can_write_work(), ClientError::PermissionDenied);
+        self.write(Action::Segments { id, blocks })
+    }
+
     pub fn reopen(&mut self, id: Id, seen: &Cursor) -> Result<()> {
         self.check_selected(id, seen)?;
         self.write(Action::Reopen { items: vec![id] })
@@ -473,6 +485,7 @@ impl Desk {
                 (Action::Edit { .. }, _) => "已更新标题。",
                 (Action::Due { due: Some(_), .. }, _) => "已设置截止日期。",
                 (Action::Due { due: None, .. }, _) => "已取消截止日期。",
+                (Action::Segments { .. }, _) => "已更新分段排期。",
                 (Action::Schedule { block: Some(_), .. }, _) => "已更新安排。",
                 (Action::Schedule { block: None, .. }, _) => "已取消排期。",
                 (Action::Undo { .. }, _) => "已撤回。",

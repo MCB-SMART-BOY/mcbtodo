@@ -272,7 +272,12 @@ impl Desk {
         match action {
             Op::Notes => {
                 let notes = self.scope_notes()?;
-                let mut message = format!("{} · 范围说明 {} 份", notes.name, notes.notes.len());
+                self.material = Some(Box::new(notes.basis()));
+                let mut message = format!(
+                    "{} · 范围说明 {} 份 · 后续草案将核对本次资料",
+                    notes.name,
+                    notes.notes.len()
+                );
                 for note in notes.notes {
                     message.push_str(&format!("\n\n修订 {}\n", note.revision));
                     if let Some(text) = note.text {
@@ -402,11 +407,18 @@ impl Desk {
                 } else {
                     "撤回"
                 };
-                let text = format!(
+                let mut text = format!(
                     "将{verb} {} 项，{} 条同时段提示。请核对差异后 /confirm 或 /cancel。",
                     p.summary().selected,
                     p.conflicts.len()
                 );
+                if let Some(basis) = &p.basis {
+                    text.push_str(&format!(
+                        "\n范围资料 · {} 份正文，{} 份省略",
+                        basis.notes.iter().filter(|n| n.included).count(),
+                        basis.omitted_count()
+                    ));
+                }
                 self.reviewed = Some((p.id, p.proof.clone(), p.status));
                 self.confirm = true;
                 self.say(text);

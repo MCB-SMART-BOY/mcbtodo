@@ -19,6 +19,8 @@ impl Workspace {
         Ok(result)
     }
 
+    /// Bind subsequent drafts from this workspace (including session clones)
+    /// to exactly this read. Failed reads never clear a previous binding.
     pub fn notes(&mut self) -> Result<Box<ScopeNotes>> {
         let Reply::ScopeNotes(result) = self.call(Command::ScopeNotes)? else {
             bail!("unexpected identity response")
@@ -28,6 +30,7 @@ impl Workspace {
             result.scope == self.scope.unwrap_or(result.cursor.root),
             "unexpected notes scope"
         );
+        *self.material.lock().expect("scope material") = Some(Box::new(result.basis()));
         Ok(result)
     }
 

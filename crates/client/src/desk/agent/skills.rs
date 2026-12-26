@@ -118,8 +118,16 @@ impl Desk {
         }
         ensure!(!self.agent_running(), "当前对话正在回复");
         self.check_skills(skills)?;
+        self.with_turn_skills(skills, |desk| desk.execute_recorded(action))
+    }
+
+    pub(in crate::desk) fn with_turn_skills(
+        &mut self,
+        skills: &[VaultSkill],
+        send: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         self.agent.as_mut().context("请先选择 Agent")?.skills = skills.to_vec();
-        let result = self.execute_recorded(action);
+        let result = send(self);
         if let Some(adapter) = &mut self.agent {
             adapter.skills.clear();
         }

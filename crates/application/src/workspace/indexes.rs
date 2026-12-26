@@ -205,10 +205,10 @@ impl Index for Readiness {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Slot {
     due: Option<NaiveDate>,
-    block: Option<TimeBlock>,
+    blocks: Vec<TimeBlock>,
     inbox: bool,
     active: bool,
 }
@@ -234,15 +234,19 @@ fn assign<K: Ord>(keys: &mut BTreeSet<K>, key: K, insert: bool) {
 impl Calendar {
     // UTC date buckets narrow candidates for arbitrary local days, including
     // DST boundaries. A block is bounded by the domain to 366 days.
-    fn update(&mut self, id: Id, slot: Slot, insert: bool) {
+    fn update(&mut self, id: Id, slot: &Slot, insert: bool) {
         if slot.inbox {
             assign(&mut self.inbox, id, insert);
         } else if slot.active {
             if let Some(due) = slot.due {
                 assign(&mut self.due, (due, id), insert);
             }
-            if let Some(block) = slot.block {
-                assign(&mut self.ends, (block.end, id), insert);
+            if let Some(last) = slot.blocks.iter().map(|b| b.end).max() {
+                assign(&mut self.ends, (last, id), insert);
+            } else {
+                assign(&mut self.undated, id, insert);
+            }
+            for block in &slot.blocks {
                 for day in
                     block.start.date_naive().iter_days().take_while(|day| {
                         *day <= (block.end - Duration::nanoseconds(1)).date_naive()
@@ -250,8 +254,6 @@ impl Calendar {
                 {
                     assign(&mut self.occupied, (day, id), insert);
                 }
-            } else {
-                assign(&mut self.undated, id, insert);
             }
         }
     }
@@ -287,30 +289,30 @@ impl Calendar {
             .range((start.date_naive(), Id::nil())..=(last, Id::max()))
             .filter_map(move |&(_, id)| {
                 self.slots[&id]
-                    .block
-                    .filter(|b| b.start < end && b.end > start)
-                    .map(|_| id)
+                    .blocks
+                    .iter()
+                    .any(|b| b.start < end && b.end > start)
+                    .then_some(id)
             })
     }
 }
 impl Index for Calendar {
     fn remove(&mut self, id: Id) -> Result<()> {
         if let Some(old) = self.slots.remove(&id) {
-            self.update(id, old, false);
+            self.update(id, &old, false);
         }
         Ok(())
     }
     fn refresh(&mut self, _: &State, w: &WorkItem) -> Result<()> {
         let slot = Slot {
             due: w.due,
-            block: w.block,
+            blocks: w.blocks().collect(),
             inbox: w.inbox,
             active: w.status.is_active(),
         };
-        if let Some(old) = self.slots.insert(w.id, slot) {
-            self.update(w.id, old, false);
-        }
-        self.update(w.id, slot, true);
+        self.remove(w.id)?;
+        self.update(w.id, &slot, true);
+        self.slots.insert(w.id, slot);
         Ok(())
     }
 }

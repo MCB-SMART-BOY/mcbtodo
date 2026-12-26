@@ -522,7 +522,20 @@ fn project_plan(ws: &Workspace) -> Result<()> {
         {"action":"create","key":"translate","title":"地址转换","requires":["@read"]},
         {"action":"create","key":"read","title":"阅读 Sv39","requires":[]}
     ]});
+    // A failed reread or another tool call must not erase an earlier read.
+    agent.rejected("daily_plan_draft", edits.clone(), "资料")?;
+    cli(
+        ws,
+        &["--scope", scope, "grant", user, "--rights", "read,notes"],
+    )?;
+    agent.call("daily_whoami", json!({}))?;
     let draft = agent.call("daily_plan_draft", edits.clone())?;
+    ensure!(
+        draft["basis"]["notes"][0]["revision"] == context["notes"][0]["revision"]
+            && draft["basis"]["notes"][0]["included"] == true
+            && draft["basis"]["omitted"] == 0
+            && !draft.to_string().contains("页表管理")
+    );
     let id = text(&draft["id"])?;
     let review = ws.json(&["--scope", scope, "plan", "show", id])?;
     ensure!(draft["rows"] == review["rows"] && draft["proof"] == review["proof"]);
@@ -547,6 +560,7 @@ fn project_plan(ws: &Workspace) -> Result<()> {
         "--proof",
         text(&draft["proof"])?,
     ])?;
+    ensure!(partial["basis"] == draft["basis"]);
     let applied = ws.json(&[
         "--scope",
         scope,
@@ -617,6 +631,54 @@ fn project_plan(ws: &Workspace) -> Result<()> {
         !list(&latest["issues"])?.is_empty(),
         "cannot remove completed work"
     );
+    // A script can pass the exact response of a previous notes call. Other
+    // work changed the global cursor in the meantime, but not these notes.
+    let file = ws.paths.home_dir().join("read-notes.json");
+    fs::write(&file, serde_json::to_vec(&context)?)?;
+    let args = [
+        "--scope",
+        scope,
+        "plan",
+        "draft",
+        "--notes-basis",
+        file.to_str().context("temporary notes")?,
+        "--due",
+        item(0)?,
+        "2026-11-21",
+    ];
+    let scripted = ws.json(&args)?;
+    ensure!(scripted["basis"] == draft["basis"]);
+    let draft_id = text(&scripted["id"])?;
+    let revision = text(&context["notes"][0]["revision"])?;
+    ws.input(
+        &[
+            "workspace",
+            "resource",
+            "put",
+            "--id",
+            doc,
+            "--revision",
+            revision,
+        ],
+        Some("# 新说明"),
+    )?;
+    denied(ws, &args, "资料")?;
+    let changed = agent.call("daily_plan_show", json!({"id":draft_id}))?;
+    ensure!(changed["proof"] != scripted["proof"] && !list(&changed["issues"])?.is_empty());
+    denied(
+        ws,
+        &[
+            "--scope",
+            scope,
+            "plan",
+            "apply",
+            draft_id,
+            "--proof",
+            text(&changed["proof"])?,
+        ],
+        "资料",
+    )?;
+    fs::remove_file(file)?;
     agent.finish()
 }
 

@@ -27,7 +27,7 @@ mcbtodo serve
 
 `show`、`why`、`done` 的标准输入用 `--stdin`，一行一个目标，最多 1,024 项和 64 KiB 编码目标。未限定范围的纯 UUID 完成只预取头游标，标题在同一次解析中绑定同一观察。`--revision` 接受 `show --json` 的 `cursor.digest`，任何新业务提交都会使旧前提失效。常规视图 JSON 给出 `cursor`、`timezone`、`date` 和 `rows`，`show --summary` 返回游标和选中工作。支持 `--limit` 的 CLI 查询按行或目标限制到 1–100 条，省略时没有这一截断。Markdown 的 `--offset`、`--version` 对单根无效。
 
-**服务边界。** P4.4 已接入[多客户端工作台、范围会话和共享计划](workspace-desk.md)。SQLite 根尚未接入重复规则、提醒、专注和工作流。遇到 `.mcb`、未发布的 `.mcb-init` 或单根备份标记时拒绝沿用普通 Markdown 写入。当前开发树不接受 [0.3.0 和 0.3.1](release-0.3.md) 的 SQLite 根。
+**服务边界。** P4.4 已接入[多客户端工作台、范围会话和共享计划](workspace-desk.md)。SQLite 支持[单项分段排期和 Desktop 起始提醒](workspace-segments.md)。重复规则、自定义提醒、专注和工作流仍由独立入口处理。遇到 `.mcb`、未发布的 `.mcb-init` 或单根备份标记时拒绝沿用普通 Markdown 写入。当前开发树不接受 [0.3.0 和 0.3.1](release-0.3.md) 的 SQLite 根。
 
 **停服换机。** 退出客户端并停掉源服务，暂停编辑。用 `mcbtodo --vault 源根 backup 备份目录` 创建独立快照。`mcbtodo backup --verify 备份目录` 通过后，运行 `mcbtodo restore 备份目录 新根`。旧服务保持停用，目标端才启动 `mcbtodo serve --vault 新根`。恢复会关闭原会话、撤销普通授权、保留根管理授权并创建新世代。各个消费者丢弃旧游标，从已授权的基线重建，重新审阅计划。历史回执可以按原请求 ID 核对。详见[离线恢复](migration.md#单根-sqlite-换机演练)。
 

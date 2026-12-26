@@ -70,6 +70,10 @@ pub enum Command {
     Whoami,
     ScopeMembers,
     ScopeNotes,
+    Week {
+        timezone: String,
+        date: Option<NaiveDate>,
+    },
     /// Current inventory and civil-day membership under one cursor.
     Environment {
         timezone: String,
@@ -175,6 +179,7 @@ pub enum Reply {
     },
     Identity(Identity),
     ScopeNotes(Box<ScopeNotes>),
+    Week(Box<Week>),
     Environment(Box<Environment>),
     Activity(Box<Activity>),
     User(UserView),
@@ -309,6 +314,7 @@ pub struct Environment {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScopeNotes {
+    pub scope_revision: u64,
     pub cursor: Cursor,
     pub scope: Id,
     pub name: String,
@@ -468,19 +474,16 @@ impl View {
             if r.ready {
                 groups[1].push(i)
             }
-            if r.item.block.is_some_and(|b| {
-                b.start.with_timezone(&zone).date_naive() <= self.date
-                    && (b.end - chrono::Duration::nanoseconds(1))
-                        .with_timezone(&zone)
-                        .date_naive()
-                        >= self.date
-            }) {
+            if r.item.blocks_on(self.date, zone).next().is_some() {
                 groups[2].push(i)
             }
         }
         groups[2].sort_by_key(|&i| {
             let r = &self.rows[i];
-            (r.item.block.map(|b| b.start), r.item.id)
+            (
+                r.item.blocks_on(self.date, zone).map(|b| b.start).min(),
+                r.item.id,
+            )
         });
         groups
     }
@@ -501,4 +504,58 @@ fn confirmation_needs_a_well_formed_request_and_fingerprint() {
     ] {
         assert_eq!(DailyReview::request_id_from_proof(&invalid), None);
     }
+}
+
+pub const NOTE_LIMIT: usize = 16;
+pub const NOTE_BYTES: u64 = 16 * 1024;
+
+impl ScopeNotes {
+    pub fn basis(&self) -> crate::planning::PlanBasis {
+        use crate::planning::{NoteRevision, PlanBasis};
+        PlanBasis {
+            scope: self.scope,
+            scope_revision: self.scope_revision,
+            notes: self
+                .notes
+                .iter()
+                .map(|n| NoteRevision {
+                    link: n.link,
+                    resource: n.resource,
+                    revision: n.revision,
+                    included: n.text.is_some(),
+                })
+                .collect(),
+            omitted: self.omitted,
+        }
+    }
+}
+
+/// One visibility-filtered snapshot, grouped by work identity, never by membership.
+/// No assignment, output, private conversation or document content travels here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Week {
+    pub cursor: Cursor,
+    pub monday: NaiveDate,
+    pub through: NaiveDate,
+    pub timezone: String,
+    pub scope: Option<Id>,
+    pub names: std::collections::BTreeMap<Id, String>,
+    pub rows: Vec<WeekRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WeekRow {
+    pub id: Id,
+    pub title: String,
+    pub status: crate::WorkItemStatus,
+    pub inbox: bool,
+    pub home: Id,
+    /// First is the home when available. Selecting a target never confers a grant.
+    pub targets: Vec<Id>,
+    pub can_draft: bool,
+    pub can_write: bool,
+    pub due: Option<NaiveDate>,
+    pub blocks: Vec<super::TimeBlock>,
+    /// None denotes carry-over or unscheduled work.
+    pub first_day: Option<NaiveDate>,
 }

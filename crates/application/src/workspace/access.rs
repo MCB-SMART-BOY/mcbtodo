@@ -153,7 +153,7 @@ impl Resident {
             Command::Work(_) | Command::Daily { .. } => Right::Write,
             Command::ScopeNotes => Right::Notes,
             Command::Plan {
-                request: PlanRequest::Draft { .. },
+                request: PlanRequest::Draft { .. } | PlanRequest::DraftFromNotes { .. },
                 ..
             } => Right::Draft,
             Command::Plan {
@@ -168,6 +168,7 @@ impl Resident {
             | Command::Query { .. }
             | Command::Resolve { .. }
             | Command::Board { .. }
+            | Command::Week { .. }
             | Command::Environment { .. }
             | Command::Activity { .. }
             | Command::Plan { .. }

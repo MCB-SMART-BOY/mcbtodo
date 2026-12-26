@@ -5,12 +5,19 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-SDK 0.11.1 exports `SDK_VERSION` and `WORKSPACE_IPC`. Contract 9 covers the
-service, wire format and SDK-facing host commands. The core may upgrade independently
-while that contract remains unchanged. Its build string is diagnostic. Sessions still
-verify workspace identity, authentication and required operations. Unsupported
-contracts fail before any write. Core 0.10.1 and Desktop 0.11.3 implement IPC 9. Desktop 0.10.1 requires IPC 5 and should stay
-with core 0.9.1 and its original workspace.
+This local candidate pairs SDK 0.12.0-rc.1 and Desktop 0.12.0-rc.1
+with core 0.11.0-rc.1. Check `SDK_VERSION` and `WORKSPACE_IPC` against
+`mcbtodo --build-info` before opening any data. IPC 10 rejects IPC 9 and 5.
+Test on a private copy. A pre-upgrade backup is required for rollback after
+writing multiple segments, revision-bound plans or delivery receipts.
+
+`Session::week(date, zone)` returns one entry per visible work ID within
+the authenticated scope. Each row exposes its home, target scopes, grant hints,
+deadline, first day and in-week segments. Read `Item::segments()` for all
+appointments. An interactive owner's `Desk::my_week` can aggregate scopes.
+`Desk::draft_week_deadlines` saves only the reviewed target group, using the
+observed cursor. Refresh before the next group. `Desk::team_duties_at` lists
+responsibilities alongside an administrator's reviewed access snapshot.
 
 When upgrading from SDK 0.10, update callers of `Grant` and `GrantReview`
 to match `subject()` on both `GrantSubject::User` and `GrantSubject::Team`.
@@ -20,21 +27,17 @@ when checking administrative privileges.
 
 ## Install
 
-Pin the [SDK](https://crates.io/crates/mcbtodo-client/0.11.1) in your Cargo manifest.
+This candidate is local. Point your Cargo manifest to the supplied sources.
+Adjust the path relative to the consumer's manifest.
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.11.1"
+mcbtodo-client = { path = "../crates/client", version = "=0.12.0-rc.1" }
 ```
 
-Install a Linux service implementing that contract, for example with `cargo install --locked --version '=0.10.1' mcbtodo`.
-Check `workspace_ipc` with `mcbtodo --build-info` and review the
-[upgrade instructions](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.1/docs/release-0.10.md)
-before switching an existing workspace. An older SQLite root from core 0.9.1
-requires an offline conversion into a new directory. Run `mcbtodo serve`
-on an initialized workspace before connecting.
-
-On macOS and Windows, install a compatible [core](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.1)
+On Linux, run the matching `mcbtodo serve` on an initialized test workspace.
+For the isolated preview use its bundled service and separate device home.
+For macOS and Windows, build the matching core from the candidate sources
 separately. An interactive owner opens a single-root SQLite workspace with
 `desk::Desk::calendar` or `desk::workspace::Target::connect` using the `host`
 and `interactive` features. The SDK starts the installed core over private
@@ -127,6 +130,23 @@ used to request it. Clear cached data on lost access. Plans and grants have
 their own review objects and outcomes. Re-read them after uncertainty.
 A grant ID or plan ID cannot be used as a daily request ID.
 
+## Reviewing scope material
+
+With the interactive feature, `Workspace::notes()` binds subsequent drafts
+from the same session, including its clones, to the latest successful read.
+`PlanReview::basis()` exposes the ordered link, resource and revision IDs.
+Report `omitted_count()` whenever it is nonzero. A missing basis identifies
+a plan without a recorded scope read, including older plans. Refreshing a
+proof cannot make a draft based on changed material eligible for approval.
+Read the notes again and create a new draft.
+
+`Desk::scan_materials` streams the current authorized revisions and plan
+details. Only use the collected matches if the final check succeeds.
+`ResourceEdit::Revise` now requires `expected_revision`. Pass the original
+revision for an update or `None` for an unused address. The client rechecks
+the document before submission, so unrelated work can advance the cursor
+without replacing a concurrent author's update.
+
 ## Optional features
 
 * `host` provides device discovery and read-only manifest checks.
@@ -179,8 +199,8 @@ For reviewed Linux migrations, use `Migration::plan` on an upgrade or backup tar
 After owner approval call `prepare`, present `Prepared::review` and obtain a second
 confirmation before calling `Prepared::connect`. Keep the original workspace offline.
 Ordinary grants and sessions need to be issued again. Use `Desk::edit_team_at`
-to apply a roster change against the reviewed access snapshot. Core 0.10.0
-rejects that operation. Refresh and request approval again with core 0.10.1.
+to apply a roster change against the reviewed access snapshot. Refresh and review
+again on conflict. A team change never transfers current assignments.
 
 The standalone consumer in `examples/sdk-daily` uses only the default SDK.
 Run `cargo xtask smoke sdk` from the source checkout to exercise it against

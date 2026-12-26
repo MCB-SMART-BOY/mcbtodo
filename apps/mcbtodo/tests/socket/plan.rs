@@ -24,6 +24,7 @@ fn sample() -> DayPlan {
         }
     };
     DayPlan {
+        basis: None,
         id: Id::from_u128(7),
         source: "MCP".into(),
         status: PlanStatus::Draft,

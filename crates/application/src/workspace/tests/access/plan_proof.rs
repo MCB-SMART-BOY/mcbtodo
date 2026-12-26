@@ -281,6 +281,7 @@ fn same_slot_hidden_replacement_changes_only_the_proof() -> Result<()> {
     d.stale(&old)?;
     assert_eq!(
         DayPlan {
+            basis: None,
             proof: now.proof.clone(),
             ..old
         },

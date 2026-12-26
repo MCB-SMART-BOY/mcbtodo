@@ -78,6 +78,7 @@ impl Impact {
                     }
                     if prior.as_ref().is_none_or(|p| {
                         (p.due, p.block, p.inbox, p.status) != (w.due, w.block, w.inbox, w.status)
+                            || p.extra_blocks != w.extra_blocks
                     }) {
                         impact.calendar.push(w.id);
                     }
@@ -307,6 +308,9 @@ impl Resident {
                     scope,
                     members: self.workspace.current()?.scope_members(scope),
                 }
+            }
+            Command::Week { timezone, date } => {
+                Reply::Week(Box::new(self.week(scope, timezone.parse()?, date)?))
             }
             Command::Environment { timezone, date } => {
                 let id = scope.unwrap_or(self.workspace.head().root);
@@ -540,9 +544,11 @@ impl Resident {
                 // A collection is not a user directory or an assignment boundary.
                 Assign { id, .. } => state.visible(Some(scope), *id, true),
                 Run { update } => state.visible(Some(scope), update.item(), true),
-                Edit { id, .. } | Due { id, .. } | Schedule { id, .. } | Inbox { id, .. } => {
-                    included(id)
-                }
+                Edit { id, .. }
+                | Due { id, .. }
+                | Schedule { id, .. }
+                | Segments { id, .. }
+                | Inbox { id, .. } => included(id),
                 Require {
                     id, prerequisite, ..
                 } => included(id) && included(prerequisite),

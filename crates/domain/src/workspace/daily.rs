@@ -15,6 +15,7 @@ pub enum Previous {
     Title(String),
     Due(Option<NaiveDate>),
     Block(Option<TimeBlock>),
+    Segments(Vec<TimeBlock>),
     Inbox(bool),
 }
 
@@ -47,6 +48,7 @@ impl State {
             [Action::Edit { .. }] => Previous::Title(self.item(work.id)?.title.clone()),
             [Action::Due { .. }] => Previous::Due(self.item(work.id)?.due),
             [Action::Schedule { .. }] => Previous::Block(self.item(work.id)?.block),
+            [Action::Segments { .. }] => Previous::Segments(self.item(work.id)?.blocks().collect()),
             [Action::Inbox { .. }] => Previous::Inbox(self.item(work.id)?.inbox),
             _ => return None,
         };
@@ -85,6 +87,10 @@ impl State {
             },
             Previous::Due(due) => Action::Due { id, due: *due },
             Previous::Block(block) => Action::Schedule { id, block: *block },
+            Previous::Segments(blocks) => Action::Segments {
+                id,
+                blocks: blocks.clone(),
+            },
             Previous::Inbox(present) => Action::Inbox {
                 id,
                 present: *present,
@@ -112,6 +118,41 @@ impl TimeBlock {
 }
 
 impl WorkItem {
+    /// Every half-open appointment on this single item, in stable user order.
+    pub fn blocks(&self) -> impl Iterator<Item = TimeBlock> + '_ {
+        self.block
+            .into_iter()
+            .chain(self.extra_blocks.iter().copied())
+    }
+
+    /// All intervals touching the given civil date. Endpoints are half-open.
+    pub fn blocks_on(
+        &self,
+        date: NaiveDate,
+        zone: chrono_tz::Tz,
+    ) -> impl Iterator<Item = TimeBlock> + '_ {
+        self.blocks().filter(move |b| {
+            b.start.with_timezone(&zone).date_naive() <= date
+                && (b.end - Duration::nanoseconds(1))
+                    .with_timezone(&zone)
+                    .date_naive()
+                    >= date
+        })
+    }
+
+    /// The containing interval, or the nearest interval for an early/late start.
+    pub fn planned_at(&self, at: chrono::DateTime<chrono::Utc>) -> Option<TimeBlock> {
+        self.blocks().min_by_key(|b| {
+            if at < b.start {
+                b.start - at
+            } else if at >= b.end {
+                at - b.end + chrono::Duration::nanoseconds(1)
+            } else {
+                chrono::Duration::zero()
+            }
+        })
+    }
+
     pub(super) fn executable(&self) -> bool {
         !self.inbox
             && matches!(
@@ -130,6 +171,7 @@ impl WorkItem {
             inbox: false,
             due: None,
             block: None,
+            extra_blocks: vec![],
             execution: Execution::default(),
         }
     }
@@ -140,8 +182,22 @@ impl WorkItem {
         if let Some(date) = self.due {
             check(years.contains(&date.year()), "due date out of range")?;
         }
-        if let Some(block) = self.block {
+        check(
+            self.block.is_some() || self.extra_blocks.is_empty(),
+            "missing first work interval",
+        )?;
+        check(
+            self.extra_blocks.len() < 32,
+            "at most 32 intervals per work item",
+        )?;
+        for (index, block) in self.blocks().enumerate() {
             block.validate()?;
+            check(
+                self.blocks()
+                    .take(index)
+                    .all(|other| other.end <= block.start || block.end <= other.start),
+                "overlapping intervals on the same work item",
+            )?;
         }
         self.execution.validate()?;
         check(
@@ -159,7 +215,16 @@ impl WorkItem {
             Action::Due { due, .. } => self.due = *due,
             Action::Schedule { block, .. } => {
                 check(self.status.is_active(), "cannot schedule inactive work")?;
+                check(
+                    block.is_some() || self.extra_blocks.is_empty(),
+                    "multiple intervals: edit segments explicitly",
+                )?;
                 self.block = *block;
+            }
+            Action::Segments { blocks, .. } => {
+                check(self.status.is_active(), "cannot schedule inactive work")?;
+                self.block = blocks.first().copied();
+                self.extra_blocks = blocks.iter().skip(1).copied().collect();
             }
             Action::Inbox { present, .. } => self.inbox = *present,
             _ => unreachable!(),
@@ -264,6 +329,7 @@ impl State {
                 Action::Edit { id, .. }
                 | Action::Due { id, .. }
                 | Action::Schedule { id, .. }
+                | Action::Segments { id, .. }
                 | Action::Inbox { id, .. } => {
                     let row = match fields.entry(*id) {
                         std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),

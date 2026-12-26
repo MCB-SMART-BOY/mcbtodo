@@ -792,6 +792,7 @@ mod creations {
             seq: 1,
             timezone: "UTC".into(),
             plan: DayPlan {
+                basis: None,
                 id: id(20),
                 source: "review".into(),
                 status: Draft,
@@ -984,4 +985,63 @@ mod creations {
         }
         Ok(())
     }
+}
+
+#[test]
+fn segments_share_work_dependencies_revision_and_undo() -> Valid<()> {
+    let mut f = Fixture::new();
+    f.edit(vec![add(2, &[]), add(3, &[2])])?;
+    let first = TimeBlock {
+        start: "2026-12-17T23:45:00-08:00".parse().unwrap(),
+        end: "2026-12-18T00:30:00-08:00".parse().unwrap(),
+    };
+    let second = TimeBlock {
+        start: first.end,
+        end: first.end + chrono::Duration::hours(2),
+    };
+    let set = |blocks: Vec<TimeBlock>| {
+        serde_json::from_value::<Action>(serde_json::json!({
+            "op": "segments", "id": id(2), "blocks": blocks
+        }))
+        .unwrap()
+    };
+    let receipt = f.edit(vec![set(vec![first, second])])?;
+    let row = f.state.item(id(2)).unwrap();
+    assert_eq!((row.block, row.rev), (Some(first), 2));
+    assert_eq!(
+        serde_json::to_value(row).unwrap()["extra_blocks"],
+        serde_json::json!([second])
+    );
+    assert!(f.edit(vec![set(vec![first, first])]).is_err());
+    assert!(
+        f.edit(vec![set(vec![
+            first,
+            TimeBlock {
+                start: first.start,
+                ..second
+            }
+        ])])
+        .is_err()
+    );
+    assert!(
+        f.edit(vec![Schedule {
+            id: id(2),
+            block: None
+        }])
+        .is_err()
+    );
+    f.undo(&receipt)?;
+    let restored = serde_json::to_value(f.state.item(id(2)).unwrap()).unwrap();
+    assert!(restored.get("extra_blocks").is_none());
+    assert!(restored["block"].is_null());
+    f.edit(vec![set(vec![first, second])])?;
+    assert_eq!(
+        f.state.item(id(2)).unwrap().planned_at(first.end),
+        Some(second)
+    );
+    let moved = f.edit(vec![set(vec![second])])?;
+    f.undo(&moved)?;
+    assert_eq!(f.done(&[2])?.unlocked, [id(3)]);
+    assert!(f.edit(vec![set(vec![])]).is_err());
+    Ok(())
 }

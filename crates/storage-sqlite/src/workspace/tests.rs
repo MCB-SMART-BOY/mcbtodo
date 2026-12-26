@@ -997,6 +997,7 @@ fn mixed_creation_and_undo_recover_the_proposal_graph_and_retired_ids() -> Resul
         seq: r.store.head().seq + 1,
         timezone: "UTC".into(),
         plan: DayPlan {
+            basis: None,
             id: plan_id,
             source: "review".into(),
             status: Draft,
@@ -1178,5 +1179,60 @@ fn interrupted_handoff_retires_only_the_departing_manager_credentials() -> Resul
         assert!(!r.state.session(ordinary).unwrap().closed);
         assert!(!r.state.session(ordinary).unwrap().management);
     }
+    Ok(())
+}
+
+#[test]
+fn segments_preserve_single_slot_history_across_restart_and_completion() -> Result<()> {
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let first = TimeBlock {
+        start: "2026-12-19T08:59:59.000000001+08:00".parse()?,
+        end: "2026-12-19T09:59:59.000000002+08:00".parse()?,
+    };
+    let second = TimeBlock {
+        start: "2026-12-21T23:30:00+08:00".parse()?,
+        end: "2026-12-22T01:30:00+08:00".parse()?,
+    };
+    accept(
+        &mut r,
+        Action::Schedule {
+            id: WORK,
+            block: Some(first),
+        },
+        REQUEST,
+    )?;
+    let old = r.store.head().clone();
+    let original = r.state.item(WORK).unwrap().clone();
+    assert!(
+        serde_json::to_value(&original)?
+            .get("extra_blocks")
+            .is_none()
+    );
+    drop(r);
+    let mut r = open(tmp.path())?;
+    assert_eq!(r.state.item(WORK), Some(&original));
+    let write = accept(
+        &mut r,
+        Action::Segments {
+            id: WORK,
+            blocks: vec![first, second],
+        },
+        Id::new_v4(),
+    )?;
+    accept(&mut r, Action::Done { items: vec![WORK] }, Id::new_v4())?;
+    let before = r.state.snapshot(r.store.head().clone());
+    drop(r);
+    let r = open(tmp.path())?;
+    assert_eq!(r.state.snapshot(r.store.head().clone()), before);
+    assert_eq!(
+        r.state.item(WORK).unwrap().blocks().collect::<Vec<_>>(),
+        [first, second]
+    );
+    assert_eq!(
+        r.store.receipt(write.request_id)?.map(|(_, r)| r),
+        Some(write)
+    );
+    assert_eq!(r.store.changes_since(&old, 2)?.unwrap().len(), 2);
     Ok(())
 }

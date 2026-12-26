@@ -411,6 +411,8 @@ impl Client {
             ..original.cursor.context
         };
         Ok(Session {
+            #[cfg(all(any(unix, windows), feature = "interactive"))]
+            material: Default::default(),
             client: self.clone(),
             context,
         })
@@ -430,6 +432,8 @@ impl Client {
 /// Immutable identity and selected scope. Safe to clone for independent windows.
 #[derive(Clone)]
 pub struct Session {
+    #[cfg(all(any(unix, windows), feature = "interactive"))]
+    pub(crate) material: crate::workspace::Material,
     pub(crate) client: Client,
     pub(crate) context: Context,
 }

@@ -202,6 +202,11 @@ impl VaultSession {
         let t = Instant::now();
         let catalogue = Catalogue::open(self, &lock.root).map_err(WriteError::Storage)?;
         let (mut record, proof, save) = match &action {
+            PlanRequest::DraftFromNotes { .. } => {
+                return Err(WriteError::InvalidDocument(anyhow!(
+                    "scope notes require a workspace"
+                )));
+            }
             PlanRequest::Draft { source, edits } => {
                 if !valid_source(source) {
                     return Err(WriteError::InvalidDocument(anyhow!("Unknown plan source")));
@@ -214,6 +219,7 @@ impl VaultSession {
                     })
                     .collect();
                 let plan = DayPlan {
+                    basis: None,
                     id: Id::new_v4(),
                     source: source.clone(),
                     status: PlanStatus::Draft,

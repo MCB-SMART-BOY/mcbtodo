@@ -67,6 +67,7 @@ fn sample_plan() -> DayPlan {
         })
         .collect();
     DayPlan {
+        basis: None,
         id: Id::from_u128(1),
         status: PlanStatus::Draft,
         rows,

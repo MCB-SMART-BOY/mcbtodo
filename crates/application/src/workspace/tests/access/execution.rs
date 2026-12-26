@@ -760,3 +760,69 @@ fn ordinary_writer_cannot_take_over_an_assignment_after_getting_a_management_gra
     assert_eq!(app.workspace.head(), &before);
     Ok(())
 }
+
+#[test]
+fn only_the_starter_can_supply_one_reviewed_summary_for_an_agent_receipt() -> Result<()> {
+    use mcbtodo_domain::workspace::AgentDelivery;
+    let (_dir, mut app) = setup(16)?;
+    let (starter, ticket) = member_account(&mut app, "starter")?;
+    let (peer, other) = member_account(&mut app, "peer")?;
+    grant(&mut app, starter, &[Right::Read, Right::Write])?;
+    grant(&mut app, peer, &[Right::Read, Right::Write])?;
+    let at = Utc::now() - Duration::minutes(2);
+    let agent = Performer::Agent("fixture".into());
+    let begin = |run| start(A, run, agent.clone(), at);
+    let receive = |run| Action::Run {
+        update: RunUpdate::Receive { item: A, run, at },
+    };
+    let deliver = |run, text: &str| Action::Run {
+        update: RunUpdate::Deliver {
+            item: A,
+            run,
+            result: text.into(),
+        },
+    };
+    let [first, second, third] = std::array::from_fn(|_| Id::new_v4());
+    as_user(&mut app, ticket, assign(A, agent.clone()))?;
+    as_user(&mut app, ticket, begin(first))?;
+    assert!(as_user(&mut app, other, receive(first)).is_err());
+    assert!(as_user(&mut app, ticket, deliver(first, "too early")).is_err());
+    as_user(&mut app, ticket, receive(first))?;
+    let before = app.workspace.current()?.item(A).unwrap().execution.runs[0].clone();
+    assert_eq!(before.agent_delivery, Some(AgentDelivery::ReceiptOnly));
+    assert!(as_user(&mut app, other, deliver(first, "peer")).is_err());
+    assert!(submit(&mut app, vec![deliver(first, "owner")]).is_err());
+    for bad in [
+        deliver(second, "wrong"),
+        deliver(first, " "),
+        deliver(first, &"x".repeat(8193)),
+    ] {
+        assert!(as_user(&mut app, ticket, bad).is_err());
+    }
+    as_user(&mut app, ticket, deliver(first, "verified excerpt"))?;
+    let mut expected = before.clone();
+    expected.agent_delivery = Some(AgentDelivery::Shared);
+    expected.result = "verified excerpt".into();
+    assert_eq!(
+        app.workspace.current()?.item(A).unwrap().execution.runs[0],
+        expected
+    );
+    assert!(as_user(&mut app, ticket, deliver(first, "again")).is_err());
+    as_user(&mut app, ticket, review(A, first, false, "return"))?;
+    as_user(&mut app, ticket, begin(second))?;
+    // A legacy result with identical text must never gain delivery rights.
+    as_user(
+        &mut app,
+        ticket,
+        finish(A, second, at, true, &before.result),
+    )?;
+    assert!(as_user(&mut app, ticket, deliver(second, "forged")).is_err());
+    let old = serde_json::to_value(&app.workspace.current()?.item(A).unwrap().execution.runs[1])?;
+    assert!(old.get("agent_delivery").is_none());
+    as_user(&mut app, ticket, review(A, second, false, "return"))?;
+    as_user(&mut app, ticket, begin(third))?;
+    as_user(&mut app, ticket, receive(third))?;
+    as_user(&mut app, ticket, review(A, third, false, "return"))?;
+    assert!(as_user(&mut app, ticket, deliver(third, "too late")).is_err());
+    Ok(())
+}

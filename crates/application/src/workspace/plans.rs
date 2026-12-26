@@ -133,6 +133,7 @@ impl Resident {
             ] if id == other => None,
             [
                 Action::Add { .. }
+                | Action::Segments { .. }
                 | Action::Edit { .. }
                 | Action::Due { .. }
                 | Action::Inbox { .. }
@@ -235,12 +236,30 @@ impl Resident {
                                     value.map_or_else(|| "—".into(), |day| day.to_string())
                                 };
                                 format!("due {} → {}", date(old.due), date(w.due))
-                            } else if old.block != w.block {
-                                format!(
-                                    "{} → {}",
-                                    interval(old.block, zone),
-                                    interval(w.block, zone)
+                            } else if old.blocks().ne(w.blocks()) {
+                                let strict = self.restricted();
+                                let calendar = self.calendar.catch_up(state, head)?;
+                                let blocks = w.blocks().collect();
+                                collisions = conflicts(
+                                    state,
+                                    calendar,
+                                    &[Action::Segments { id: w.id, blocks }],
+                                    zone,
+                                    scope,
+                                    strict,
                                 )
+                                .0;
+                                let show = |item: &mcbtodo_domain::workspace::WorkItem| {
+                                    if item.block.is_none() {
+                                        interval(None, zone)
+                                    } else {
+                                        item.blocks()
+                                            .map(|b| interval(Some(b), zone))
+                                            .collect::<Vec<_>>()
+                                            .join(" · ")
+                                    }
+                                };
+                                format!("{} → {}", show(old), show(w))
                             } else if old.inbox != w.inbox {
                                 format!("inbox {} → {}", old.inbox, w.inbox)
                             } else {
@@ -317,9 +336,22 @@ impl Resident {
         self.submit(&request).map(Reply::Receipt)
     }
 
+    fn may_read_notes(&self, state: &State, scope: Id) -> bool {
+        use mcbtodo_domain::workspace::access::Right;
+        !self.restricted()
+            || self.actor().is_some_and(|actor| {
+                state
+                    .available_grants(actor.user, scope)
+                    .any(|g| g.rights.contains(&Right::Notes))
+            })
+    }
+
     pub(super) fn can_view_plan(&self, state: &State, p: &Proposal) -> bool {
         if !self.restricted() {
             return true;
+        }
+        if p.plan.basis.is_some() && !self.may_read_notes(state, p.scope) {
+            return false;
         }
         let visible = |id| state.visible(Some(p.scope), id, true);
         p.plan.rows.iter().all(|r| {
@@ -404,7 +436,16 @@ impl Resident {
             PlanRequest::List => return Ok(PlanResponse::Plans(self.summaries(Some(scope))?)),
             PlanRequest::Workbench { .. } => bail!("use the workspace board"),
             PlanRequest::Show { id } => self.inspect(scope, id)?.1.plan,
-            PlanRequest::Draft { source, edits } => {
+            draft @ (PlanRequest::Draft { .. } | PlanRequest::DraftFromNotes { .. }) => {
+                let (source, edits, basis) = match draft {
+                    PlanRequest::Draft { source, edits } => (source, edits, None),
+                    PlanRequest::DraftFromNotes {
+                        source,
+                        edits,
+                        basis,
+                    } => (source, edits, Some(basis)),
+                    _ => unreachable!(),
+                };
                 if source.trim().is_empty()
                     || source.len() > 128
                     || source.chars().any(char::is_control)
@@ -416,6 +457,7 @@ impl Resident {
                     zone,
                     Id::new_v4(),
                     source,
+                    basis,
                     edits
                         .into_iter()
                         .map(|edit| PlanChoice {
@@ -439,7 +481,8 @@ impl Resident {
                         .context("stale plan proof. Review the new differences");
                 }
                 let source = record.plan.source.clone();
-                self.draft(scope, zone, id, source, rows)?
+                let basis = record.plan.basis.clone();
+                self.draft(scope, zone, id, source, basis, rows)?
             }
             PlanRequest::Apply { id, proof } => {
                 self.decide(scope, id, proof, PlanStatus::Applied)?
@@ -478,6 +521,7 @@ impl Resident {
         zone: Tz,
         id: Id,
         source: String,
+        basis: Option<Box<PlanBasis>>,
         choices: Vec<PlanChoice>,
     ) -> Result<DayPlan> {
         if !(1..=MAX_PLAN_ROWS).contains(&choices.len()) {
@@ -490,6 +534,14 @@ impl Resident {
         let state = self.workspace.current()?;
         let head = self.workspace.head();
         let strict = self.restricted();
+        if let Some(bound) = &basis {
+            if !self.may_read_notes(state, scope) {
+                return Err(FailureCode::PermissionDenied).context("请先取得范围资料读取权限");
+            }
+            if state.note_basis(scope).as_ref() != Some(bound) {
+                return Err(FailureCode::Conflict).context("范围资料已变化，请重新阅读并起草计划");
+            }
+        }
         let mut resolve = |s: &mut String| -> Result<Id> {
             let id =
                 self.titles
@@ -563,6 +615,7 @@ impl Resident {
             seq: head.seq + 1,
             timezone: zone.name().into(),
             plan: DayPlan {
+                basis,
                 id,
                 source,
                 status: PlanStatus::Draft,
@@ -876,6 +929,13 @@ impl Resident {
                     conflicts(state, calendar, &actions, zone, record.scope, strict);
             }
         }
+        if plan.status == PlanStatus::Draft
+            && let Some(basis) = &plan.basis
+            && state.note_basis(record.scope).as_ref() != Some(basis)
+        {
+            plan.issues
+                .push("范围资料已变化，请重新阅读并起草计划。".into());
+        }
         let payload = serde_json::to_vec(&(
             head.root,
             head.epoch,
@@ -909,7 +969,14 @@ fn conflicts(
     let moves: BTreeMap<_, _> = actions
         .iter()
         .filter_map(|a| match a {
-            Action::Schedule { id, block } => Some((*id, *block)),
+            Action::Schedule { id, block } => {
+                let extra = state
+                    .item(*id)
+                    .into_iter()
+                    .flat_map(|w| w.extra_blocks.iter().copied());
+                Some((*id, block.iter().copied().chain(extra).collect::<Vec<_>>()))
+            }
+            Action::Segments { id, blocks } => Some((*id, blocks.clone())),
             _ => None,
         })
         .collect();
@@ -922,8 +989,17 @@ fn conflicts(
     let mut remaining = BTreeMap::new();
     let mut result = Vec::new();
     let mut overlaps = Vec::new();
-    for (&id, &b) in &moves {
-        let Some(b) = b else { continue };
+    for (&id, b) in moves
+        .iter()
+        .flat_map(|(id, slots)| slots.iter().map(move |b| (id, b)))
+    {
+        // An unchanged segment still occupies the calendar for other edits.
+        if state
+            .item(id)
+            .is_some_and(|item| item.blocks().any(|old| old == *b))
+        {
+            continue;
+        }
         for other in calendar
             .overlaps(b.start, b.end)
             .chain(moves.keys().copied())
@@ -932,10 +1008,12 @@ fn conflicts(
                 continue;
             }
             let Some(w) = state.item(other) else { continue };
-            if let Some(slot) = moves.get(&other).copied().unwrap_or(w.block)
-                && slot.start < b.end
-                && slot.end > b.start
-            {
+            let hits = |slot: &TimeBlock| slot.start < b.end && slot.end > b.start;
+            let overlap = match moves.get(&other) {
+                Some(blocks) => blocks.iter().copied().find(hits),
+                None => w.blocks().find(hits),
+            };
+            if let Some(slot) = overlap {
                 if pairs.len() > NOTICE_LIMIT {
                     remaining.insert(other, slot);
                     continue;

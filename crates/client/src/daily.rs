@@ -42,6 +42,11 @@ pub enum DailyAction {
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     },
+    /// Replace all intervals on one item atomically. Empty clears the schedule.
+    Segments {
+        item: ItemId,
+        blocks: Vec<(DateTime<Utc>, DateTime<Utc>)>,
+    },
     ClearSchedule(ItemId),
     Undo(CommitId),
 }
@@ -238,6 +243,17 @@ impl Session {
                     end: *end,
                 }),
             },
+            [Segments { item, blocks }]
+                if blocks.len() <= 32 && blocks.iter().all(|(start, end)| start < end) =>
+            {
+                Action::Segments {
+                    id: item.0,
+                    blocks: blocks
+                        .iter()
+                        .map(|&(start, end)| TimeBlock { start, end })
+                        .collect(),
+                }
+            }
             [ClearSchedule(item)] => Action::Schedule {
                 id: item.0,
                 block: None,

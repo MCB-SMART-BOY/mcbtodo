@@ -142,10 +142,11 @@ impl Period {
             .ok()
             .and_then(|days| date_window(days, zone));
         let in_period = |item: &WorkItem| {
-            item.block
-                .zip(window)
-                .filter(|(block, (start, end))| block.start < *end && block.end > *start)
-                .map(|(block, _)| block.start)
+            let (start, end) = window?;
+            item.blocks()
+                .filter(|b| b.start < end && b.end > start)
+                .map(|b| b.start)
+                .min()
         };
         let members: HashSet<_> = env
             .members
@@ -255,6 +256,7 @@ impl Period {
             "请先写下内容"
         );
         Ok(ResourceEdit::Revise {
+            expected_revision: existing,
             id: self.id(scope, page),
             home: scope,
             media: "text/markdown".into(),
@@ -386,13 +388,17 @@ mod tests {
         assert_ne!(id, period.id(root, Page::Plan));
         assert_ne!(id, period.id(root, Page::Review));
         let body = "# 灵感\n\n- [ ] 只记在这里  \n";
-        let write = || ResourceEdit::Revise {
+        let write = |expected_revision| ResourceEdit::Revise {
+            expected_revision,
             id,
             home: root,
             media: "text/markdown".into(),
             text: body.into(),
         };
-        assert_eq!(period.put(&env, root, Page::Note, body.into())?, write());
+        assert_eq!(
+            period.put(&env, root, Page::Note, body.into())?,
+            write(None)
+        );
         let revision = new_id();
         env.resources.push(Resource {
             id,
@@ -405,7 +411,10 @@ mod tests {
         });
         assert_eq!(period.revision(&env, root, Page::Note)?, Some(revision));
         assert_eq!(period.revision(&env, child, Page::Note)?, None);
-        assert_eq!(period.put(&env, root, Page::Note, body.into())?, write());
+        assert_eq!(
+            period.put(&env, root, Page::Note, body.into())?,
+            write(Some(revision))
+        );
         env.editable = false;
         assert!(period.put(&env, root, Page::Note, body.into()).is_err());
         env.editable = true;
@@ -506,6 +515,7 @@ mod tests {
             })
         };
         let due = WorkItem {
+            extra_blocks: vec![],
             execution: Default::default(),
             id: new_id(),
             home: root,
@@ -578,6 +588,12 @@ mod tests {
             vec![&due, &collected, &local]
         );
         assert_eq!(period.items(&env, child, zone).len(), 2);
+        let mut reviewed = collected.clone();
+        reviewed.due = None;
+        reviewed.block = block("2024-03-09T04:30:00Z", "2024-03-09T05:00:00Z");
+        reviewed.extra_blocks = vec![collected.block.unwrap(), local.block.unwrap()];
+        env.items = vec![reviewed.clone()];
+        assert_eq!(period.items(&env, root, zone), [&reviewed]);
         Ok(())
     }
 }

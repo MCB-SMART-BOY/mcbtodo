@@ -89,6 +89,7 @@ mod tests {
             feedback: String::new(),
             reviewed_by: None,
             reviewed_with: None,
+            agent_delivery: None,
             review_assigned_by: None,
         };
         Row {
@@ -101,6 +102,7 @@ mod tests {
                 inbox: false,
                 due: None,
                 block: None,
+                extra_blocks: vec![],
                 execution: Execution {
                     assignment: Assignment {
                         executor: Some(Performer::Me),

@@ -13,6 +13,7 @@ fn owner_context(base: &Cursor) -> crate::session::Context {
 
 fn fixture(root: &Path, open: Option<terminal::Open>) -> Workspace {
     Workspace {
+        material: Default::default(),
         root: root.to_owned(),
         scope: None,
         route: Route::Pending {
@@ -101,6 +102,7 @@ fn scoped_manager_checks_receipt_scope_even_when_auditing() -> Result<()> {
     original.actor.as_mut().unwrap().scope = Id::new_v4();
     let execute = move |_| Some(Ok(Reply::Receipt(original.clone())));
     let mut workspace = Workspace {
+        material: Default::default(),
         root: PathBuf::new(),
         scope: Some(context.scope.0),
         route: Route::Local(Box::new(execute), context),
@@ -126,6 +128,7 @@ fn preview_never_displays_a_receipt_as_a_save() -> Result<()> {
     };
     let request = request();
     let workspace = Workspace {
+        material: Default::default(),
         root: PathBuf::new(),
         scope: None,
         route: Route::Local(Box::new(execute), owner_context(&request.base)),

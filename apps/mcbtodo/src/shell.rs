@@ -21,6 +21,13 @@ pub(super) enum Commands {
     Whoami,
     /// Show the current Scope's directly linked Markdown descriptions as JSON.
     Notes,
+    /// Monday to Sunday, plus carry-over and unplanned work, grouped by work ID.
+    Week {
+        #[arg(long)]
+        date: Option<chrono::NaiveDate>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Manage workspace identities. A User may work through any input.
     User {
         #[command(subcommand)]
@@ -164,6 +171,7 @@ pub(super) fn run(
     let mut client = client(paths, target, false, scope)?;
     match cmd {
         Commands::Whoami => emit(client.whoami()?),
+        Commands::Week { date, .. } => emit(client.week(timezone(paths, zone)?, date)?),
         Commands::Notes => emit(client.notes()?),
         Commands::Session {
             command:

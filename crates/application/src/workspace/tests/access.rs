@@ -444,6 +444,11 @@ fn scope_notes_need_a_separate_grant_and_never_cross_home_or_revision() -> Resul
         unreachable!()
     };
     assert_eq!(view.notes.len(), 2);
+    assert_eq!(view.basis().omitted_count(), 1);
+    assert_eq!(
+        app.workspace.current()?.note_basis(root).unwrap(),
+        view.basis()
+    );
     let Reply::Environment(index) = app.handle_as(
         named(t),
         Command::Environment {
@@ -486,6 +491,14 @@ fn scope_notes_need_a_separate_grant_and_never_cross_home_or_revision() -> Resul
         unreachable!()
     };
     assert_eq!((view.notes.len(), view.omitted), (16, 2));
+    assert_eq!(
+        view.basis().omitted_count(),
+        2 + view.notes.iter().filter(|n| n.text.is_none()).count()
+    );
+    assert_eq!(
+        app.workspace.current()?.note_basis(root).unwrap(),
+        view.basis()
+    );
     app.handle(Command::Admin(Admin::Revoke { id: consent }))?;
     assert!(app.handle_as(named(t), Command::ScopeNotes).is_err());
     assert!(app.handle_as(named(t), Command::Head).is_ok());
@@ -1211,5 +1224,83 @@ fn rejoining_cannot_revive_old_delegations_or_their_descendants() -> Result<()> 
     assert!(state.grant(fresh.id).unwrap().revoked);
     assert!(state.active(&second));
     assert!(!state.active(&leaf));
+    Ok(())
+}
+
+#[test]
+fn note_basis_survives_unrelated_changes_but_never_refreshes_a_stale_draft() -> Result<()> {
+    let (_dir, mut app) = setup(16)?;
+    let root = app.workspace.head().root;
+    let (u, t) = user(&mut app, "planner")?;
+    grant(&mut app, u, &[Right::Read, Right::Draft, Right::Decide])?;
+    let doc = Id::new_v4();
+    let link = Id::new_v4();
+    let write = |body: &str| Action::Put {
+        id: doc,
+        home: root,
+        media: "text/markdown".into(),
+        text: body.into(),
+    };
+    submit(
+        &mut app,
+        vec![
+            write("private notes"),
+            Action::Link {
+                id: link,
+                item: root,
+                resource: doc,
+            },
+        ],
+    )?;
+    let notes_grant = grant(&mut app, u, &[Right::Read, Right::Notes])?;
+    let Reply::ScopeNotes(notes) = app.handle_as(named(t), Command::ScopeNotes)? else {
+        unreachable!()
+    };
+    let basis = serde_json::json!({"scope":root, "scope_revision":app.workspace.current()?.scope(root).unwrap().rev,
+        "notes":[{"resource":doc, "link":link, "revision":notes.notes[0].revision, "included":true}], "omitted":0});
+    let draft: PlanRequest = serde_json::from_value(serde_json::json!({
+        "action":"draft_from_notes", "source":"MCP", "basis":basis, "edits":[Edit::Rename {
+            target:A.to_string(),revision:None,title:"new work".into()
+        }]
+    }))?;
+    let call = |app: &mut Resident, request| -> Result<_> {
+        let Reply::Plan(PlanResponse::Plan(p)) = app.handle_as(named(t), plan(request))? else {
+            unreachable!()
+        };
+        Ok(*p)
+    };
+    let p = call(&mut app, draft.clone())?;
+    assert_eq!(serde_json::to_value(&p)?["basis"], basis);
+    assert!(!serde_json::to_string(&p)?.contains("private notes"));
+    let show = PlanRequest::Show { id: p.id };
+    let before = board(&mut app, t, None)?;
+    assert!(before.plans.as_ref().unwrap().iter().any(|s| s.id == p.id));
+    app.handle(Command::Admin(Admin::Revoke { id: notes_grant }))?;
+    let after = board(&mut app, t, Some(&before))?;
+    assert!(after.reset && !after.plans.as_ref().unwrap().iter().any(|s| s.id == p.id));
+    assert!(call(&mut app, show.clone()).is_err());
+    assert!(call(&mut app, draft.clone()).is_err());
+    grant(&mut app, u, &[Right::Read, Right::Notes])?;
+    assert_eq!(call(&mut app, show.clone())?.proof, p.proof);
+    submit(&mut app, vec![write("new notes")])?;
+    assert!(call(&mut app, draft).is_err());
+    let stale = call(&mut app, show)?;
+    assert_ne!(stale.proof, p.proof);
+    assert!(stale.issues.iter().any(|s| s.contains("资料")));
+    assert!(
+        call(
+            &mut app,
+            PlanRequest::Revise {
+                id: p.id,
+                proof: stale.proof.clone(),
+                rows: p.choices()
+            }
+        )
+        .is_err()
+    );
+    for proof in [p.proof, stale.proof] {
+        assert!(call(&mut app, PlanRequest::Apply { id: p.id, proof }).is_err());
+    }
+    assert_ne!(app.workspace.current()?.item(A).unwrap().title, "new work");
     Ok(())
 }

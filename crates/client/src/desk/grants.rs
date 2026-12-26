@@ -1405,6 +1405,86 @@ mod member_windows {
     }
 }
 
+/// Outstanding responsibility is distinct from access, team membership and
+/// historical authorship. Keep the original user and work identities.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Duty {
+    pub user: Id,
+    pub work: Id,
+    pub home: Id,
+    pub title: String,
+    pub completed: bool,
+    pub role: &'static str,
+}
+
+impl Desk {
+    pub fn team_duties_at(&self, observed: &ScopeAccess) -> Result<Vec<Duty>> {
+        use super::{Performer, RunStatus};
+        let session = self.team_session(observed, observed.scope)?;
+        session.decode_scope_access(observed.clone())?;
+        let env = session.inventory(self.zone, self.view.date)?;
+        ensure!(
+            env.editable && env.cursor == observed.cursor,
+            "名册或工作已更新，请重新核对"
+        );
+        let mut duties = Vec::new();
+        for item in env.items {
+            let exec = &item.execution;
+            let Some(by) = exec.assigned_by else { continue };
+            let completed = !item.status.is_active();
+            let account = |role: Option<&Performer>| match role {
+                Some(Performer::Member(id)) => *id,
+                _ => by,
+            };
+            let mut record = |user, role| {
+                duties.push(Duty {
+                    user,
+                    role,
+                    completed,
+                    work: item.id,
+                    home: item.home,
+                    title: item.title.clone(),
+                })
+            };
+            let latest = exec.runs.last();
+            let status = latest.map(|r| r.status);
+            if let Some(r) = latest.filter(|r| r.status == RunStatus::Running) {
+                record(r.started_by, "计时中");
+            }
+            if status == Some(RunStatus::PendingReview) {
+                record(account(exec.assignment.reviewer.as_ref()), "待复核");
+                if let Some(run) = latest.filter(|r| {
+                    r.agent_delivery == Some(mcbtodo_domain::workspace::AgentDelivery::ReceiptOnly)
+                }) {
+                    record(run.started_by, "仅收件，待核对交付");
+                }
+            } else if !completed && exec.assignment.reviewer.is_some() {
+                record(account(exec.assignment.reviewer.as_ref()), "复核人");
+            }
+            if status == Some(RunStatus::Returned) {
+                record(account(exec.assignment.executor.as_ref()), "退回跟进");
+            } else if !completed && exec.assignment.executor.is_some() {
+                record(account(exec.assignment.executor.as_ref()), "执行人");
+            }
+            if !completed
+                || matches!(
+                    status,
+                    Some(RunStatus::Running | RunStatus::PendingReview | RunStatus::Returned)
+                )
+            {
+                record(by, "指派人");
+                for role in &exec.assignment.observers {
+                    if matches!(role, Performer::Me | Performer::Member(_)) {
+                        record(account(Some(role)), "关注人");
+                    }
+                }
+            }
+        }
+        duties.sort_by_key(|d| (d.user, d.home, d.work, d.role));
+        Ok(duties)
+    }
+}
+
 #[cfg(test)]
 mod team_tests {
     use super::*;

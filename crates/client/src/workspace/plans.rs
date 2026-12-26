@@ -25,7 +25,7 @@ impl Expected {
             List => Self::List,
             Workbench { date } => Self::Workbench(*date),
             Show { id } => Self::Show(*id),
-            Draft { .. } => Self::Write(None, PlanStatus::Draft),
+            Draft { .. } | DraftFromNotes { .. } => Self::Write(None, PlanStatus::Draft),
             Revise { id, .. } => Self::Write(Some(*id), PlanStatus::Draft),
             Apply { id, .. } => Self::Write(Some(*id), PlanStatus::Applied),
             Undo { id, .. } => Self::Write(Some(*id), PlanStatus::Undone),
@@ -64,6 +64,34 @@ impl Expected {
 
 impl Workspace {
     pub fn plan(&mut self, zone: Tz, request: PlanRequest) -> Result<PlanResponse> {
+        let read = self.material.lock().expect("scope material").clone();
+        let request = match (request, read) {
+            (PlanRequest::Draft { source, edits }, Some(basis)) => PlanRequest::DraftFromNotes {
+                source,
+                edits,
+                basis,
+            },
+            (request @ PlanRequest::Revise { id, .. }, Some(basis)) => {
+                let PlanResponse::Plan(plan) = Expected::Show(id)
+                    .check(self.call(plan_command(zone, PlanRequest::Show { id }))?)?
+                else {
+                    return Err(ClientError::InvalidResponse.into());
+                };
+                anyhow::ensure!(
+                    plan.basis.as_ref() == Some(&basis),
+                    "本次阅读的资料与原计划不同，请新建草稿"
+                );
+                request
+            }
+            (request @ PlanRequest::DraftFromNotes { .. }, Some(read)) => {
+                anyhow::ensure!(
+                    matches!(&request, PlanRequest::DraftFromNotes {basis,..} if *basis == read),
+                    "请核对本次阅读的资料"
+                );
+                request
+            }
+            (request, _) => request,
+        };
         let expected = Expected::for_request(&request);
         expected.check(self.call(plan_command(zone, request))?)
     }
@@ -83,6 +111,7 @@ mod tests {
         };
         let reply = |id, status| {
             Reply::Plan(PlanResponse::Plan(Box::new(DayPlan {
+                basis: None,
                 id,
                 status,
                 source: "test".into(),

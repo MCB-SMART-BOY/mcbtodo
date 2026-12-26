@@ -1072,3 +1072,80 @@ fn management_handoff_requires_a_separate_ticket_and_fences_local_authority_on_r
     assert!(!run(&["user", "add", "another"])?.status.success());
     Ok(())
 }
+
+#[test]
+fn segments_cli_add_exact_move_remove_and_restore_without_forking_work() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    read(home, &["init", "Work"])?;
+    let cli = |args: &[&str]| -> Result<Output> {
+        Ok(mcb(home)
+            .args(["--vault", "data", "--timezone", "Asia/Shanghai"])
+            .args(args)
+            .output()?)
+    };
+    let json = |args: &[&str]| -> Result<Value> {
+        let result = cli(args)?;
+        assert!(result.status.success(), "{result:?}");
+        Ok(serde_json::from_slice(&result.stdout)?)
+    };
+    let id = id(&json(&["add", "综合作业", "--json"])?).to_string();
+    json(&["schedule", &id, "2026-12-15T09:00", "10:00", "--json"])?;
+    let show =
+        || -> Result<Value> { Ok(json(&["show", &id, "--json"])?["rows"][0]["item"].take()) };
+    let original = show()?;
+    let append = [
+        "schedule",
+        &id,
+        "2026-12-17T23:30",
+        "2026-12-18T00:15",
+        "--append",
+        "--json",
+    ];
+    let preview = json(&[&append[..], &["--preview"]].concat())?;
+    assert_eq!(show()?, original);
+    json(
+        &[
+            &append[..],
+            &["--confirm", preview["proof"].as_str().unwrap()],
+        ]
+        .concat(),
+    )?;
+    assert_eq!(
+        json(&["today", "--date", "2026-12-18", "--json"])?["rows"][0]["item"]["id"],
+        id
+    );
+    assert!(!cli(&["unschedule", &id])?.status.success());
+    assert!(
+        !cli(&["move", &id, "2026-12-18T13:00", "14:00"])?
+            .status
+            .success()
+    );
+    assert!(!cli(&append)?.status.success());
+    json(&[
+        "move",
+        &id,
+        "2026-12-18T13:00",
+        "14:00",
+        "--from",
+        "2026-12-17T23:30",
+        "--json",
+    ])?;
+    let moved = show()?;
+    assert_eq!(moved["block"], original["block"]);
+    assert_eq!(moved["extra_blocks"][0]["start"], "2026-12-18T05:00:00Z");
+    let removed = json(&[
+        "unschedule",
+        &id,
+        "--from",
+        "2026-12-15T09:00",
+        "--until",
+        "10:00",
+        "--json",
+    ])?;
+    assert_eq!(show()?["block"], moved["extra_blocks"][0]);
+    json(&["undo", removed["commit"].as_str().unwrap(), "--json"])?;
+    assert_eq!(show()?["extra_blocks"], moved["extra_blocks"]);
+    assert_eq!(show()?["block"], original["block"]);
+    Ok(())
+}

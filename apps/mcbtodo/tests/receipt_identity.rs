@@ -315,3 +315,43 @@ fn named_cli_can_query_its_own_mcp_receipt_only() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn segments_mcp_scoped_write_and_read_use_same_id_and_full_calendar() -> Result<()> {
+    let item = Id::new_v4();
+    let blocks = json!([
+        {"start":"2026-12-15T01:00:00Z","end":"2026-12-15T02:00:00Z"},
+        {"start":"2026-12-17T15:30:00Z","end":"2026-12-17T16:30:00Z"}
+    ]);
+    let (out, receipts, _) = exercise(
+        Principal::NamedScoped,
+        &["mcp", "serve", "--allow-work-changes"],
+        |base| {
+            let req = json!({"base":base,"request_id":Id::new_v4(),"actions":[
+                {"op":"add","home":base.root,"id":item,"title":"A report"},
+                {"op":"segments","id":item,"blocks":blocks}
+            ]});
+            [
+                json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
+                    "protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}
+                }}),
+                json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"workspace_submit","arguments":{"request":req}}}),
+                json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"daily_show","arguments":{"target":item}}}),
+            ].iter().map(|v|format!("{v}\n")).collect()
+        },
+        |_| {},
+    )?;
+    assert!(out.status.success(), "{out:?}");
+    let replies: Vec<Value> = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter()
+        .collect::<serde_json::Result<_>>()?;
+    assert!(replies[1].to_string().contains("segments"));
+    assert_eq!(receipts.len(), 1);
+    let row = &replies[3]["result"]["structuredContent"]["rows"][0]["item"];
+    assert_eq!(row["id"], json!(item), "{:?}", replies[3]);
+    assert_eq!(row["block"], blocks[0]);
+    assert_eq!(row["extra_blocks"][0], blocks[1]);
+    Ok(())
+}

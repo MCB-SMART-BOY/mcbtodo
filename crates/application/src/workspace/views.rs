@@ -6,9 +6,6 @@ use mcbtodo_domain::{
     time::{DateSpan, date_window},
 };
 
-const NOTE_LIMIT: usize = 16;
-const NOTE_BYTES: u64 = 16 * 1024;
-
 fn resource_label(text: &str, markdown: bool) -> Option<String> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let title = if markdown {
@@ -232,33 +229,33 @@ impl Resident {
     pub(super) fn scope_notes(&self, id: Id) -> Result<ScopeNotes> {
         let state = self.workspace.current()?;
         let scope = state.scope(id).context("unknown scope")?;
-        let mut remaining = NOTE_BYTES;
-        let mut notes = Vec::new();
-        let mut visible = state.scope_notes(id);
-        for (link, doc) in visible.by_ref().take(NOTE_LIMIT) {
-            let text = if doc.len <= remaining {
-                remaining -= doc.len;
+        let basis = state.note_basis(id).context("unknown scope")?;
+        let mut notes = Vec::with_capacity(basis.notes.len());
+        for note in basis.notes {
+            let doc = state.resource(note.resource).context("unknown material")?;
+            let text = if note.included {
                 Some(String::from_utf8(
-                    self.workspace.read(doc.id, Some(doc.revision))?,
+                    self.workspace.read(doc.id, Some(note.revision))?,
                 )?)
             } else {
                 None
             };
             notes.push(Note {
-                link,
+                link: note.link,
                 resource: doc.id,
-                revision: doc.revision,
+                revision: note.revision,
                 bytes: doc.len,
                 text,
             });
         }
         Ok(ScopeNotes {
+            scope_revision: scope.rev,
             cursor: self.workspace.head().clone(),
             scope: id,
             name: scope.name.clone(),
             project: scope.project,
             notes,
-            omitted: visible.count(),
+            omitted: basis.omitted,
         })
     }
 }
@@ -280,17 +277,17 @@ impl Day {
             && item.status.is_active()
             && (item.due == Some(self.date)
                 || item
-                    .block
-                    .is_some_and(|b| b.start < self.end && b.end > self.start))
+                    .blocks()
+                    .any(|b| b.start < self.end && b.end > self.start))
     }
 
     fn row(&self, item: &WorkItem, ready: bool) -> Row {
         let active = !item.inbox && item.status.is_active();
         let today = self.today(item);
         let overdue = active && item.due.is_some_and(|d| d < self.date);
-        let unscheduled = active && item.block.is_none_or(|b| b.end <= self.start);
+        let unscheduled = active && item.blocks().all(|b| b.end <= self.start);
         let yesterday = active
-            && item.block.is_some_and(|b| {
+            && item.blocks().any(|b| {
                 Some(
                     (b.end - chrono::Duration::nanoseconds(1))
                         .with_timezone(&self.timezone)
@@ -460,9 +457,10 @@ impl Resident {
                 // A different occurrence outside the requested range must
                 // never displace an earlier visible item when truncating.
                 let at = w
-                    .block
+                    .blocks()
                     .filter(|b| b.start < window_end && b.end > start)
-                    .map(|b| b.start.max(start));
+                    .map(|b| b.start.max(start))
+                    .min();
                 let block_day = at.map(|t| t.with_timezone(&zone).date_naive());
                 let due = w.due.filter(|d| (date..=through).contains(d));
                 let first = block_day.into_iter().chain(due).min();
@@ -527,6 +525,16 @@ impl Resident {
                         .any(|(old, id)| Some(*old) == scope || state.visible(scope, *id, true));
                     moved
                         || p.batch.changes.iter().any(|c| match c {
+                            // A Notes grant (including a delegated path) changes
+                            // which historical plan bindings are visible.
+                            Change::Grant(grant)
+                                if Some(grant.scope) == scope
+                                    && grant.rights.contains(
+                                        &mcbtodo_domain::workspace::access::Right::Notes,
+                                    ) =>
+                            {
+                                true
+                            }
                             Change::Proposal(plan) if Some(plan.scope) == scope => {
                                 !self.can_view_plan(state, plan)
                             }
@@ -702,6 +710,99 @@ impl Resident {
             },
             removed,
             plans,
+        })
+    }
+}
+
+impl Resident {
+    pub(super) fn week(
+        &self,
+        scope: Option<Id>,
+        zone: Tz,
+        date: Option<NaiveDate>,
+    ) -> Result<Week> {
+        use mcbtodo_domain::workspace::access::Right;
+        use std::collections::BTreeMap;
+        let date = date.unwrap_or_else(|| Utc::now().with_timezone(&zone).date_naive());
+        let monday = date
+            .checked_sub_days(chrono::Days::new(
+                date.weekday().num_days_from_monday().into(),
+            ))
+            .context("invalid week")?;
+        let through = monday
+            .checked_add_days(chrono::Days::new(6))
+            .context("invalid week")?;
+        let (start, end) =
+            date_window(DateSpan::new(monday, through)?, zone).context("invalid local week")?;
+        let state = self.workspace.current()?;
+        let strict = self.restricted();
+        let allowed = |right| {
+            !strict
+                || self.actor().is_some_and(|a| {
+                    state
+                        .available_grants(a.user, a.scope)
+                        .any(|g| !g.rights.contains(&Right::Manage) && g.rights.contains(&right))
+                })
+        };
+        let (can_write, can_draft) = (allowed(Right::Write), allowed(Right::Draft));
+        let mut collected: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        if !strict && scope.is_none() {
+            for member in state.members() {
+                collected.entry(member.item).or_default().push(member.scope);
+            }
+        }
+        let mut names = BTreeMap::new();
+        let mut rows = Vec::new();
+        for item in state.items().filter(|i| state.visible(scope, i.id, strict)) {
+            let blocks: Vec<_> = item
+                .blocks()
+                .filter(|b| b.start < end && b.end > start)
+                .collect();
+            let first_day = blocks
+                .iter()
+                .map(|b| b.start.with_timezone(&zone).date_naive().max(monday))
+                .chain(item.due.filter(|d| (monday..=through).contains(d)))
+                .min();
+            let backlog = item.status.is_active()
+                && (item.inbox
+                    || item.due.is_some_and(|d| d < monday)
+                    || item.due.is_none() && item.blocks().all(|b| b.end <= start));
+            if first_day.is_none() && !backlog {
+                continue;
+            }
+            let mut targets = vec![scope.unwrap_or(item.home)];
+            if let Some(mut others) = collected.remove(&item.id) {
+                others.sort_unstable();
+                targets.extend(others.into_iter().filter(|id| *id != item.home));
+            }
+            for id in targets.iter().copied().chain([item.home]) {
+                if let Some(s) = state.scope(id) {
+                    names.entry(id).or_insert_with(|| s.name.clone());
+                }
+            }
+            rows.push(WeekRow {
+                id: item.id,
+                home: item.home,
+                title: item.title.clone(),
+                status: item.status,
+                inbox: item.inbox,
+                due: item.due,
+                blocks,
+                first_day,
+                targets,
+                can_write,
+                can_draft,
+            });
+        }
+        rows.sort_by_key(|r| (r.first_day.is_none(), r.first_day, r.due, r.id));
+        Ok(Week {
+            cursor: self.workspace.head().clone(),
+            monday,
+            through,
+            timezone: zone.name().into(),
+            scope,
+            names,
+            rows,
         })
     }
 }

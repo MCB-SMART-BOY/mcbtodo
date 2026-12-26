@@ -121,8 +121,16 @@ impl Desk {
         )?)?;
         // Only change the isolated job attachment. The public CLI and
         // custom chat adapter payloads retain their UTC contract.
-        if let Some(block) = &task.chosen()?.item.block {
+        let item = &task.chosen()?.item;
+        if let Some(block) = &item.block {
             data["focus"]["block"] = local_block(block, self.zone);
+            if !item.extra_blocks.is_empty() {
+                data["focus"]["extra_blocks"] = item
+                    .extra_blocks
+                    .iter()
+                    .map(|b| local_block(b, self.zone))
+                    .collect();
+            }
         }
         Ok(serde_json::to_string(&data)?)
     }

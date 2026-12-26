@@ -9,7 +9,7 @@ pub mod access;
 use access::{Attribution, Grant, Session, User};
 mod daily;
 mod execution;
-pub use execution::{Assignment, Execution, Performer, Run, RunStatus, RunUpdate};
+pub use execution::{AgentDelivery, Assignment, Execution, Performer, Run, RunStatus, RunUpdate};
 mod plans;
 pub mod service;
 pub use daily::Previous;
@@ -107,6 +107,11 @@ pub enum Action {
     },
     Run {
         update: RunUpdate,
+    },
+    /// Atomically replace all intervals in user order. An explicit empty list clears them.
+    Segments {
+        id: Id,
+        blocks: Vec<TimeBlock>,
     },
     Schedule {
         id: Id,
@@ -215,7 +220,10 @@ pub struct WorkItem {
     pub status: WorkItemStatus,
     pub inbox: bool,
     pub due: Option<NaiveDate>,
+    /// First interval in user order. For all occupied time, use Self::blocks.
     pub block: Option<TimeBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_blocks: Vec<TimeBlock>,
     #[serde(default, skip_serializing_if = "Execution::is_empty")]
     pub execution: Execution,
 }
@@ -1356,6 +1364,7 @@ impl State {
                 Action::Edit { id, .. }
                 | Action::Due { id, .. }
                 | Action::Schedule { id, .. }
+                | Action::Segments { id, .. }
                 | Action::Inbox { id, .. } => {
                     next.items
                         .get_mut(id)

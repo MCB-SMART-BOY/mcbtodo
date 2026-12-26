@@ -97,6 +97,7 @@ fn classify(cmd: &Command, zone: &str, scope: Id) -> Result<Mode> {
                     Action::Add { home, .. } => *home == scope,
                     Action::Inbox { .. }
                     | Action::Schedule { .. }
+                    | Action::Segments { .. }
                     | Action::Edit { .. }
                     | Action::Due { .. }
                     | Action::Done { .. }
@@ -135,6 +136,25 @@ fn agent_reply(mut reply: Reply) -> Reply {
 }
 
 fn exchange(session: &crate::Session, command: Command) -> Result<Reply, Failure> {
+    // A CLI bridge has no Workspace wrapper. Carry the scope read across
+    // that boundary just like an ordinary SDK or MCP proposal.
+    let command = match command {
+        Command::Plan {
+            timezone,
+            request: PlanRequest::Draft { source, edits },
+        } => {
+            let request = match session.material.lock().expect("scope material").clone() {
+                Some(basis) => PlanRequest::DraftFromNotes {
+                    source,
+                    edits,
+                    basis,
+                },
+                None => PlanRequest::Draft { source, edits },
+            };
+            Command::Plan { timezone, request }
+        }
+        other => other,
+    };
     let id = workspace::request_id(&command);
     session
         .exchange(command)
@@ -449,6 +469,7 @@ mod tests {
             block: None,
             due: None,
             inbox: false,
+            extra_blocks: vec![],
             execution: Execution {
                 assigned_by: Some(Id::new_v4()),
                 assignment: Assignment {

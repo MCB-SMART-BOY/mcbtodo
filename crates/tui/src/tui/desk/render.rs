@@ -303,12 +303,21 @@ fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, active: bool, theme: The
 }
 
 fn times(row: &Row, ui: &Ui) -> Option<String> {
-    let block = row.item.block?;
+    let block = row
+        .item
+        .blocks_on(ui.desk.view.date, ui.desk.zone)
+        .min_by_key(|b| b.start)
+        .or(row.item.block)?;
     let local = |t: chrono::DateTime<chrono::Utc>| t.with_timezone(&ui.desk.zone);
     let (start, end) = (local(block.start), local(block.end));
     let fmt = |same| if same { "%R" } else { "%m-%d %R" };
+    let count = if row.item.extra_blocks.is_empty() {
+        String::new()
+    } else {
+        format!(" · 共{}段", 1 + row.item.extra_blocks.len())
+    };
     Some(format!(
-        "{}–{}",
+        "{}–{}{count}",
         start.format(fmt(start.date_naive() == ui.desk.view.date)),
         end.format(fmt(end.date_naive() == start.date_naive()))
     ))
@@ -381,7 +390,9 @@ fn inspect(frame: &mut Frame<'_>, area: Rect, ui: &Ui, theme: Theme) {
     if ui.desk.can_write_work() {
         lines.push(Line::default());
         lines.push(Line::styled(
-            if row.item.block.is_some() {
+            if !row.item.extra_blocks.is_empty() {
+                "m 移动首段   其他时段用 move --from"
+            } else if row.item.block.is_some() {
                 "m 移动   n 取消安排"
             } else {
                 "t 安排时间"

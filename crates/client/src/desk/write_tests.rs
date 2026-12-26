@@ -47,6 +47,7 @@ fn board(seq: u64) -> View {
     let rows = [A, B]
         .map(|id| Row {
             item: WorkItem {
+                extra_blocks: vec![],
                 execution: Default::default(),
                 id,
                 title: if id == A { "A" } else { "B" }.into(),
@@ -648,6 +649,7 @@ fn applied_plan_survives_a_failed_read_and_cannot_be_repeated() -> Result<()> {
     let check = service(&paths)?;
     let mut window = desk(&paths)?;
     let mut plan = DayPlan {
+        basis: None,
         id: Id::new_v4(),
         source: "review".into(),
         status: PlanStatus::Draft,
@@ -1018,6 +1020,7 @@ fn lost_plan_confirmation_requires_a_fresh_review_and_never_fabricates_a_receipt
     let mut window = desk(&paths)?;
     let id = Id::new_v4();
     let mut plan = DayPlan {
+        basis: None,
         id,
         source: "review".into(),
         status: PlanStatus::Draft,

@@ -56,6 +56,11 @@ impl Item {
     pub fn due(&self) -> Option<Date> {
         self.0.due
     }
+    /// All appointments, in the original user-defined order.
+    pub fn segments(&self) -> impl Iterator<Item = (DateTime<Utc>, DateTime<Utc>)> + '_ {
+        self.0.blocks().map(|b| (b.start, b.end))
+    }
+    /// First appointment only. Use segments() to inspect the whole schedule.
     pub fn scheduled(&self) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
         self.0.block.map(|b| (b.start, b.end))
     }
@@ -466,6 +471,87 @@ impl Session {
         Ok(Resolved {
             cursor: self.cursor(cursor, None)?,
             items: items.into_iter().map(Item).collect(),
+        })
+    }
+}
+
+/// A week in the exact scope of the session. Unlike a board, this does not
+/// contain execution history, team members or document bodies.
+pub struct Week {
+    pub cursor: Cursor,
+    pub monday: Date,
+    pub through: Date,
+    pub rows: Vec<WeekItem>,
+}
+
+pub struct WeekItem {
+    pub id: ItemId,
+    pub title: String,
+    pub home: ScopeId,
+    pub home_name: String,
+    pub targets: Vec<ScopeId>,
+    pub can_draft: bool,
+    pub can_write: bool,
+    pub status: Status,
+    pub inbox: bool,
+    pub due: Option<Date>,
+    pub first_day: Option<Date>,
+    pub segments: Vec<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
+impl Session {
+    /// Read one authorized scope. The desktop's owner-only aggregate is a
+    /// distinct operation and never widens this session's authority.
+    pub fn week(&self, date: Date, zone: TimeZone) -> Result<Week, ClientError> {
+        let Reply::Week(week) = self.read(Command::Week {
+            date: Some(date),
+            timezone: zone.name().into(),
+        })?
+        else {
+            return Err(ClientError::InvalidResponse);
+        };
+        if week.scope != Some(self.scope().0)
+            || week.timezone != zone.name()
+            || !(week.monday..=week.through).contains(&date)
+            || (week.through - week.monday).num_days() != 6
+        {
+            return Err(ClientError::ContextMismatch);
+        }
+        let cursor = self.cursor(week.cursor, Some(zone))?;
+        let mut ids = HashSet::new();
+        let mut rows = Vec::new();
+        for r in week.rows {
+            if !ids.insert(r.id)
+                || r.targets != [self.scope().0]
+                || r.id.is_nil()
+                || r.home.is_nil()
+            {
+                return Err(ClientError::InvalidResponse);
+            }
+            rows.push(WeekItem {
+                id: ItemId(r.id),
+                title: r.title,
+                home: ScopeId(r.home),
+                home_name: week
+                    .names
+                    .get(&r.home)
+                    .ok_or(ClientError::InvalidResponse)?
+                    .clone(),
+                targets: r.targets.into_iter().map(ScopeId).collect(),
+                can_draft: r.can_draft,
+                can_write: r.can_write,
+                status: Status::from_domain(r.status),
+                inbox: r.inbox,
+                due: r.due,
+                first_day: r.first_day,
+                segments: r.blocks.into_iter().map(|b| (b.start, b.end)).collect(),
+            });
+        }
+        Ok(Week {
+            cursor,
+            monday: week.monday,
+            through: week.through,
+            rows,
         })
     }
 }

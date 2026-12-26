@@ -601,6 +601,68 @@ impl Desk {
         // Hold the per-chat lock through dispatch, draft publication and the
         // final transcript update. Unrelated conversations remain independent.
         let _lock = self.chat_lock()?;
+        self.record_locked(input, ask, dispatch)
+    }
+
+    /// Hold the cross-process lock through validation, optional timing start,
+    /// dispatch and recording. The callback can only advance the workspace,
+    /// not redirect the question. Recheck the payload and recipient afterwards.
+    pub fn ask_checked(
+        &mut self,
+        action: DeskAction,
+        skills: &[super::VaultSkill],
+        before: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        self.question = super::QuestionProgress::NotSent;
+        let DeskAction::Ask { ref prompt, focus } = action else {
+            anyhow::bail!("请提交提问");
+        };
+        let label = action.checked_label()?;
+        let _lock = self.chat_lock()?;
+        let payload = self.prepare_question(prompt, focus, skills)?;
+        let binding = |d: &Desk| {
+            (
+                d.view.cursor.root,
+                d.view.cursor.epoch,
+                d.user_id(),
+                d.session_id(),
+                d.scope,
+                d.conversation_id(),
+                d.focus,
+                d.agent_name().to_owned(),
+                d.active_model()
+                    .map(|(m, personal)| (m.to_owned(), personal)),
+                d.active_endpoint().map(str::to_owned),
+                d.active_service_id(),
+            )
+        };
+        let target = binding(self);
+        let stream = Arc::clone(&self.stream);
+        self.record_locked(&label, Some(focus), |desk| {
+            desk.with_feedback(before)?;
+            ensure!(
+                Arc::ptr_eq(&stream, &desk.stream)
+                    && binding(desk) == target
+                    && desk.prepare_question(
+                        match &action {
+                            DeskAction::Ask { prompt, .. } => prompt,
+                            _ => unreachable!(),
+                        },
+                        focus,
+                        skills,
+                    )? == payload,
+                "提问接收方、权限或附件已变化，未发送"
+            );
+            desk.with_turn_skills(skills, |desk| desk.execute_control(action, &label))
+        })
+    }
+
+    fn record_locked(
+        &mut self,
+        input: &str,
+        ask: Option<bool>,
+        dispatch: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         let mut pending = None;
         if let Some(focus) = ask
             && matches!(self.agent_name(), "codex" | "opencode")
@@ -800,6 +862,18 @@ mod tests {
         assert!(desk.chats.entries[0].messages.is_empty());
         {
             let _other_window = desk.chat_lock()?;
+            let action = DeskAction::Ask {
+                prompt: "private".into(),
+                focus: false,
+            };
+            let err = desk
+                .ask_checked(action, &[], |_| panic!("started under lock"))
+                .unwrap_err();
+            assert!(err.to_string().contains("另一窗口"));
+            assert_eq!(
+                desk.question_progress(),
+                super::super::QuestionProgress::NotSent
+            );
             for switch in [
                 "/agent local",
                 "/agent opencode --model http://127.0.0.1:1234/v1 org/second",
@@ -883,6 +957,7 @@ mod tests {
         let home = tempfile::tempdir()?;
         let mut source = open(home.path(), cursor(), Id::new_v4(), Id::new_v4());
         let mut plan = DayPlan {
+            basis: None,
             id: Id::new_v4(),
             status: PlanStatus::Applied,
             source: "shared".into(),

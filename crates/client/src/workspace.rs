@@ -67,7 +67,12 @@ impl Session {
     }
 }
 
+/// A scope read is shared by session clones (notably MCP tool calls).
+/// Merely checking an inventory or searching it never changes this context.
+pub(crate) type Material = std::sync::Arc<std::sync::Mutex<Option<Box<crate::PlanBasis>>>>;
+
 pub struct Workspace {
+    material: Material,
     root: PathBuf,
     scope: Option<Id>,
     route: Route,
@@ -219,6 +224,7 @@ fn query_command(zone: Tz, query: Query, date: Option<NaiveDate>, limit: Option<
 impl Workspace {
     pub(crate) fn bound(session: Session) -> Self {
         Self {
+            material: session.material.clone(),
             scope: Some(session.scope().0),
             root: session.client.root_path().to_owned(),
             route: Route::Online(Box::new(session)),
@@ -365,6 +371,42 @@ impl Workspace {
         ensure!(items.len() == count, "incomplete work selection");
         self.check_cursor(&cursor)?;
         Ok((cursor, items))
+    }
+
+    /// Weekly read under the exact terminal/MCP binding. Explicit scopes never expand.
+    pub fn week(
+        &mut self,
+        zone: Tz,
+        date: Option<NaiveDate>,
+    ) -> Result<mcbtodo_domain::workspace::service::Week> {
+        let Reply::Week(result) = self.call(Command::Week {
+            timezone: zone.name().into(),
+            date,
+        })?
+        else {
+            bail!("expected weekly view")
+        };
+        self.check_cursor(&result.cursor)?;
+        ensure!(
+            self.scope.is_none_or(|s| result.scope == Some(s))
+                && result.timezone == zone.name()
+                && date.is_none_or(|d| (result.monday..=result.through).contains(&d)),
+            "unexpected week context"
+        );
+        Ok(*result)
+    }
+
+    /// The only unscoped operation exposed by the interactive workbench.
+    pub(crate) fn my_week(
+        mut self,
+        owner: bool,
+        zone: Tz,
+        date: NaiveDate,
+    ) -> Result<mcbtodo_domain::workspace::service::Week> {
+        if owner {
+            self.scope = None;
+        }
+        self.week(zone, Some(date))
     }
 
     pub fn query(

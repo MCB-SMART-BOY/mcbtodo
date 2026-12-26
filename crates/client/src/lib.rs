@@ -15,8 +15,11 @@ mod outcome;
 mod plans;
 mod session;
 mod view;
+pub use mcbtodo_domain::planning::{NoteRevision, PlanBasis};
 pub use mcbtodo_domain::workspace::access::ScopeMember;
-pub use mcbtodo_domain::workspace::{Assignment, Execution, Performer, Run, RunStatus, RunUpdate};
+pub use mcbtodo_domain::workspace::{
+    AgentDelivery, Assignment, Execution, Performer, Run, RunStatus, RunUpdate,
+};
 
 pub use changes::{ChangeBatch, ChangePage};
 pub use chrono::{DateTime, NaiveDate as Date, Utc};
@@ -32,7 +35,7 @@ pub use session::{
 };
 pub use view::{
     BoardDelta, BoardSnapshot, Item, PlanStatus, PlanSummary, Query, QueryResult, Resolved, Row,
-    Scope, Status,
+    Scope, Status, Week, WeekItem,
 };
 
 #[cfg(feature = "native-agent")]

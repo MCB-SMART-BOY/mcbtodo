@@ -21,7 +21,9 @@ pub mod planning {
     };
 }
 pub mod workspace {
-    pub use mcbtodo_domain::workspace::service::{Activity, RecentEdit, RecentKind, Row, View};
+    pub use mcbtodo_domain::workspace::service::{
+        Activity, RecentEdit, RecentKind, Row, View, Week, WeekRow,
+    };
     pub use mcbtodo_domain::workspace::{
         Action, Cursor, Member, RelationKind, Scope, TimeBlock, WorkItem,
     };

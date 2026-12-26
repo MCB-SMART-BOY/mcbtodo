@@ -13,6 +13,12 @@ pub enum PlanRequest {
         source: String,
         edits: Vec<Edit>,
     },
+    /// The exact scope material read before composing these edits.
+    DraftFromNotes {
+        source: String,
+        edits: Vec<Edit>,
+        basis: Box<PlanBasis>,
+    },
     Show {
         id: Id,
     },
@@ -69,7 +75,35 @@ pub struct PlanRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanBasis {
+    pub scope: Id,
+    pub scope_revision: u64,
+    pub notes: Vec<NoteRevision>,
+    /// Additional descriptions outside the visible page.
+    pub omitted: usize,
+}
+
+impl PlanBasis {
+    pub fn omitted_count(&self) -> usize {
+        self.omitted
+            .saturating_add(self.notes.iter().filter(|n| !n.included).count())
+    }
+}
+
+/// Never persist the text or a derived excerpt in a proposal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteRevision {
+    pub link: Id,
+    pub resource: Id,
+    pub revision: Id,
+    pub included: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayPlan {
+    /// Keep historical record encodings (and their proofs) byte-for-byte.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<Box<PlanBasis>>,
     pub id: Id,
     pub source: String,
     pub status: PlanStatus,

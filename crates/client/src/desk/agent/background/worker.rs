@@ -496,6 +496,7 @@ args = ["-c", "{message: (.focus.title + .prompt)}"]
                     due: None,
                     block: None,
                     inbox: false,
+                    extra_blocks: vec![],
                     execution: Execution {
                         assignment: assignment.clone(),
                         assigned_by: Some(user),
@@ -537,6 +538,7 @@ args = ["-c", "{message: (.focus.title + .prompt)}"]
                 feedback: "fix-this".into(),
                 reviewed_by: Some(user),
                 reviewed_with: Some(assignment.clone()),
+                agent_delivery: None,
                 review_assigned_by: Some(user),
             };
             std::sync::Arc::make_mut(&mut desk.view).rows[0]
@@ -592,6 +594,7 @@ args = ["-c", "{message: (.focus.title + .prompt)}"]
                     feedback: String::new(),
                     reviewed_by: None,
                     reviewed_with: None,
+                    agent_delivery: None,
                     review_assigned_by: None,
                 });
             fs::write(&config, setup.replace(".focus.title", ".prompt"))?;

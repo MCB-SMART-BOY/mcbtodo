@@ -25,6 +25,8 @@ pub enum ResourceEdit {
         text: String,
     },
     Revise {
+        /// None requires this address to be unused, even after a refresh.
+        expected_revision: Option<Id>,
         home: Id,
         id: Id,
         media: String,
@@ -95,16 +97,50 @@ impl Desk {
                 return self.manage_at(base, actions);
             }
             Revise {
+                expected_revision,
                 id,
                 home,
                 media,
                 text,
-            } => Action::Put {
-                id,
-                home,
-                media,
-                text,
-            },
+            } => {
+                ensure!(
+                    home == self.scope
+                        && base.root == self.view.cursor.root
+                        && base.epoch == self.view.cursor.epoch,
+                    "范围或工作区已变化，请保留草稿并重新核对"
+                );
+                self.check_write_ready()?;
+                // The board can be behind a concurrent writer. Recheck the
+                // revision (or absence) before assembling one fresh CAS.
+                self.refresh()?;
+                let env = self.environment()?;
+                ensure!(
+                    env.editable
+                        && env.scopes.iter().any(|s| s.id == home)
+                        && (base == env.cursor || base.seq < env.cursor.seq),
+                    "无法核对文档或编辑权限，请保留草稿"
+                );
+                let current = env.resources.iter().find(|r| r.id == id);
+                ensure!(
+                    match current {
+                        Some(r) =>
+                            r.home == home
+                                && r.media == media
+                                && Some(r.revision) == expected_revision,
+                        None => expected_revision.is_none(),
+                    },
+                    "文档已变化，请保留草稿并重新核对"
+                );
+                return self.manage_at(
+                    env.cursor,
+                    vec![Action::Put {
+                        id,
+                        home,
+                        media,
+                        text,
+                    }],
+                );
+            }
             Link { item, resource } => Action::Link {
                 id: new_id(),
                 item,
@@ -148,7 +184,7 @@ impl Desk {
     }
 
     pub fn read_resource(&self, id: Id, revision: Id) -> Result<String> {
-        if self.access.scope().is_some() {
+        if !self.is_owner() {
             // A grant for scope notes is not authority to read arbitrary
             // resources or older revisions. Retain the shared byte budget.
             let notes = self.scope_notes()?;
@@ -180,5 +216,128 @@ impl Desk {
     /// Only remove the description link itself. Neither endpoint is deleted.
     pub fn unlink(&mut self, base: Cursor, id: Id) -> Result<()> {
         self.manage_edit(base, Management::Unlink { id })
+    }
+}
+
+/// A single authorized source. The visitor can retain an excerpt rather than
+/// keeping all of the workspace's text in a window or a local search index.
+pub enum Material<'a> {
+    Document {
+        id: Id,
+        title: Option<&'a str>,
+        text: Option<&'a str>,
+    },
+    Plan(&'a DayPlan),
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Coverage {
+    pub documents: usize,
+    pub bodies: usize,
+    pub omitted: usize,
+    pub plans: usize,
+    pub skipped_plans: usize,
+    pub notes_denied: bool,
+}
+
+/// Membership in the current directory only narrows an authorized inventory.
+pub fn visible_documents(env: &Environment, scope: Id) -> Vec<Id> {
+    use mcbtodo_domain::workspace::RelationKind;
+    let linked = env
+        .members
+        .iter()
+        .filter(|m| m.scope == scope)
+        .map(|m| m.item)
+        .chain(
+            env.relations
+                .iter()
+                .filter(|r| r.source == scope && r.kind == RelationKind::Describes)
+                .map(|r| r.target),
+        )
+        .collect::<std::collections::BTreeSet<_>>();
+    env.resources
+        .iter()
+        .filter(|r| r.home == scope || linked.contains(&r.id))
+        .map(|r| r.id)
+        .collect()
+}
+
+impl Desk {
+    /// Read current revisions one at a time. Discard all temporary results on
+    /// error, including a changed cursor, principal, or cancelled request.
+    /// Unlike an explicit /notes read this projection is never model input.
+    pub fn scan_materials(
+        &self,
+        cancelled: impl Fn() -> bool,
+        mut visit: impl FnMut(Material<'_>),
+    ) -> Result<(Environment, Coverage)> {
+        let env = self.environment()?;
+        let fresh = || -> Result<_> {
+            let info = self.identity()?;
+            ensure!(
+                info.cursor == env.cursor
+                    && info.scope == self.scope
+                    && info.user.owner == env.editable,
+                "工作区或权限已变化，请重新查找"
+            );
+            Ok(info)
+        };
+        let identity = fresh()?;
+        let mut covered = Coverage::default();
+        let notes = if env.editable {
+            None
+        } else if identity.rights.contains(&Right::Notes) {
+            let notes = self.scope_notes()?;
+            ensure!(notes.cursor == env.cursor, "范围资料已更新，请重新查找");
+            covered.omitted = notes.omitted;
+            Some(notes)
+        } else {
+            covered.notes_denied = true;
+            None
+        };
+        let ids = visible_documents(&env, self.scope)
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        for doc in &env.resources {
+            if !ids.contains(&doc.id) {
+                continue;
+            }
+            ensure!(!cancelled(), "查找已取消");
+            let text =
+                if env.editable && matches!(doc.media.as_str(), "text/markdown" | "text/plain") {
+                    self.read_resource(doc.id, doc.revision).ok()
+                } else {
+                    notes
+                        .as_ref()
+                        .and_then(|page| {
+                            page.notes
+                                .iter()
+                                .find(|n| n.resource == doc.id && n.revision == doc.revision)
+                        })
+                        .and_then(|n| n.text.clone())
+                };
+            covered.documents += 1;
+            covered.bodies += usize::from(text.is_some());
+            visit(Material::Document {
+                id: doc.id,
+                title: env.labels.get(&doc.id).map(String::as_str),
+                text: text.as_deref(),
+            });
+        }
+        for summary in &self.plans {
+            ensure!(!cancelled(), "查找已取消");
+            match self.ask(PlanRequest::Show { id: summary.id }) {
+                Ok(plan) => {
+                    covered.plans += 1;
+                    visit(Material::Plan(&plan));
+                }
+                Err(_) => covered.skipped_plans += 1,
+            }
+        }
+        ensure!(
+            !cancelled() && fresh()?.rights == identity.rights,
+            "工作区或权限已变化，请重新查找"
+        );
+        Ok((env, covered))
     }
 }

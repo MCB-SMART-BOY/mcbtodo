@@ -1364,3 +1364,92 @@ mod scoped_plans {
 
 mod access;
 mod activity;
+mod week;
+
+#[test]
+fn segments_secondary_calendar_index_visibility_confirmation_and_recovery() -> Result<()> {
+    let (_dir, mut s) = setup(8)?;
+    let home = s.workspace.head().root;
+    let first = TimeBlock {
+        start: "2026-12-17T16:00:00Z".parse()?,
+        end: "2026-12-17T17:00:00Z".parse()?,
+    };
+    let second = TimeBlock {
+        start: "2026-12-19T15:00:00Z".parse()?,
+        end: "2026-12-19T17:00:00Z".parse()?,
+    };
+    let day = "2026-12-20".parse()?;
+    submit(
+        &mut s,
+        vec![Action::Segments {
+            id: A,
+            blocks: vec![first, second],
+        }],
+    )?;
+    let today = s.query(Query::Today, Shanghai, Some(day), None)?;
+    assert_eq!(today.rows.len(), 1);
+    assert_eq!(today.group_indices(Shanghai)[2], [0]);
+    assert!(s.query(Query::Today, UTC, Some(day), None)?.rows.is_empty());
+    let req = request(
+        &s,
+        vec![Action::Segments {
+            id: B,
+            blocks: vec![second],
+        }],
+    );
+    assert!(
+        s.daily(Some(Id::new_v4()), req.clone(), Shanghai, true, None)
+            .is_err()
+    );
+    let daily = |request, preview, confirm| Command::Scoped {
+        scope: home,
+        operation: Box::new(Command::Daily {
+            request,
+            timezone: "Asia/Shanghai".into(),
+            preview,
+            confirm,
+        }),
+    };
+    let Reply::Review(review) = s.handle(daily(req.clone(), true, None))? else {
+        panic!("expected review")
+    };
+    assert_eq!(review.conflicts.len(), 1);
+    assert!(review.conflicts[0].contains("Draft"));
+    assert_eq!(s.workspace.head(), &req.base);
+    let Reply::Receipt(result) = s.handle(daily(req, false, Some(review.proof)))? else {
+        panic!("expected receipt")
+    };
+    let undo = request(
+        &s,
+        vec![Action::Undo {
+            commit: result.commit.unwrap(),
+        }],
+    );
+    assert!(matches!(
+        s.handle(daily(undo, false, None))?,
+        Reply::Receipt(_)
+    ));
+    let moved = TimeBlock {
+        start: second.start + chrono::Duration::days(2),
+        end: second.end + chrono::Duration::days(2),
+    };
+    submit(
+        &mut s,
+        vec![Action::Segments {
+            id: A,
+            blocks: vec![first, moved],
+        }],
+    )?;
+    assert!(
+        s.query(Query::Today, Shanghai, Some(day), None)?
+            .rows
+            .is_empty()
+    );
+    assert!(
+        s.query(Query::Review, Shanghai, Some(day), None)?
+            .rows
+            .iter()
+            .all(|r| r.item.id != A || !r.unscheduled)
+    );
+    Ok(())
+}

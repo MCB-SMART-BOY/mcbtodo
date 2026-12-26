@@ -175,6 +175,8 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
                     "team_access",
                     "--test",
                     "background_recovery",
+                    "--test",
+                    "question_delivery",
                     "--",
                     "--ignored",
                 ])

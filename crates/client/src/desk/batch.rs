@@ -107,6 +107,56 @@ impl Desk {
     }
 }
 
+impl Desk {
+    /// Confirm just one expanded target from the weekly preview. A second
+    /// target needs its own refreshed preview. Never apply a draft here.
+    pub fn draft_week_deadlines(
+        &mut self,
+        seen: &mcbtodo_domain::workspace::Cursor,
+        target: Id,
+        changes: &[(Id, NaiveDate)],
+    ) -> Result<()> {
+        ensure!(
+            !self.confirm && seen == &self.view.cursor,
+            "请重新核对工作区版本"
+        );
+        ensure!(
+            (1..=24).contains(&changes.len()),
+            "每个范围一次可起草 1 至 24 项"
+        );
+        self.check_write_ready()?;
+        let mut next = self.clone();
+        next.enter_scope(target)?;
+        ensure!(
+            next.can_draft() && !next.confirm && next.view.cursor == *seen,
+            "范围或权限已变化，请重新核对"
+        );
+        let mut ids = std::collections::BTreeSet::new();
+        let mut edits = Vec::new();
+        for &(id, date) in changes {
+            ensure!(
+                ids.insert(id)
+                    && next.view.rows.iter().any(|r| r.item.id == id
+                        && r.item.status.is_active()
+                        && !r.item.inbox
+                        && r.item.due != Some(date)),
+                "工作不可起草、重复或没有变化"
+            );
+            edits.push(Edit::Due {
+                target: id.to_string(),
+                revision: Some(seen.digest.clone()),
+                date: Some(date),
+            });
+        }
+        next.change(PlanRequest::Draft {
+            source: "我的一周".into(),
+            edits,
+        })?;
+        *self = next;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

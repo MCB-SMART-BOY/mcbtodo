@@ -247,6 +247,38 @@ impl State {
         self.edit(plan, &applied.undo, &BTreeMap::new(), removals)
     }
 
+    /// Generate the same bounded projection used by scope_notes, without
+    /// rereading note bodies or relying on the caller's revision claims.
+    pub fn note_basis(&self, scope: Id) -> Option<crate::planning::PlanBasis> {
+        use super::service::{NOTE_BYTES, NOTE_LIMIT};
+        use crate::planning::{NoteRevision, PlanBasis};
+        let scope_revision = self.scope(scope)?.rev;
+        let mut remaining = NOTE_BYTES;
+        let mut all = self.scope_notes(scope);
+        let notes = all
+            .by_ref()
+            .take(NOTE_LIMIT)
+            .map(|(link, doc)| {
+                let included = doc.len <= remaining;
+                if included {
+                    remaining -= doc.len;
+                }
+                NoteRevision {
+                    link,
+                    resource: doc.id,
+                    revision: doc.revision,
+                    included,
+                }
+            })
+            .collect();
+        Some(PlanBasis {
+            scope,
+            scope_revision,
+            notes,
+            omitted: all.count(),
+        })
+    }
+
     pub(super) fn plan_decision(
         &self,
         plan: &mut Plan,
@@ -262,6 +294,18 @@ impl State {
             !record.plan.id.is_nil() && record.seq == plan.receipt.cursor.seq + 1,
             "invalid plan identity or sequence",
         )?;
+        check(
+            prior.is_none_or(|p| p.plan.basis == record.plan.basis),
+            "plan material binding changed",
+        )?;
+        if record.plan.status != Undone
+            && let Some(basis) = &record.plan.basis
+        {
+            check(
+                self.note_basis(record.scope).as_ref() == Some(basis),
+                "stale plan material",
+            )?;
+        }
         let mut record = Box::new(record.clone());
         if let Some(prev) = prior
             && record.plan.status != Draft
@@ -345,6 +389,7 @@ impl State {
             Action::Edit { id, .. }
             | Action::Due { id, .. }
             | Action::Schedule { id, .. }
+            | Action::Segments { id, .. }
             | Action::Inbox { id, .. } => self.item(*id).is_some(),
             Action::Require {
                 id, prerequisite, ..

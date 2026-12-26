@@ -165,11 +165,17 @@ fn workspace_ipc_ten_rejects_legacy_frames_on_both_paths() {
     assert_eq!(envelope["protocol_version"], 10);
 
     // IPC 9 would silently omit extra blocks and plan sources.
-    let previous=br#"{"protocol_version":9,"body":{"command":"status"}}"#;
-    let mut old_frame=(previous.len() as u32).to_be_bytes().to_vec();
+    let previous = br#"{"protocol_version":9,"body":{"command":"status"}}"#;
+    let mut old_frame = (previous.len() as u32).to_be_bytes().to_vec();
     old_frame.extend_from_slice(previous);
-    assert!(matches!(wire::read::<Request>(&mut old_frame.as_slice()),Err(ProtocolError::UnsupportedVersion(9))));
-    assert!(matches!(wire::read_reply(&mut old_frame.as_slice()),Err(ProtocolError::UnsupportedVersion(9))));
+    assert!(matches!(
+        wire::read::<Request>(&mut old_frame.as_slice()),
+        Err(ProtocolError::UnsupportedVersion(9))
+    ));
+    assert!(matches!(
+        wire::read_reply(&mut old_frame.as_slice()),
+        Err(ProtocolError::UnsupportedVersion(9))
+    ));
 
     // IPC 8 derives authority from a fixed management roster and has no ticket mode.
     let old = br#"{"protocol_version":8,"body":{"command":"status"}}"#;

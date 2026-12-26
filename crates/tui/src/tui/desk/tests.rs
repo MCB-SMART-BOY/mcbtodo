@@ -17,6 +17,7 @@ fn board() -> Ui {
     let date = "2026-12-19".parse().unwrap();
     let rows = ["整理资料", "提交报告"].map(|title| Row {
         item: WorkItem {
+            extra_blocks: vec![],
             execution: Default::default(),
             id: Id::new_v4(),
             home: root,
@@ -71,6 +72,7 @@ fn board() -> Ui {
         },
     );
     let plan = DayPlan {
+        basis: None,
         id: Id::new_v4(),
         source: "agent".into(),
         proof: "first".into(),

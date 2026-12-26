@@ -114,7 +114,7 @@ pub(crate) enum Command {
     Undepend(Edge),
     /// Add a time block without changing the deadline.
     #[command(
-        after_help = "Example: mcbtodo schedule Review 2026-12-18T09:00 10:00 --preview\nSQLite allows overlapping times. Use --preview to check first and --confirm PROOF to submit that exact review."
+        after_help = "Example: mcbtodo schedule Review 2026-12-18T09:00 10:00 --preview\nSQLite: --append to add a segment to an existing schedule. Other work may overlap. Use --preview to check first and --confirm PROOF to submit that exact review."
     )]
     Schedule(Block),
     /// Move one time block without changing the deadline or other blocks.
@@ -189,6 +189,9 @@ pub(crate) struct Block {
     /// Same as START, or HH:MM on the same local day.
     #[arg(value_parser = NonEmptyStringValueParser::new())]
     pub(super) end: String,
+    /// SQLite schedule only. Keep existing intervals and append a new one.
+    #[arg(long)]
+    pub(super) append: bool,
     /// Preview the change and any overlapping times without saving.
     #[arg(long)]
     pub(super) preview: bool,
@@ -264,6 +267,19 @@ pub(super) fn execute(
         })
     ) {
         return Err(Failure(1, "--confirm requires a SQLite workspace".into()));
+    }
+    if matches!(
+        &command,
+        Command::Schedule(Block { append: true, .. })
+            | Command::Move {
+                block: Block { append: true, .. },
+                ..
+            }
+    ) {
+        return Err(Failure(
+            1,
+            "--append is for SQLite schedule. Markdown schedule already adds a block.".into(),
+        ));
     }
     let (intent, format) = match command {
         Command::Add {

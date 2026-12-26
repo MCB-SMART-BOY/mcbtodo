@@ -40,6 +40,7 @@ pub struct AgentApproval {
 struct State {
     origin: Option<Origin>,
     stopped: bool,
+    sent: bool,
     request: Option<AgentApproval>,
     answer: Option<bool>,
 }
@@ -62,6 +63,15 @@ impl Control {
         state.origin = Some(origin);
         Ok(Turn(self.clone()))
     }
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    pub(super) fn mark_sent(&self) {
+        self.0.lock().expect("turn").sent = true;
+    }
+
+    pub(super) fn sent(&self) -> bool {
+        self.0.lock().expect("turn").sent
+    }
+
     pub(super) fn check(&self) -> Result<()> {
         ensure!(
             !self.0.lock().expect("turn").stopped,
