@@ -1,4 +1,6 @@
 mod agents;
+#[cfg(target_os = "linux")]
+mod android_device;
 mod engineering;
 mod package;
 #[cfg(any(target_os = "macos", windows))]
@@ -72,6 +74,9 @@ enum Task {
         #[arg(long)]
         bubblewrap_only: bool,
     },
+    /// Exercise a signed Android upgrade on a new, dedicated GitHub-hosted AVD.
+    #[cfg(target_os = "linux")]
+    AndroidDevice(android_device::Args),
     /// Verify the SDK sample and both Android workspaces on a Linux host.
     #[cfg(target_os = "linux")]
     CheckClients,
@@ -343,6 +348,8 @@ fn main() -> Result<()> {
         Task::ShellFixture { provider } => journeys::shell::fixture(&provider),
         #[cfg(target_os = "linux")]
         Task::SetupRunner { bubblewrap_only } => runner::setup(bubblewrap_only),
+        #[cfg(target_os = "linux")]
+        Task::AndroidDevice(args) => android_device::run(args),
         #[cfg(target_os = "linux")]
         Task::CheckClients => clients::check(root),
         Task::Quick => engineering::verify(root, Profile::Quick),
