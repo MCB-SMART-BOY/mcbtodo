@@ -152,40 +152,18 @@ impl Preview {
         if plan.status == PlanStatus::Undone {
             return Ok(next);
         }
-        if plan.status == PlanStatus::Draft {
-            if record.timezone != vault.timezone()
-                && plan
-                    .rows
-                    .iter()
-                    .any(|r| r.selected && matches!(r.edit, Edit::Schedule { .. }))
-            {
-                plan.issues.push(format!(
-                    "Time zone changed from {}. Create a new plan in {} or exclude these times.",
-                    record.timezone,
-                    vault.timezone()
-                ));
-            }
-            for row in &mut plan.rows {
-                if let Edit::Dependency {
-                    prerequisite, add, ..
-                } = &row.edit
-                {
-                    let dep = prerequisite.parse::<Id>()?;
-                    if let (Some(prereq), Some(target)) =
-                        (vault.units.get(&dep), vault.units.get(&row.id))
-                    {
-                        let label = |on| {
-                            if on {
-                                format!("{} · {dep}", prereq.title)
-                            } else {
-                                "—".into()
-                            }
-                        };
-                        row.before = label(target.data.depends_on.contains(&dep));
-                        row.after = label(*add);
-                    }
-                }
-            }
+        if plan.status == PlanStatus::Draft
+            && record.timezone != vault.timezone()
+            && plan
+                .rows
+                .iter()
+                .any(|r| r.selected && matches!(r.edit, Edit::Schedule { .. }))
+        {
+            plan.issues.push(format!(
+                "Time zone changed from {}. Create a new plan in {} or exclude these times.",
+                record.timezone,
+                vault.timezone()
+            ));
         }
         let mut groups = BTreeMap::<Id, Vec<&PlanRow>>::new();
         for (index, row) in plan.rows.iter().enumerate().filter(|(_, r)| r.selected) {
@@ -232,6 +210,34 @@ impl Preview {
                         .issues
                         .push(format!("{} · {e}", vault.units[&id].title)),
                 }
+            }
+        }
+        for row in &mut plan.rows {
+            let Edit::Dependency {
+                prerequisite, add, ..
+            } = &row.edit
+            else {
+                continue;
+            };
+            let dep = prerequisite.parse::<Id>()?;
+            // During undo the candidate restores the original dependency set.
+            let before = if plan.status == PlanStatus::Draft {
+                vault.units.get(&row.id).map(|doc| &doc.data)
+            } else if row.selected && next.guards.contains(&dep) {
+                next.candidates.get(&row.id).map(unit)
+            } else {
+                None
+            };
+            if let (Some(prereq), Some(target)) = (vault.units.get(&dep), before) {
+                let label = |on| {
+                    if on {
+                        format!("{} · {dep}", prereq.title)
+                    } else {
+                        "—".into()
+                    }
+                };
+                row.before = label(target.depends_on.contains(&dep));
+                row.after = label(*add);
             }
         }
         if next.candidates.is_empty() && plan.issues.is_empty() {
@@ -287,7 +293,10 @@ impl Preview {
             anyhow::bail!("Expected a work item")
         };
         ensure!(work.id == id, "Changed work identity");
-        if work.depends_on != vault.units[&id].data.depends_on {
+        let prior = &vault.units[&id].data.depends_on;
+        if work.depends_on != *prior {
+            // The inverse can remove the only reference to its prerequisite.
+            self.guards.extend(prior);
             self.guards.extend(&work.depends_on);
         }
         self.guards.insert(id);

@@ -814,6 +814,11 @@ impl Desk {
             | PlanRequest::Revise { id, .. } => Some(*id),
             _ => None,
         };
+        let dependencies = if matches!(request, PlanRequest::Undo { .. }) {
+            self.redo_dependencies()?
+        } else {
+            Default::default()
+        };
         let result = self
             .sdk_session()?
             .plan_detail(self.zone, request, agent)
@@ -833,7 +838,7 @@ impl Desk {
             })?;
         if result.status != PlanStatus::Draft {
             self.drafting = false;
-            self.record_decision(&result);
+            self.record_decision(&result, dependencies);
         }
         let feedback = match result.status {
             PlanStatus::Draft => format!(

@@ -645,6 +645,18 @@ impl Resident {
         let mut inverse = Vec::new();
         let mut inputs = BTreeMap::new();
         let mut edges = Vec::new();
+        // Both proofs cover the revisions and relation identities read now.
+        // The domain checks the stored after-images for preview and commit.
+        let mut item = |id| -> Result<&WorkItem> {
+            let work = state.item(id).context("missing plan item")?;
+            inputs.insert(id, work.rev);
+            Ok(work)
+        };
+        let mut dependency = |id, prerequisite| {
+            let edge = state.requirement(id, prerequisite);
+            edges.push((id, prerequisite, edge));
+            edge
+        };
         let mut fields = BTreeSet::new();
         let mut overlaps = Vec::new();
         if plan.status == PlanStatus::Draft {
@@ -690,8 +702,7 @@ impl Resident {
                             dependencies.push(prerequisite);
                         } else {
                             let prerequisite = dep.parse()?;
-                            let w = state.item(prerequisite).context("missing prerequisite")?;
-                            inputs.insert(prerequisite, w.rev);
+                            let w = item(prerequisite)?;
                             blocked |= w.status != mcbtodo_domain::WorkItemStatus::Completed;
                             labels.push(format!("{} ({})", w.title, w.id));
                             dependencies.push(prerequisite);
@@ -717,9 +728,8 @@ impl Resident {
                     }
                     continue;
                 }
-                let w = state.item(id).context("missing plan item")?;
+                let w = item(id)?;
                 row.title.clone_from(&w.title);
-                inputs.insert(id, w.rev);
                 let mut issue = |why: &str| {
                     if row.selected {
                         plan.issues.push(format!("{} · {why}", i + 1))
@@ -789,10 +799,8 @@ impl Resident {
                         prerequisite, add, ..
                     } => {
                         let p = prerequisite.parse()?;
-                        let prior = state.requirement(id, p);
-                        edges.push((id, p, prior));
-                        let other = state.item(p).context("missing prerequisite")?;
-                        inputs.insert(p, other.rev);
+                        let prior = dependency(id, p);
+                        let other = item(p)?;
                         let label = |yes: bool| {
                             if yes {
                                 format!("requires {}", other.title)
@@ -832,20 +840,11 @@ impl Resident {
             }
         } else if plan.status == PlanStatus::Applied {
             actions.clone_from(&record.undo);
-            for (&id, &rev) in &record.revisions {
-                let current = state.item(id).context("missing work")?.rev;
-                inputs.insert(id, current);
-                if current != rev {
-                    plan.issues.push(format!("{id} changed since approval"))
-                }
+            for &id in record.revisions.keys() {
+                item(id)?;
             }
-            for &(id, p, expected) in &record.edges {
-                let actual = state.requirement(id, p);
-                edges.push((id, p, actual));
-                if expected != actual {
-                    plan.issues
-                        .push(format!("dependency of {id} changed since approval"))
-                }
+            for &(id, p, _) in &record.edges {
+                dependency(id, p);
             }
         }
         if plan.status != PlanStatus::Undone {

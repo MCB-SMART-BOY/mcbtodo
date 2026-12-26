@@ -1008,18 +1008,140 @@ mod scoped_plans {
         Ok(())
     }
 
+    fn dependency(target: Id, prerequisite: Id, add: bool) -> Edit {
+        Edit::Dependency {
+            target: target.to_string(),
+            prerequisite: prerequisite.to_string(),
+            revision: None,
+            add,
+        }
+    }
+
+    #[test]
+    fn dependency_decisions_track_both_revisions_even_when_titles_are_restored() -> Result<()> {
+        for (edit, changed) in [
+            (dependency(A, B, true), A),
+            (dependency(A, B, true), B),
+            (dependency(C, B, false), C),
+            (dependency(C, B, false), B),
+            (create("child", &[&B.to_string()]), B),
+        ] {
+            let (dir, mut s) = setup(8)?;
+            let root = s.workspace.head().root;
+            let title = s.workspace.current()?.item(changed).unwrap().title.clone();
+            let add = !matches!(edit, Edit::Dependency { add: false, .. });
+            let original = review(&mut s, root, draft(vec![edit]))?;
+            let item = original.rows[0].id;
+            let show = || PlanRequest::Show { id: original.id };
+            let edit_and_restore = |s: &mut Resident| -> Result<DayPlan> {
+                submit(s, vec![rename(changed, "Revised")])?;
+                let renamed = review(s, root, show())?;
+                submit(s, vec![rename(changed, &title)])?;
+                Ok(renamed)
+            };
+            let reject = |s: &mut Resident, request| {
+                let error = review(s, root, request).unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<FailureCode>(),
+                    Some(&FailureCode::Conflict)
+                );
+            };
+
+            edit_and_restore(&mut s)?;
+            let head = s.workspace.head().clone();
+            reject(&mut s, apply(&original));
+            assert_eq!(*s.workspace.head(), head);
+            let fresh = review(&mut s, root, show())?;
+            assert_ne!(original.proof, fresh.proof);
+
+            let applied = review(&mut s, root, apply(&fresh))?;
+            assert!(applied.issues.is_empty(), "{:?}", applied.issues);
+            let edge = s.workspace.current()?.requirement(item, B);
+            assert_eq!(edge.is_some(), add);
+            let renamed = edit_and_restore(&mut s)?;
+            let head = s.workspace.head().clone();
+            let blocked = review(&mut s, root, show())?;
+            assert_ne!(
+                applied.proof, blocked.proof,
+                "dependency {item} → {B}, changed {changed}"
+            );
+            assert!(!renamed.issues.is_empty() && !blocked.issues.is_empty());
+            assert_ne!(renamed.proof, blocked.proof);
+            for reopen in [false, true] {
+                if reopen {
+                    drop(s);
+                    s = Resident::new(Workspace::open(dir.path())?, 8)?;
+                }
+                assert_eq!(review(&mut s, root, show())?, blocked);
+                assert_eq!(review(&mut s, root, apply(&fresh))?, blocked);
+                reject(&mut s, undo(&applied));
+                reject(&mut s, undo(&blocked));
+                assert_eq!(s.workspace.current()?.requirement(item, B), edge);
+                assert_eq!(*s.workspace.head(), head);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn undo_checks_selected_dependencies_after_all_approved_edits() -> Result<()> {
+        let (dir, mut s) = setup(8)?;
+        let root = s.workspace.head().root;
+        let edits = vec![
+            dependency(A, B, true),
+            Edit::Rename {
+                target: B.to_string(),
+                revision: None,
+                title: "Approved".into(),
+            },
+            dependency(C, B, false),
+        ];
+        let plan = review(&mut s, root, draft(edits))?;
+        let mut rows = plan.choices();
+        rows[2].selected = false;
+        let selected = review(
+            &mut s,
+            root,
+            PlanRequest::Revise {
+                id: plan.id,
+                proof: plan.proof,
+                rows,
+            },
+        )?;
+        let applied = review(&mut s, root, apply(&selected))?;
+        assert!(applied.issues.is_empty());
+        assert!(s.workspace.current()?.requirement(A, B).is_some());
+        let untouched = s.workspace.current()?.requirement(C, B).unwrap();
+        let unrelated = Action::Add {
+            id: Id::new_v4(),
+            home: root,
+            title: "Unrelated".into(),
+            requires: vec![],
+        };
+        submit(&mut s, vec![rename(C, "Unselected"), unrelated])?;
+        assert_eq!(
+            review(&mut s, root, PlanRequest::Show { id: plan.id })?,
+            applied
+        );
+        let undone = review(&mut s, root, undo(&applied))?;
+        let head = s.workspace.head().clone();
+        drop(s);
+        let mut s = Resident::new(Workspace::open(dir.path())?, 8)?;
+        assert_eq!(review(&mut s, root, undo(&applied))?, undone);
+        assert_eq!(*s.workspace.head(), head);
+        let state = s.workspace.current()?;
+        assert!(state.requirement(A, B).is_none());
+        assert_eq!(state.requirement(C, B), Some(untouched));
+        assert_eq!(state.item(B).unwrap().title, "Review");
+        assert_eq!(state.item(C).unwrap().title, "Unselected");
+        Ok(())
+    }
+
     #[test]
     fn cycle_and_replaced_dependency_cannot_be_approved_or_reverted() -> Result<()> {
         let (_dir, mut s) = setup(16)?;
         let root = s.workspace.head().root;
-        let needs = |id: Id| {
-            draft(vec![Edit::Dependency {
-                target: A.to_string(),
-                prerequisite: id.to_string(),
-                revision: None,
-                add: true,
-            }])
-        };
+        let needs = |id: Id| draft(vec![dependency(A, id, true)]);
         let cycle = review(&mut s, root, needs(C))?;
         assert!(!cycle.issues.is_empty());
         assert!(review(&mut s, root, apply(&cycle)).is_err());
@@ -1177,8 +1299,10 @@ mod scoped_plans {
         submit(&mut s, vec![Action::Move { id: A, home: scope }])?;
         submit(&mut s, vec![rename(A, "Confidential")])?;
         let delta = s.board_in(Some(root), UTC, Some(date), Some((cursor, date)))?;
-        assert!(!delta.reset);
-        assert_eq!(delta.removed, [A]);
+        let incremental = cfg!(feature = "meros-graph");
+        let removed: &[Id] = if incremental { &[A] } else { &[] };
+        assert_eq!(delta.reset, !incremental);
+        assert_eq!(delta.removed, removed);
         let why = s.query_in(
             Some(root),
             Query::Why {
@@ -1199,7 +1323,12 @@ mod scoped_plans {
         let cursor = s.workspace.head().clone();
         submit(&mut s, vec![rename(A, "Another")])?;
         let quiet = s.board_in(Some(root), UTC, Some(date), Some((cursor, date)))?;
-        assert!(quiet.view.rows.is_empty() && quiet.removed.is_empty());
+        assert!(quiet.removed.is_empty());
+        if incremental {
+            assert!(quiet.view.rows.is_empty());
+        } else {
+            assert_eq!(quiet.view.rows, delta.view.rows);
+        }
         submit(
             &mut s,
             vec![Action::Collect {
@@ -1208,7 +1337,15 @@ mod scoped_plans {
             }],
         )?;
         let back = s.board_in(Some(root), UTC, Some(date), Some((quiet.view.cursor, date)))?;
-        assert_eq!(back.view.rows[0].item.title, "Another");
+        let mut rows = back.view.rows.iter();
+        let restored = if incremental {
+            rows.next()
+        } else {
+            rows.find(|row| row.item.id == A)
+        }
+        .unwrap();
+        assert_eq!(restored.item.id, A);
+        assert_eq!(restored.item.title, "Another");
         submit(
             &mut s,
             vec![Action::Remove {
@@ -1217,7 +1354,10 @@ mod scoped_plans {
             }],
         )?;
         let gone = s.board_in(Some(root), UTC, Some(date), Some((back.view.cursor, date)))?;
-        assert_eq!(gone.removed, [A]);
+        assert_eq!(gone.removed, removed);
+        if !incremental {
+            assert_eq!(gone.view.rows, delta.view.rows);
+        }
         Ok(())
     }
 }

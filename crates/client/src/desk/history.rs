@@ -3,7 +3,7 @@
 //! cursor. A shared decision always goes through the normal preview again.
 use super::*;
 use mcbtodo_domain::workspace::{Previous, Receipt, access::Effect};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
@@ -101,6 +101,11 @@ impl History {
         };
         let old = from.pop().expect("advancing a recorded step");
         for (&id, &revision) in &step.revisions {
+            // Each edited item advances once per decision. A read-only
+            // endpoint or a gap from a stale board cannot join two edits.
+            if old.revisions.get(&id).and_then(|r| r.checked_add(1)) != Some(revision) {
+                continue;
+            }
             if let Some(prior) = from
                 .iter_mut()
                 .rev()
@@ -321,19 +326,19 @@ impl Desk {
     }
 
     fn check_revisions(&self, step: &Step) -> Result<()> {
-        if step.revisions.is_empty() {
-            return Ok(());
+        // One creation can name more prerequisites than a single Resolve accepts.
+        let ids: Vec<_> = step.revisions.keys().copied().collect();
+        for chunk in ids.chunks(mcbtodo_domain::MAX_DONE_TARGETS) {
+            let (items, cursor) = self.resolve_items(chunk.iter().map(Id::to_string).collect())?;
+            ensure!(
+                cursor == self.view.cursor
+                    && items.len() == chunk.len()
+                    && items
+                        .iter()
+                        .all(|w| step.revisions.get(&w.id) == Some(&w.rev)),
+                "工作已变化，请核对后重新操作"
+            );
         }
-        let targets = step.revisions.keys().map(Id::to_string).collect();
-        let (items, cursor) = self.resolve_items(targets)?;
-        ensure!(
-            cursor == self.view.cursor
-                && items.len() == step.revisions.len()
-                && items
-                    .iter()
-                    .all(|w| step.revisions.get(&w.id) == Some(&w.rev)),
-            "工作已变化，请核对后重新操作"
-        );
         Ok(())
     }
 
@@ -483,7 +488,40 @@ impl Desk {
         edit
     }
 
-    pub(super) fn record_decision(&mut self, result: &DayPlan) {
+    // Only redo needs the read-only endpoints. The original inverse is
+    // checked by the service. Resolve completed work omitted from this board
+    // before sending Undo, while its proof still guards the observation.
+    pub(super) fn redo_dependencies(&self) -> Result<BTreeMap<Id, u64>> {
+        let mut missing = BTreeSet::new();
+        for row in self.current()?.rows.iter().filter(|r| r.selected) {
+            let keys = match &row.edit {
+                Edit::Dependency { prerequisite, .. } => {
+                    missing.insert(row.id);
+                    std::slice::from_ref(prerequisite)
+                }
+                Edit::Create { requires, .. } => requires.as_slice(),
+                _ => continue,
+            };
+            missing.extend(keys.iter().filter_map(|key| key.parse::<Id>().ok()));
+        }
+        let mut revisions = BTreeMap::new();
+        for row in &self.view.rows {
+            if missing.is_empty() {
+                break;
+            }
+            if missing.remove(&row.item.id) {
+                revisions.insert(row.item.id, row.item.rev);
+            }
+        }
+        let missing: Vec<_> = missing.into_iter().collect();
+        for chunk in missing.chunks(mcbtodo_domain::MAX_DONE_TARGETS) {
+            let (items, _) = self.resolve_items(chunk.iter().map(Id::to_string).collect())?;
+            revisions.extend(items.into_iter().map(|item| (item.id, item.rev)));
+        }
+        Ok(revisions)
+    }
+
+    pub(super) fn record_decision(&mut self, result: &DayPlan, mut revisions: BTreeMap<Id, u64>) {
         let selected: Vec<_> = result.rows.iter().filter(|r| r.selected).collect();
         let pending = self.history.pending.take().and_then(|(id, proof, d)| {
             (result.id == id
@@ -493,22 +531,14 @@ impl Desk {
                     .is_some_and(|old| old.id == id && old.proof == proof))
             .then_some(d)
         });
-        let mut revisions = BTreeMap::new();
         for row in &selected {
-            match row.edit {
+            let rev = match row.edit {
+                Edit::Dependency { .. } => continue,
                 Edit::Create { .. } if result.status == PlanStatus::Undone => continue,
-                Edit::Create { .. } => {
-                    revisions.insert(row.id, 1);
-                }
-                _ => {
-                    let add = u64::from(!matches!(row.edit, Edit::Dependency { .. }));
-                    let new = self.revision(row.id).map_or(0, |rev| rev + add);
-                    revisions
-                        .entry(row.id)
-                        .and_modify(|rev| *rev = (*rev).max(new))
-                        .or_insert(new);
-                }
-            }
+                Edit::Create { .. } => 1,
+                _ => self.revision(row.id).map_or(0, |rev| rev + 1),
+            };
+            revisions.insert(row.id, rev);
         }
         let step = Step {
             entry: HistoryEntry {

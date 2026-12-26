@@ -865,6 +865,120 @@ fn desk_replays_only_accepted_plan_rows_with_a_fresh_decision() -> Result<()> {
     Ok(())
 }
 
+fn apply_and_undo_shared_edits(
+    paths: &WorkspacePaths,
+    desk: &mut mcbtodo_client::desk::Desk,
+    edits: Vec<mcbtodo_domain::Edit>,
+) -> Result<()> {
+    use mcbtodo_domain::planning::{PlanRequest, PlanResponse};
+    let draft = Command::Plan {
+        timezone: "UTC".into(),
+        request: PlanRequest::Draft {
+            source: "test".into(),
+            edits,
+        },
+    };
+    let Reply::Plan(PlanResponse::Plan(p)) =
+        request(&paths.socket_path(), &paths.vault_root(), draft)?
+    else {
+        bail!("expected a draft")
+    };
+    desk.select_plan(p.id)?;
+    for cmd in ["/review", "/confirm", "/undo", "/confirm"] {
+        desk.send(cmd)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn desk_undo_does_not_adopt_a_foreign_edit_through_a_dependency() -> Result<()> {
+    use mcbtodo_client::desk::Desk;
+    use mcbtodo_domain::Edit;
+    for rename in [false, true] {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().into());
+        let root = paths.vault_root();
+        Workspace::create(&root, "dependencies")?;
+        let _daemon = start(&paths, &root, false)?;
+        let open = || Desk::open(&paths, root.clone(), chrono_tz::UTC, None);
+        let mut desk = open()?;
+        desk.send("/add A")?;
+        desk.send("/add B")?;
+        desk.send("/edit local")?;
+        let prerequisite = desk.focus.unwrap();
+        let mut other = open()?;
+        other.focus = Some(prerequisite);
+        other.send("/edit external")?;
+        // Opening a fresh plan does not refresh the rest of this window's board.
+        assert_eq!(desk.focus_title(), Some("local"));
+        let mut edits = vec![Edit::Dependency {
+            target: "A".into(),
+            revision: None,
+            prerequisite: prerequisite.to_string(),
+            add: true,
+        }];
+        if rename {
+            edits.push(Edit::Rename {
+                target: prerequisite.to_string(),
+                title: "approved".into(),
+                revision: None,
+            });
+        }
+        apply_and_undo_shared_edits(&paths, &mut desk, edits)?;
+        assert!(desk.send("/undo").is_err(), "rename={rename}");
+        assert_eq!(desk.focus_title(), Some("external"));
+    }
+    Ok(())
+}
+
+#[test]
+fn desk_redo_rechecks_external_prerequisites_before_drafting() -> Result<()> {
+    use mcbtodo_client::desk::Desk;
+    use mcbtodo_domain::Edit;
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let root = paths.vault_root();
+    Workspace::create(&root, "dependencies")?;
+    let _daemon = start(&paths, &root, false)?;
+    let open = || Desk::open(&paths, root.clone(), chrono_tz::UTC, None);
+    let mut desk = open()?;
+    desk.send("/add A")?;
+    desk.send("/add B")?;
+    let prerequisite = desk.focus.unwrap();
+    // The compact board normally omits completed prerequisites.
+    desk.send("/done")?;
+    assert!(desk.view.rows.iter().all(|row| row.item.id != prerequisite));
+    for edit in [
+        Edit::Dependency {
+            target: "A".into(),
+            revision: None,
+            prerequisite: prerequisite.to_string(),
+            add: true,
+        },
+        Edit::Create {
+            key: "new".into(),
+            title: "C".into(),
+            requires: vec![prerequisite.to_string()],
+        },
+    ] {
+        apply_and_undo_shared_edits(&paths, &mut desk, vec![edit])?;
+        desk.send("/redo")?;
+        desk.send("/cancel")?;
+        let mut other = Desk::calendar(&paths, root.clone(), chrono_tz::UTC, None, None)?;
+        other.focus = Some(prerequisite);
+        other.send("/edit changed")?;
+        other.send("/undo")?;
+        desk.refresh()?;
+        let before = desk.view.cursor.clone();
+        assert!(desk.send("/redo").is_err());
+        assert_eq!(
+            request(&paths.socket_path(), &root, Command::Head)?,
+            Reply::Head(before)
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn two_live_boards_review_concurrently_then_reconnect_without_reapplying() -> Result<()> {
     use mcbtodo_client::desk::Desk;

@@ -5,6 +5,7 @@ use crate::{
     Edit,
     planning::PlanStatus::{Applied, Draft, Undone},
 };
+use std::collections::btree_map::Entry;
 
 impl Proposal {
     fn creations(&self) -> impl Iterator<Item = Id> + '_ {
@@ -226,13 +227,18 @@ impl State {
                 .all(|(id, rev)| self.item(*id).is_some_and(|w| w.rev == *rev)),
             "work changed since approval",
         )?;
-        check(
-            applied
-                .edges
-                .iter()
-                .all(|&(id, p, edge)| self.requirement(id, p) == edge),
-            "dependency changed since approval",
-        )?;
+        for &(id, p, edge) in &applied.edges {
+            // Older approvals can lack one or both revisions. Never infer the
+            // approved revision from today's work when issuing a new inverse.
+            check(
+                applied.revisions.contains_key(&id) && applied.revisions.contains_key(&p),
+                "missing dependency revisions at approval. Review a new plan",
+            )?;
+            check(
+                self.requirement(id, p) == edge,
+                "dependency changed since approval",
+            )?;
+        }
         let removals = self.facts.withdrawals(applied)?;
         check(
             !applied.undo.is_empty() || !removals.is_empty(),
@@ -301,6 +307,16 @@ impl State {
                         Change::Relation(r) => record.edges.push((r.source, r.target, Some(r.id))),
                         Change::RemovedRelation(r) => record.edges.push((r.source, r.target, None)),
                         _ => return Err(Invalid("unexpected plan action")),
+                    }
+                }
+                // Relations may precede their items in the batch. Prefer the
+                // final revision of every created or edited endpoint.
+                for id in record.edges.iter().flat_map(|&(a, b, _)| [a, b]) {
+                    if let Entry::Vacant(entry) = record.revisions.entry(id) {
+                        let item = self
+                            .item(id)
+                            .ok_or(Invalid("missing dependency endpoint"))?;
+                        entry.insert(item.rev);
                     }
                 }
             }

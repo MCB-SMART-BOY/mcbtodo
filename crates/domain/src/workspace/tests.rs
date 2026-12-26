@@ -860,6 +860,52 @@ mod creations {
     }
 
     #[test]
+    fn missing_prerequisite_revision_blocks_new_undo_but_not_replay() -> Valid<()> {
+        let mut f = Fixture::new();
+        f.edit(vec![add(3, &[])])?;
+        let mut p = draft();
+        p.seq = f.head.seq + 1;
+        p.plan.rows.truncate(1);
+        let Intent::Create { requires, .. } = &mut p.plan.rows[0].edit else {
+            unreachable!()
+        };
+        requires[0] = id(3).to_string();
+        f.edit(vec![decision(p.clone())])?;
+        p.plan.status = Applied;
+        p.seq += 1;
+        f.edit(vec![add(2, &[3]), decision(p)])?;
+
+        // Earlier approvals recorded the new work but not its existing prerequisite.
+        let mut legacy = f.state.proposal(id(20)).unwrap().clone();
+        assert_eq!(legacy.revisions.remove(&id(3)), Some(1));
+        let mut undone = legacy.clone();
+        undone.plan.status = Undone;
+        undone.seq += 1;
+        let request = Request {
+            request_id: Id::new_v4(),
+            base: f.head.clone(),
+            actions: vec![decision(undone)],
+        };
+        let withdrawal = f.state.plan(&request, &BTreeMap::new(), None, 123)?;
+        f.state
+            .facts
+            .apply(&Change::Proposal(Box::new(legacy.clone())));
+        assert!(f.state.preview_undo(&f.head, &legacy).is_err());
+        assert!(f.edit(request.actions).is_err());
+
+        let mut facts = f.state.facts;
+        facts.check_withdrawals(&withdrawal.changes, &withdrawal.receipt)?;
+        for change in &withdrawal.changes {
+            facts.apply(change);
+        }
+        let restored = facts.into_state(ROOT)?;
+        assert_eq!(restored.proposal(id(20)).unwrap().plan.status, Undone);
+        assert!(restored.item(id(2)).is_none());
+        assert!(restored.item(id(3)).is_some());
+        Ok(())
+    }
+
+    #[test]
     fn references_and_use_block_the_entire_inverse_in_preview_and_commit() -> Valid<()> {
         for kind in [
             "edit",

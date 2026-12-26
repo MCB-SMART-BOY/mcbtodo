@@ -891,7 +891,7 @@ mod tests {
             issues: vec![],
             conflicts: vec![],
         };
-        source.record_decision(&plan);
+        source.record_decision(&plan, Default::default());
         source.send_ephemeral("/new")?;
         plan.id = Id::new_v4();
         plan.status = PlanStatus::Draft;

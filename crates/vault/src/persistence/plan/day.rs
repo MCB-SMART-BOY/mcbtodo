@@ -252,9 +252,15 @@ impl VaultSession {
                 )));
             }
         };
+        // Undo reviews current prerequisite titles. Keep the approved labels
+        // in history once the proof has been computed.
+        let approved = matches!(action, PlanRequest::Undo { .. }).then(|| record.plan.rows.clone());
         let mut preview = record
             .preview(&vault)
             .map_err(WriteError::InvalidDocument)?;
+        if let Some(rows) = approved {
+            record.plan.rows = rows;
+        }
         let mut publish = false;
         if let Some(expected) = proof {
             if &record.plan.proof != expected {

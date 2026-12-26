@@ -739,6 +739,41 @@ mod reviewed {
     }
 
     #[test]
+    fn undo_rechecks_the_prerequisite_of_an_added_dependency() -> Result<()> {
+        let dir = incomplete_pair()?;
+        let state = tempfile::tempdir()?;
+        let request = |action| run(dir.path(), state.path(), action);
+        let publish = |edit| request(apply(&request(draft(vec![edit]))?.0));
+        let dependency = |add| Edit::Dependency {
+            target: SECOND.to_string(),
+            revision: None,
+            prerequisite: FIRST.to_string(),
+            add,
+        };
+        publish(dependency(false))?;
+        let (applied, _) = publish(dependency(true))?;
+        let undo = |plan: &DayPlan| PlanRequest::Undo {
+            id: plan.id,
+            proof: plan.proof.clone(),
+        };
+        publish(reserve(FIRST))?;
+        let (changed, _) = request(PlanRequest::Show { id: applied.id })?;
+        assert_eq!(changed.rows, applied.rows);
+        assert_ne!(changed.proof, applied.proof);
+        assert!(request(undo(&applied)).is_err());
+        publish(rename(FIRST))?;
+        assert!(request(undo(&changed)).is_err());
+        let (fresh, obs) = request(PlanRequest::Show { id: applied.id })?;
+        assert!(fresh.rows[0].after.contains("Renamed"));
+        assert_eq!(obs.vault.units[&SECOND].data.depends_on, [FIRST]);
+        let (undone, obs) = request(undo(&fresh))?;
+        assert_eq!(undone.rows, applied.rows);
+        assert!(obs.vault.units[&SECOND].data.depends_on.is_empty());
+        assert_eq!(obs.vault.units[&FIRST].title, format!("Renamed {FIRST}"));
+        Ok(())
+    }
+
+    #[test]
     fn invalid_combinations_and_new_conflicts_cannot_pass_old_review() -> Result<()> {
         let dir = incomplete_pair()?;
         let state = tempfile::tempdir()?;
