@@ -2,24 +2,23 @@
 //! following paths from the archive. Compare a freshly computed inventory to
 //! the supplied one, including empty directories and non-UTF-8 Unix names.
 use super::*;
-use rustix::fs::{self as sys, AtFlags, Dir, FileType, Mode, OFlags};
 use std::{
     ffi::{OsStr, OsString},
     fs::Metadata,
-    os::unix::ffi::OsStrExt,
 };
 
-pub(super) fn create(path: &Path) -> Result<File> {
-    Ok(OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?)
-}
-
-pub(super) fn private_dir(path: &Path) -> Result<()> {
-    Ok(DirBuilder::new().mode(0o700).create(path)?)
-}
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix::index_name;
+#[cfg(unix)]
+pub(super) use unix::{create, private_dir, sync_dir};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::index_name;
+#[cfg(windows)]
+pub(super) use windows::{check_leaf, create, private_dir, sync_dir};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,7 +33,7 @@ impl Fingerprint {
     }
 
     fn copy(mut file: File, mut out: impl Write, draft: bool) -> Result<Self> {
-        let stamp = Stamp::of(&file.metadata()?);
+        let stamp = Stamp::of(&file, &file.metadata()?)?;
         let mut remaining = stamp.len;
         let mut digest = Sha256::new();
         let mut buffer = [0; 32768];
@@ -52,7 +51,7 @@ impl Fingerprint {
             remaining -= n as u64;
         }
         ensure!(
-            stamp == Stamp::of(&file.metadata()?),
+            stamp == Stamp::of(&file, &file.metadata()?)?,
             "file changed during copy"
         );
         Ok(Self {
@@ -94,20 +93,11 @@ struct Stamp {
     times: [i64; 4],
 }
 
-impl Stamp {
-    fn of(m: &Metadata) -> Self {
-        Self {
-            dev: m.dev(),
-            ino: m.ino(),
-            len: m.len(),
-            times: [m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()],
-        }
-    }
-}
-
 pub(super) struct Directory {
     fd: File,
     backup: bool,
+    #[cfg(windows)]
+    path: PathBuf,
 }
 
 impl Directory {
@@ -117,41 +107,6 @@ impl Directory {
 
     pub fn private(path: &Path) -> Result<Self> {
         Self::open(path, true)
-    }
-
-    fn open(path: &Path, backup: bool) -> Result<Self> {
-        let fd = File::from(sys::open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?);
-        let meta = fd.metadata()?;
-        if backup {
-            private(&meta)?;
-        }
-        Ok(Self { fd, backup })
-    }
-
-    fn child(&self, name: &OsStr) -> Result<File> {
-        let stat = sys::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        let kind = FileType::from_raw_mode(stat.st_mode);
-        ensure!(kind.is_file() || kind.is_dir(), "unsupported file or link");
-        let file = File::from(sys::openat(
-            &self.fd,
-            name,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-            Mode::empty(),
-        )?);
-        let m = file.metadata()?;
-        ensure!(m.dev() == self.fd.metadata()?.dev(), "nested mount point");
-        ensure!(
-            m.is_dir() || m.is_file() && m.nlink() == 1,
-            "unexpected type or hard link"
-        );
-        if self.backup {
-            private(&m)?;
-        }
-        Ok(file)
     }
 
     pub fn file(&self, name: &str) -> Result<File> {
@@ -167,22 +122,16 @@ impl Directory {
             .child(OsStr::new(name))
             .with_context(|| format!("opening {name}"))?;
         ensure!(fd.metadata()?.is_dir(), "expected directory {name}");
-        Ok(Self {
-            fd,
-            backup: self.backup,
-        })
+        Ok(self.subdir(OsStr::new(name), fd))
     }
 
-    fn entries(&self) -> Result<BTreeSet<OsString>> {
-        let mut names = BTreeSet::new();
-        for entry in Dir::read_from(&self.fd)? {
-            let entry = entry?;
-            let bytes = entry.file_name().to_bytes();
-            if !matches!(bytes, b"." | b"..") {
-                names.insert(OsStr::from_bytes(bytes).to_owned());
-            }
+    fn subdir(&self, _name: &OsStr, fd: File) -> Self {
+        Self {
+            fd,
+            backup: self.backup,
+            #[cfg(windows)]
+            path: self.path.join(_name),
         }
-        Ok(names)
     }
 
     pub fn expect(&self, names: &[&str]) -> Result<()> {
@@ -214,7 +163,7 @@ impl Directory {
                             | "workspace.sqlite3-wal"
                             | "workspace.sqlite3-shm"
                     )
-                ),
+                ) || (cfg!(windows) && name == "owner.lock"),
                 "unrecognized control entry .mcb/{}",
                 name.display()
             );
@@ -229,10 +178,7 @@ impl Directory {
                 name.to_str().is_some_and(|s| address(s)
                     || s.strip_prefix(".stage-")
                         .is_some_and(|id| Id::parse_str(id).is_ok()))
-                    && FileType::from_raw_mode(
-                        sys::statat(&blobs.fd, &name, AtFlags::SYMLINK_NOFOLLOW)?.st_mode
-                    )
-                    .is_file(),
+                    && blobs.regular(&name)?,
                 "unrecognized control entry .mcb/objects/sha256/{}",
                 name.display()
             );
@@ -258,7 +204,10 @@ impl Directory {
 
     pub(super) fn copy(&self, output: Option<&Path>, mut index: impl Write) -> Result<Inventory> {
         // Capture a metadata baseline while copying, then repeat the walk
-        // without reading file contents to detect a concurrent editor.
+        // to detect a concurrent editor. Windows does not expose the Unix
+        // change timestamp, so there we also check the saved content hashes.
+        #[cfg(windows)]
+        let mut hashes = BTreeMap::new();
         let mut before = BTreeMap::new();
         let mut digest = Sha256::new();
         let (mut files, mut directories, mut bytes, mut len) = (0, 0, 0, 0);
@@ -266,7 +215,7 @@ impl Directory {
             Path::new(""),
             &mut |path, file, m| {
                 if !self.backup {
-                    before.insert(path.to_owned(), Stamp::of(m));
+                    before.insert(path.to_owned(), Stamp::of(&file, m)?);
                 }
                 if path.as_os_str().is_empty() {
                     return Ok(());
@@ -289,9 +238,13 @@ impl Directory {
                     } else {
                         Fingerprint::copy(file, io::sink(), true)?
                     };
+                    #[cfg(windows)]
+                    if !self.backup {
+                        hashes.insert(path.to_owned(), fp.clone());
+                    }
                     Some(fp)
                 };
-                let name = path.as_os_str().as_bytes().escape_ascii().to_string();
+                let name = index_name(path)?;
                 let mut line = serde_json::to_vec(&(name, fp))?;
                 line.push(b'\n');
                 index.write_all(&line)?;
@@ -304,11 +257,18 @@ impl Directory {
         if !self.backup {
             self.visit(
                 Path::new(""),
-                &mut |path, _, m| {
+                &mut |path, file, m| {
                     ensure!(
-                        before.remove(path) == Some(Stamp::of(m)),
+                        before.remove(path) == Some(Stamp::of(&file, m)?),
                         "working tree changed during backup"
                     );
+                    #[cfg(windows)]
+                    if m.is_file() {
+                        ensure!(
+                            hashes.remove(path) == Some(Fingerprint::read(file, io::sink())?),
+                            "working tree changed during backup"
+                        );
+                    }
                     Ok(())
                 },
                 None,
@@ -357,29 +317,17 @@ impl Directory {
             if m.is_dir() {
                 visit(&relative, child.try_clone()?, &m)
                     .with_context(|| format!("directory {}", relative.display()))?;
-                Self {
-                    fd: child,
-                    backup: self.backup,
-                }
-                .visit(&relative, visit, output)?;
+                self.subdir(&name, child).visit(&relative, visit, output)?;
             } else {
                 visit(&relative, child, &m)
                     .with_context(|| format!("file {}", relative.display()))?;
             }
         }
         if let Some(dir) = output {
-            File::open(dir.join(path))?.sync_all()?;
+            sync_dir(&dir.join(path))?;
         }
         Ok(())
     }
-}
-
-fn private(m: &Metadata) -> Result<()> {
-    ensure!(
-        m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0,
-        "expected private backup owned by this user"
-    );
-    Ok(())
 }
 
 #[cfg(test)]
@@ -392,7 +340,10 @@ mod tests {
     impl Write for Overwrite<'_> {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             fs::write(self.0, b"edit")?;
-            File::open(self.0)?.set_modified(std::time::UNIX_EPOCH)?;
+            OpenOptions::new()
+                .write(true)
+                .open(self.0)?
+                .set_modified(std::time::UNIX_EPOCH)?;
             Ok(buf.len())
         }
         fn flush(&mut self) -> io::Result<()> {

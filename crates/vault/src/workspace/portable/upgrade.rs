@@ -21,7 +21,7 @@ impl Workspace {
         check_destination(&source)?;
         ensure_published(&source)?;
         let old = source.join(WORKSPACE_DIR);
-        let lock = OwnerLock::acquire(&old).context("locking the upgrade source")?;
+        let lock = OwnerLock::acquire_existing(&old).context("locking the upgrade source")?;
         let (id, text) = manifest_text(&old)?;
         let format = UPGRADE_SOURCES
             .into_iter()
@@ -69,7 +69,7 @@ impl Workspace {
                 Self::load_with(control.clone(), owner, Instant::now(), |_, hash, len| {
                     capture.copy(&old, hash, len)
                 })?;
-            File::open(control.join("objects/sha256"))?.sync_all()?;
+            sync_dir(&control.join("objects/sha256"))?;
             let revisions = ws.revisions.len();
             ws.begin_restored_epoch(manager)?;
             let head = ws.head().clone();
@@ -91,7 +91,7 @@ impl Workspace {
                     "source changed during upgrade"
                 );
             }
-            File::open(&control)?.sync_all()?;
+            sync_dir(&control)?;
             publish_new(&control, &root.join(WORKSPACE_DIR))?;
             ensure!(
                 Self::open(root)?.head() == &head,

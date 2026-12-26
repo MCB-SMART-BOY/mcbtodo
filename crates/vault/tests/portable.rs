@@ -1,4 +1,9 @@
-#![cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#![cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple"
+))]
 
 use anyhow::Result;
 use mcbtodo_domain::{
@@ -6,15 +11,15 @@ use mcbtodo_domain::{
     workspace::{Action, Request},
 };
 use mcbtodo_vault::workspace::{BACKUP_MANIFEST, Workspace};
+#[cfg(unix)]
 use std::{
     ffi::OsStr,
-    fs,
     os::unix::{
         ffi::OsStrExt,
         fs::{MetadataExt, PermissionsExt, symlink},
     },
-    path::Path,
 };
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
 fn request(ws: &Workspace, actions: Vec<Action>) -> Request {
@@ -155,8 +160,12 @@ fn two_transfers_preserve_decisions_revisions_and_unaccepted_working_files() -> 
     fs::remove_file(a.join(".mcb/device-only"))?;
     fs::create_dir_all(a.join("notes/empty"))?;
     fs::write(a.join("notes/draft.md"), b"unaccepted\r\n")?;
+    #[cfg(windows)]
+    let script = Path::new("notes/计划.cmd");
+    #[cfg(unix)]
     let script = Path::new(OsStr::from_bytes(b"notes/run-\xff.sh"));
     fs::write(a.join(script), b"echo dangerous\0")?;
+    #[cfg(unix)]
     fs::set_permissions(a.join(script), fs::Permissions::from_mode(0o755))?;
     let archive = tmp.path().join("export");
     let info = ws.backup(&archive)?;
@@ -199,6 +208,7 @@ fn two_transfers_preserve_decisions_revisions_and_unaccepted_working_files() -> 
     assert!(c.join("notes/empty").is_dir());
     assert_eq!(fs::read(c.join("notes/draft.md"))?, b"unaccepted\r\n");
     assert_eq!(fs::read(c.join(script))?, b"echo dangerous\0");
+    #[cfg(unix)]
     assert_eq!(fs::metadata(c.join(script))?.mode() & 0o777, 0o600);
     Ok(())
 }
@@ -238,9 +248,12 @@ fn loss_corruption_or_an_extra_entry_prevents_installation_without_consuming_the
         fs::write(&path, original)?;
         fs::rename(&path, tmp.path().join("saved"))?;
         refused();
-        symlink(tmp.path().join("saved"), &path)?;
-        refused();
-        fs::remove_file(&path)?;
+        #[cfg(unix)]
+        {
+            symlink(tmp.path().join("saved"), &path)?;
+            refused();
+            fs::remove_file(&path)?;
+        }
         fs::rename(tmp.path().join("saved"), &path)?;
     }
     for name in [
@@ -251,6 +264,7 @@ fn loss_corruption_or_an_extra_entry_prevents_installation_without_consuming_the
     ] {
         let path = archive.join(name);
         fs::write(&path, [])?;
+        #[cfg(unix)]
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         refused();
         fs::remove_file(path)?;
@@ -262,9 +276,12 @@ fn loss_corruption_or_an_extra_entry_prevents_installation_without_consuming_the
     fs::write(&file, serde_json::to_vec(&metadata)?)?;
     refused();
     fs::write(&file, raw)?;
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
-    refused();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
+        refused();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    }
     fs::hard_link(&file, tmp.path().join("alias"))?;
     refused();
     fs::remove_file(tmp.path().join("alias"))?;
@@ -309,10 +326,13 @@ fn source_aliases_nested_roots_and_existing_destinations_are_never_traversed_or_
     fs::create_dir(root.join("notes"))?;
     fs::write(tmp.path().join("secret"), "outside")?;
     let link = root.join("notes/shortcut");
-    symlink(tmp.path().join("secret"), &link)?;
-    let err = ws.backup(&path).unwrap_err();
-    assert!(format!("{err:#}").contains("notes/shortcut"));
-    fs::remove_file(&link)?;
+    #[cfg(unix)]
+    {
+        symlink(tmp.path().join("secret"), &link)?;
+        let err = ws.backup(&path).unwrap_err();
+        assert!(format!("{err:#}").contains("notes/shortcut"));
+        fs::remove_file(&link)?;
+    }
     fs::hard_link(tmp.path().join("secret"), &link)?;
     assert!(ws.backup(&path).is_err());
     fs::remove_file(link)?;
@@ -326,14 +346,19 @@ fn source_aliases_nested_roots_and_existing_destinations_are_never_traversed_or_
     ws.backup(&path)?;
     let empty = tmp.path().join("exists");
     fs::create_dir(&empty)?;
+    #[cfg(unix)]
     let alias = tmp.path().join("alias");
+    #[cfg(unix)]
     symlink(&root, &alias)?;
     for target in [
         path.clone(),
         empty,
         root.join("inner"),
         root.join(".mcb/db"),
+        #[cfg(unix)]
         alias.join("notes/duplicate"),
+        #[cfg(windows)]
+        root.with_file_name("LIVE").join("notes/duplicate"),
         path.join("files/copy"),
     ] {
         assert!(ws.backup(&target).is_err(), "{}", target.display());

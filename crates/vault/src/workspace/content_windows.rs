@@ -55,7 +55,7 @@ pub(super) fn address(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-fn load(control: &Path, hash: &str, len: u64, mut output: impl Write) -> Result<()> {
+pub(super) fn load(control: &Path, hash: &str, len: u64, mut output: impl Write) -> Result<()> {
     ensure!(
         hash.len() == 64 && hash.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')),
         "invalid resource digest"
@@ -115,10 +115,14 @@ pub(super) fn stage<'a>(
         let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        #[cfg(test)]
+        super::tests::interrupt("file");
         let id = private_file::handle_id(&file)?;
         drop(file);
         dir.check()?;
         private_file::publish(&tmp, &destination).context("publishing resource")?;
+        #[cfg(test)]
+        super::tests::interrupt("rename");
         ensure!(
             private_file::file_id(&destination)? == id,
             "resource replaced during publication"

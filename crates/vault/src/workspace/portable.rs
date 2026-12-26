@@ -5,10 +5,13 @@ mod upgrade;
 pub use upgrade::Upgraded;
 
 use super::*;
-use files::{Directory, Fingerprint, Inventory, create, private_dir};
+use files::{Directory, Fingerprint, Inventory, create, private_dir, sync_dir};
 use mcbtodo_platform::workspace::manifest::supports_backup_upgrade;
 use serde::Deserialize;
-use std::{io, os::unix::fs::PermissionsExt};
+use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use tempfile::Builder;
 
 const DATABASE: &str = "workspace.sqlite3";
@@ -67,10 +70,11 @@ impl<'a> Capture<'a> {
     fn finish(self, ws: &Workspace) -> Result<BackupInfo> {
         let root = ws.control.parent().context("missing workspace root")?;
         Directory::private(&ws.control)?.check_control()?;
-        File::open(self.output.join("objects/sha256"))?.sync_all()?;
+        sync_dir(&self.output.join("objects/sha256"))?;
         let db = self.output.join(DATABASE);
         ws.store.snapshot(&db)?;
-        let database = Fingerprint::read(File::open(db)?, io::sink())?;
+        let database =
+            Fingerprint::read(Directory::private(self.output)?.file(DATABASE)?, io::sink())?;
         let drafts = self.output.join("files");
         private_dir(&drafts)?;
         let files = Directory::workspace(root)?.capture(&drafts, &self.output.join(INVENTORY))?;
@@ -231,7 +235,7 @@ fn restore(source: &Path, destination: Option<&Path>, manager: Option<Id>) -> Re
             archive.file(INVENTORY)?,
             &info.files,
         )?;
-        File::open(control.join("objects/sha256"))?.sync_all()?;
+        sync_dir(&control.join("objects/sha256"))?;
         // Trial verification never publishes a binding.
         let selected = if destination.is_none() {
             ws.state
@@ -244,9 +248,13 @@ fn restore(source: &Path, destination: Option<&Path>, manager: Option<Id>) -> Re
         ws.begin_restored_epoch(selected)?;
         let head = ws.head().clone();
         drop(ws);
-        File::open(&control)?.sync_all()?;
+        sync_dir(&control)?;
         if destination.is_some() {
             publish_new(&control, &root.join(WORKSPACE_DIR))?;
+            ensure!(
+                Workspace::open(root)?.head() == &head,
+                "restored workspace failed to reopen"
+            );
         }
         Ok(Restored {
             snapshot: info,
@@ -266,6 +274,8 @@ fn stage<T>(
     let destination = destination.map(|path| -> Result<PathBuf> {
         check_destination(path)?;
         let name = path.file_name().context("expected a new directory name")?;
+        #[cfg(windows)]
+        files::check_leaf(name)?;
         let parent = path.parent().filter(|s| !s.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let path = parent.canonicalize()?.join(name);
         ensure!(
@@ -291,22 +301,29 @@ fn stage<T>(
             ancestor.display()
         );
     }
-    let mut builder = Builder::new();
-    builder
+    #[cfg(unix)]
+    let temp = Builder::new()
         .prefix(".mcb-transfer-")
-        .permissions(fs::Permissions::from_mode(0o700));
-    let temp = builder.tempdir_in(&parent)?;
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(&parent)?;
+    #[cfg(windows)]
+    let _parent_pin = private_file::pin_local_directory(&parent, false)?;
+    #[cfg(windows)]
+    let temp = private_file::private_tempdir_in(&parent, ".mcb-transfer-")?;
+    #[cfg(windows)]
+    let _stage_pin = private_file::private_directory(temp.path())?;
     let root = temp.path().join("result");
     private_dir(&root)?;
     let result = build(&root)?;
     if let Some(path) = destination {
-        File::open(&root)?.sync_all()?;
-        File::open(temp.path())?.sync_all()?;
+        sync_dir(&root)?;
+        sync_dir(temp.path())?;
         #[cfg(test)]
         super::tests::interrupt("portable");
         publish_new(&root, &path)?;
         #[cfg(test)]
         super::tests::interrupt("published");
+        #[cfg(unix)]
         File::open(&parent)?
             .sync_all()
             .context("destination installed but parent sync failed")?;
@@ -321,13 +338,37 @@ fn publish_new(from: &Path, to: &Path) -> Result<()> {
         .with_context(|| format!("publishing {}", to.display()))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+#[cfg(windows)]
+fn publish_new(from: &Path, to: &Path) -> Result<()> {
+    // All workspace handles have been closed. MoveFileEx performs a
+    // write-through rename on one local volume and never replaces a target.
+    let id = private_file::directory_id(from)?;
+    private_file::publish(from, to).with_context(|| format!("publishing {}", to.display()))?;
+    let installed = private_file::private_directory(to)?;
+    ensure!(
+        private_file::directory_handle_id(&installed)? == id,
+        "published directory replaced"
+    );
+    Ok(())
+}
+
+#[cfg(not(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple"
+)))]
 fn publish_new(_: &Path, _: &Path) -> Result<()> {
     anyhow::bail!("atomic no-replace backup unsupported on this platform")
 }
 
 #[cfg(all(
     test,
-    any(target_os = "linux", target_os = "android", target_vendor = "apple")
+    any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple"
+    )
 ))]
 mod tests;

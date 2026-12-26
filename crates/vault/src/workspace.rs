@@ -2,12 +2,10 @@
 //! objects exist logically. A directory entry alone never changes a work item.
 #[cfg_attr(windows, path = "workspace/content_windows.rs")]
 mod content;
-#[cfg(unix)]
 mod portable;
 pub use crate::BACKUP_MANIFEST;
-#[cfg(unix)]
 pub use portable::{BackupInfo, Restored, Upgraded};
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
 
 use anyhow::{Context, Result, ensure};
@@ -15,7 +13,6 @@ use mcbtodo_domain::{Id, workspace::*};
 use mcbtodo_platform::owner_lock::OwnerLock;
 #[cfg(windows)]
 use mcbtodo_platform::private_file;
-#[cfg(unix)]
 use mcbtodo_platform::workspace::manifest::manifest_text;
 use mcbtodo_platform::workspace::manifest::{ensure_published, manifest_for, read_manifest};
 pub use mcbtodo_platform::workspace::manifest::{requires_upgrade, workspace_id};
@@ -27,15 +24,14 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
-    io::Write,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
 #[cfg(unix)]
 use std::{
-    fs::{DirBuilder, File},
-    io::Read,
+    fs::DirBuilder,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
 };
 
@@ -233,7 +229,7 @@ impl Workspace {
         );
         ensure_published(&root)?;
         let control = root.join(WORKSPACE_DIR);
-        let owner = OwnerLock::acquire(&control).context("opening workspace owner")?;
+        let owner = OwnerLock::acquire_existing(&control).context("opening workspace owner")?;
         Self::load_with(control, owner, start, verify)
     }
 
@@ -288,7 +284,6 @@ impl Workspace {
 
     // Called only inside the unpublished restore. Never expose a copy with
     // the old epoch or live bearer sessions, even for an empty workspace.
-    #[cfg(unix)]
     fn begin_restored_epoch(&mut self, manager: Option<Id>) -> Result<()> {
         self.check()?;
         let base = self.head().clone();
@@ -500,7 +495,7 @@ impl Workspace {
             let start = Instant::now();
             content::stage(&self.control, objects.iter().map(|(k, v)| (k.as_str(), *v)))
                 .inspect_err(|_| self.content_fault.set(true))?;
-            #[cfg(all(test, unix))]
+            #[cfg(test)]
             tests::interrupt("directory");
             times.stage_ns = start.elapsed().as_nanos();
             self.check()?;
