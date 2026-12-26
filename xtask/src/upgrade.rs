@@ -45,29 +45,83 @@ impl Cli<'_> {
         Ok(serde_json::from_str(&self.execute(args)?)?)
     }
 
-    fn verify(&self, receipt: &Value, ready: &Value, published: u64) -> Result<()> {
-        let key = receipt["request_id"]
-            .as_str()
-            .context("missing receipt key")?;
+    fn verify_head(&self, head: &Value, ready: &Value, published: u64) -> Result<()> {
         let status = self.json(&["workspace", "status"])?;
         ensure!(
-            status["head"] == receipt["cursor"]
+            status["head"] == *head
                 && status["published"] == published
-                && self.json(&["workspace", "head"])? == receipt["cursor"],
+                && self.json(&["workspace", "head"])? == *head,
             "unexpected status {status}"
-        );
-        ensure!(
-            self.json(&["workspace", "receipt", key])? == *receipt,
-            "receipt changed"
         );
         ensure!(
             self.execute(&["next", "--ids"])? == *ready,
             "unexpected ready item"
         );
-        println!(
-            "verified head={} published={published} receipt={key} ready={ready}",
-            status["head"]
+        println!("verified head={head} published={published} ready={ready}");
+        Ok(())
+    }
+
+    fn verify(&self, receipt: &Value, ready: &Value, published: u64) -> Result<()> {
+        self.verify_head(&receipt["cursor"], ready, published)?;
+        let key = receipt["request_id"]
+            .as_str()
+            .context("missing receipt key")?;
+        ensure!(
+            self.json(&["workspace", "receipt", key])? == *receipt,
+            "receipt changed"
         );
+        Ok(())
+    }
+
+    // Keep the stopped original in the disposable HOME. Publish the converted
+    // root at the default path used by the installed service and cold-copy test.
+    fn convert(&self, source: &Value) -> Result<Value> {
+        let root = WorkspacePaths::from_home(self.home.into()).vault_root();
+        let old = self.home.join("pre-upgrade");
+        fs::rename(&root, &old)?;
+        let report = self.json(&[
+            "upgrade",
+            old.to_str().context("invalid source path")?,
+            root.to_str().context("invalid target path")?,
+        ])?;
+        let head = &report["head"];
+        ensure!(
+            report["source"] == *source
+                && head["root"] == source["root"]
+                && head["epoch"] != source["epoch"]
+                && head["seq"] == source["seq"].as_u64().context("missing source seq")? + 1,
+            "unexpected upgrade report {report}"
+        );
+        Ok(head.clone())
+    }
+
+    fn verify_converted(&self, head: &Value, a: &Value, b: &Value) -> Result<()> {
+        self.verify_head(head, &a["created"][0], 0)?;
+        let grants = self.json(&["grants"])?;
+        let grant = &grants[0];
+        ensure!(
+            grant["scope"] == head["root"]
+                && grant["user"] == a["actor"]["user"]
+                && grant["rights"] == serde_json::json!(["manage"])
+                && grant["revoked"] == false
+                && grant["id"].is_string(),
+            "expected a live root management grant"
+        );
+        // The import rehashes history and records the administrator's grant.
+        // Both historical receipts still describe the original epoch.
+        for prior in [a, b] {
+            let key = prior["request_id"]
+                .as_str()
+                .context("missing receipt key")?;
+            let actual = self.json(&["workspace", "receipt", key])?;
+            let mut expected = prior.clone();
+            expected["actor"]["grant"] = grant["id"].clone();
+            expected["cursor"]["digest"] = actual["cursor"]["digest"].clone();
+            ensure!(
+                actual == expected && actual["cursor"]["digest"].is_string(),
+                "changed receipt {key}"
+            );
+        }
         Ok(())
     }
 
@@ -262,8 +316,8 @@ pub(crate) fn run(old_bin_dir: &Path, old_unit: &Path, archive: &Path) -> Result
 
     // Only a stopped, unchanged cutover can be abandoned. The old program
     // opens its own pre-cutover snapshot, never the upgraded workspace.
-    let rollback = || -> Result<bool> {
-        if cli.json(&["workspace", "head"])? != b["cursor"] {
+    let rollback = |cutover: &Value| -> Result<bool> {
+        if cli.json(&["workspace", "head"])? != *cutover {
             return Ok(false);
         }
         fs::rename(&home, dir.join("first-cutover"))?;
@@ -286,13 +340,14 @@ pub(crate) fn run(old_bin_dir: &Path, old_unit: &Path, archive: &Path) -> Result
     legacy.reject(&cli.bin)?;
     owner.replaced(&usr)?;
     owner.stop()?;
+    let cutover = cli.convert(&b["cursor"])?;
     service::doctor(&home, &usr, true)?;
     service::install(&home, &usr)?;
     let owner = Service::start(&home, &usr, false)?;
     cli.reject(&legacy.bin)?;
-    cli.verify(&b, alpha, 0)?;
+    cli.verify_converted(&cutover, &a, &b)?;
     owner.stop()?;
-    ensure!(rollback()?);
+    ensure!(rollback(&cutover)?);
     println!("zero-write rollback used only the pre-cutover snapshot");
 
     // Ordinary stopped upgrade with a stray old helper outside the new manifest.
@@ -300,18 +355,20 @@ pub(crate) fn run(old_bin_dir: &Path, old_unit: &Path, archive: &Path) -> Result
     let stale = usr.join("bin/mcbtodo-worker");
     fs::copy(old_bin_dir.join("mcbtodo-worker"), &stale)?;
     new.install(&usr)?;
+    let cutover = cli.convert(&b["cursor"])?;
     service::install(&home, &usr)?;
     let owner = Service::start(&home, &usr, false)?;
-    cli.verify(&b, alpha, 0)?;
+    cli.verify_converted(&cutover, &a, &b)?;
     let done = cli.json(&["done", "Alpha", "--json"])?;
     ensure!(
         done["completed"][0] == *alpha
             && done["unlocked"][0] == *beta
-            && done["cursor"]["seq"] == 3
+            && done["cursor"]["epoch"] == cutover["epoch"]
+            && done["cursor"]["seq"] == cutover["seq"].as_u64().context("missing cutover seq")? + 1
     );
     cli.verify(&done, beta, 1)?;
     owner.stop()?;
-    ensure!(!rollback()?, "advanced head must block rollback");
+    ensure!(!rollback(&cutover)?, "advanced head must block rollback");
     println!("advanced head blocked downgrade before changing files");
     cli.check_copy(&dir.join("latest"), &new, &done, beta)?;
     ensure!(fs::read(&stale)? == fs::read(old_bin_dir.join("mcbtodo-worker"))?);
