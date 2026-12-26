@@ -317,6 +317,12 @@ fn batch_completion_orders_events_globally_and_receipt_rows_by_input() -> Result
         assert!(!pending(root)?);
         assert!(store.work_unit_completed_events()?.is_empty());
         assert_eq!(Vault::load(root, UTC)?.revisions, before.revisions);
+        // Only an observed delta can carry a decision receipt. Establish the
+        // session's baseline independently of the rejected preflight checks.
+        assert_eq!(
+            session.observe(root, UTC)?.vault.revisions,
+            before.revisions
+        );
 
         let (receipt, observation) = submit(input.clone())?;
         let changes = observation?.changes;
