@@ -1,9 +1,11 @@
 //! Exercise a native release archive against trusted pre-merge binaries.
 pub(crate) mod history;
-#[cfg(any(target_os = "macos", windows))]
-pub(crate) mod previous;
 #[cfg(target_os = "linux")]
 mod install;
+#[cfg(target_os = "linux")]
+pub(crate) mod markdown_history;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) mod previous;
 #[cfg(target_os = "linux")]
 mod service;
 

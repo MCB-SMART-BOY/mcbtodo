@@ -118,6 +118,9 @@ enum Task {
     /// Exercise one SQLite writer and a new reader in separate disposable homes.
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     UpgradeHistory(upgrade::history::Options),
+    /// Rehearse Markdown journal upgrades, historical restores and optional daily operations.
+    #[cfg(target_os = "linux")]
+    MarkdownHistory(upgrade::markdown_history::Options),
     /// Build, extract and exercise the native offline client distribution.
     #[cfg(any(target_os = "macos", windows))]
     PortableDist(Distribution),
@@ -359,6 +362,8 @@ fn main() -> Result<()> {
         } => upgrade::run(&old_bin_dir, &old_unit, &archive),
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         Task::UpgradeHistory(options) => options.run(root),
+        #[cfg(target_os = "linux")]
+        Task::MarkdownHistory(options) => options.run(root),
         #[cfg(target_os = "linux")]
         Task::Bench { case } => bench::measure(root, case),
         #[cfg(target_os = "linux")]
