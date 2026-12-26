@@ -1663,12 +1663,49 @@ fn wait_until_descendant_exits(descendant_pid: u32) -> Result<()> {
 const BLOCKING_SCRIPT: &[u8] =
     b"(printf '{}' > \"$PROD_OUTPUT_JSON\" && kill -STOP \"$BASHPID\") &\nwait\n";
 
+// The monitor can exit before the kernel finishes tearing down the PID
+// namespace. Pin each process while the script is stopped, before the fault.
+// This also distinguishes a later reuse of a numeric PID from a leaked child.
+#[cfg(target_os = "linux")]
+struct SandboxProcesses(Vec<(u32, std::os::fd::OwnedFd)>);
+
+#[cfg(target_os = "linux")]
+impl SandboxProcesses {
+    fn capture(pids: Vec<u32>) -> Result<Self> {
+        use rustix::process::{Pid, PidfdFlags, pidfd_open};
+        let mut processes = Vec::with_capacity(pids.len());
+        for pid in pids {
+            let process = Pid::from_raw(pid.try_into()?).context("invalid sandbox PID")?;
+            let fd = pidfd_open(process, PidfdFlags::empty())
+                .with_context(|| format!("track sandbox descendant {pid}"))?;
+            processes.push((pid, fd));
+        }
+        Ok(Self(processes))
+    }
+
+    fn wait_for_exit(&self) -> Result<()> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let deadline = Instant::now() + Duration::from_secs(2);
+        for (pid, fd) in &self.0 {
+            let mut fds = [PollFd::new(fd, PollFlags::IN)];
+            let remaining = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))?;
+            poll(&mut fds, Some(&remaining))?;
+            anyhow::ensure!(
+                fds[0].revents().contains(PollFlags::IN),
+                "sandbox descendant {pid} did not exit: {:?}",
+                fds[0].revents()
+            );
+        }
+        Ok(())
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn wait_for_script_effect(
     runtime: &mut Runtime,
     id: Uuid,
     state_dir: &Path,
-) -> Result<(u32, Vec<u32>)> {
+) -> Result<(u32, SandboxProcesses)> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         runtime.tick()?;
@@ -1687,7 +1724,7 @@ fn wait_for_script_effect(
                     let worker_pid = worker.child.id();
                     let descendants = process_descendants(worker_pid);
                     if !descendants.is_empty() {
-                        return Ok((worker_pid, descendants));
+                        return Ok((worker_pid, SandboxProcesses::capture(descendants)?));
                     }
                 }
             }
@@ -1749,17 +1786,7 @@ fn cancelling_running_script_through_daemon_reaps_worker_and_records_unknown() -
             .exists(),
         "Worker process {worker_pid} remained after cancellation and reap"
     );
-    for pid in descendants {
-        let stat = Path::new("/proc").join(pid.to_string()).join("stat");
-        let state = fs::read_to_string(&stat)
-            .ok()
-            .and_then(|stat| stat.split_whitespace().nth(2).map(str::to_owned));
-        assert!(
-            state.as_deref().is_none_or(|state| state == "Z"),
-            "sandbox descendant {pid} remained alive after cancellation: {state:?}"
-        );
-    }
-    Ok(())
+    descendants.wait_for_exit().context("after cancellation")
 }
 
 #[cfg(target_os = "linux")]
@@ -1797,17 +1824,7 @@ fn worker_crash_after_start_becomes_unknown_and_is_not_replayed_after_runtime_re
     assert_eq!(recovered.run(id)?.state, RunState::OutcomeUnknown);
     assert_eq!(recovered.run(id)?.step_count, 0);
     assert!(recovered.store.history(id)?.is_empty());
-    for pid in descendants {
-        let stat = Path::new("/proc").join(pid.to_string()).join("stat");
-        let state = fs::read_to_string(&stat)
-            .ok()
-            .and_then(|stat| stat.split_whitespace().nth(2).map(str::to_owned));
-        assert!(
-            state.as_deref().is_none_or(|state| state == "Z"),
-            "sandbox descendant {pid} remained alive after Worker crash: {state:?}"
-        );
-    }
-    Ok(())
+    descendants.wait_for_exit().context("after Worker crash")
 }
 
 #[cfg(target_os = "linux")]
