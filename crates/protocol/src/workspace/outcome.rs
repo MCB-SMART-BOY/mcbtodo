@@ -121,15 +121,20 @@ pub(super) fn validate(
         return Ok(reply);
     }
     let root = |c: &Cursor| (c.root, c.epoch);
-    let target = match command {
+    let matches_target = |cursor: &Cursor| match command {
         Command::Work(req) | Command::Apply(req) | Command::Daily { request: req, .. } => {
-            Some(root(&req.base))
+            root(cursor) == root(&req.base)
         }
-        Command::Manage { base, .. } => Some(root(base)),
-        _ => identity,
+        Command::Manage { base, .. } => root(cursor) == root(base),
+        // The connection stays pinned to the current epoch. An audit lookup
+        // can return the original cursor from before a restore or upgrade.
+        Command::Receipt { .. } => {
+            !cursor.epoch.is_nil() && identity.is_none_or(|(id, _)| cursor.root == id)
+        }
+        _ => identity.is_none_or(|key| root(cursor) == key),
     };
     if let Some(id) = expected
-        && !matches!(&reply, Reply::Receipt(r) if r.request_id == id && target.is_none_or(|key| root(&r.cursor) == key))
+        && !matches!(&reply, Reply::Receipt(r) if r.request_id == id && matches_target(&r.cursor))
     {
         return Err(ExchangeError::Unknown(ProtocolError::Workspace(
             "unexpected receipt".into(),

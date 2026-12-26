@@ -317,6 +317,18 @@ impl Workspace {
         Ok(text)
     }
 
+    fn caller(&self) -> (&crate::session::Context, &str) {
+        match &self.route {
+            Route::Online(session) => (&session.context, session.client.input()),
+            #[cfg(feature = "terminal")]
+            Route::Local(_, owner) => (owner, "cli"),
+            #[cfg(feature = "terminal")]
+            Route::Pending { .. } | Route::Closed => unreachable!("call succeeded without a route"),
+        }
+    }
+
+    /// Managers can audit receipts from earlier epochs of this root.
+    /// A historical cursor cannot be used to resume a write.
     pub fn receipt(&mut self, request_id: Id) -> Result<Receipt> {
         let Reply::Receipt(receipt) = self.call(Command::Receipt { request_id })? else {
             bail!("expected receipt")
@@ -328,15 +340,16 @@ impl Workspace {
                 .context
                 .check_receipt(RequestId(request_id), &receipt, None)?;
         } else {
-            // Managers may audit another user, within their selected scope.
+            let (manager, _) = self.caller();
             ensure!(
                 receipt.request_id == request_id
+                    && receipt.cursor.root == manager.root.0
+                    && !receipt.cursor.epoch.is_nil()
                     && self
                         .scope
                         .is_none_or(|id| receipt.actor.as_ref().is_some_and(|a| a.scope == id)),
                 "unexpected receipt"
             );
-            self.check_cursor(&receipt.cursor)?;
         }
         Ok(receipt)
     }
@@ -460,13 +473,7 @@ impl Workspace {
                 lookup()
             )
         })?;
-        let (subject, input) = match &self.route {
-            Route::Online(session) => (&session.context, session.client.input()),
-            #[cfg(feature = "terminal")]
-            Route::Local(_, owner) => (owner, "cli"),
-            #[cfg(feature = "terminal")]
-            Route::Pending { .. } | Route::Closed => unreachable!("call succeeded without a route"),
-        };
+        let (subject, input) = self.caller();
         match reply {
             Reply::Receipt(receipt)
                 if !preview

@@ -2,13 +2,13 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-SDK 0.10.0 与 Desktop 0.10.0 使用 [工作区契约 5](release-0.9.0.md#版本规则)。核心 0.9.0 首次实现该契约。后续只要接口和 IPC 不变，即可更换核心，无需更新客户端。
+SDK 0.11.0 与核心 0.10.0 使用[工作区 IPC 9](release-0.10.md)。自建客户端需要重新编译，并在 `Grant::subject()` 和 `GrantReview::subject()` 中处理个人与团队两种授权主体。旧 SQLite 工作区需先停服、备份并离线转换到新目录。仍使用 Desktop 0.10.1 的用户请保留核心 0.9.1 和原工作区。
 
 请在 [crates.io](https://crates.io/crates/mcbtodo-client) 核对可用的 SDK 版本。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.10.0"
+mcbtodo-client = "=0.11.0"
 ```
 
 SDK 公开 `SDK_VERSION` 和 `WORKSPACE_IPC`。本地命令探测和服务连接都使用同一契约。服务的构建号只供诊断，握手仍校验能力、票据、工作区类型与身份。每次操作继续约束根和世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
@@ -55,7 +55,8 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `prepare_daily` | 本地生成不可变请求及请求 ID | 校验身份、Scope、时区和动作形状。保留完整根、世代、序号和摘要 |
 | `preview` | 请求服务生成审阅内容，不提交 | 需 Write。凭据绑定请求 ID、动作顺序、时间、身份、范围与基线 |
 | `submit`、`confirm` | 每次至多发送一个写请求，不自动读取看板 | 需 Write。单项允许并行排期，确认批量还需 Decide。保留原始结果 |
-| `receipt`、`reconcile` | 只读。核对原 ID、根、世代、用户、会话、来源和 Scope | 需 Read。无可见回执仍可能有在途请求 |
+| `Session::receipt`、`Session::reconcile` | 只读。核对原 ID、根、世代、用户、会话、来源和 Scope | 需 Read。无可见回执仍可能有在途请求 |
+| `Workspace::receipt`（`interactive`） | 按请求 ID 查原始回执。管理员可在所选范围核对同一根升级或恢复前的历史 | 普通会话限当前世代、本人、本会话和当前 Scope。历史游标不能用于跨世代重交 |
 | `plans`、`review_plan`、`recheck_plan` | 只读列表及详情 | 需 Read。计划相关事实变化后应重新审阅 |
 | `apply_plan`、`undo_plan` | 用相应状态的凭据执行计划决定 | 需 Decide。采纳后先重取详情取得新的撤销凭据。结果未知时核对计划状态及实际工作项 |
 | `scope_access`、`review_grant`、`review_team_grant`、`review_revoke` | 读取授权快照，然后在本地形成审阅对象 | 快照需 Read。委派须由同一条有效个人或团队父授权完整覆盖 |

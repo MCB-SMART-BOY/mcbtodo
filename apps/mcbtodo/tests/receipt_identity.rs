@@ -110,9 +110,11 @@ fn exercise(
         let (caller, operation) =
             read_authorized(&mut stream, &root, (base.root, base.epoch), &key)?;
         // A historical receipt may legitimately originate from another frontend.
-        if let Command::Scoped { operation, .. } = &operation
-            && let Command::Receipt { request_id } = operation.as_ref()
-        {
+        let inner = match &operation {
+            Command::Scoped { operation, .. } => operation.as_ref(),
+            command => command,
+        };
+        if let Command::Receipt { request_id } = inner {
             let mut work = request(&base);
             work["request_id"] = json!(request_id);
             owner.handle_as(
@@ -250,6 +252,36 @@ fn cli_rejects_unrelated_daily_and_prepared_receipts_without_resubmitting() -> R
                 && message.contains(&receipts[0].request_id.to_string()),
             "{message}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn only_managers_can_audit_a_previous_epoch_of_the_same_root() -> Result<()> {
+    let previous = Id::new_v4();
+    let lookup = |principal, change: fn(&mut Receipt)| {
+        exercise(
+            principal,
+            &["workspace", "receipt", &Id::new_v4().to_string()],
+            |_| String::new(),
+            |r| {
+                r.cursor.epoch = previous;
+                change(r);
+            },
+        )
+    };
+    let (out, mut receipts, _) = lookup(Principal::Owner, |_| {})?;
+    assert!(out.status.success(), "{out:?}");
+    let mut expected = receipts.pop().unwrap();
+    expected.cursor.epoch = previous;
+    assert_eq!(serde_json::from_slice::<Receipt>(&out.stdout)?, expected);
+    for (out, _, _) in [
+        lookup(Principal::Named, |_| {})?,
+        lookup(Principal::Owner, |r| r.cursor.root = Id::new_v4())?,
+        lookup(Principal::Owner, |r| r.cursor.epoch = Id::nil())?,
+        lookup(Principal::Owner, |r| r.request_id = Id::new_v4())?,
+    ] {
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
     }
     Ok(())
 }
