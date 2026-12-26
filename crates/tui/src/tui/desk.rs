@@ -319,7 +319,7 @@ impl Submission {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     fn dispatch(&mut self, desk: &mut Desk, recorded: bool) -> Result<()> {
         self.dispatch_cancellable(desk, recorded, &AtomicBool::new(false))
     }
