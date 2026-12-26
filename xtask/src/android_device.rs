@@ -1201,7 +1201,8 @@ fn title_rows(
 fn check_list(tsv: &str, marker: &str, both: bool, display: Display) -> Result<()> {
     let rows = |text| match display {
         Display::Portrait => title_rows(tsv, text, 170..275, 165..460),
-        Display::Landscape => title_rows(tsv, text, 130..1100, 110..560),
+        // The right-hand details pane can repeat the same title. Only count the list.
+        Display::Landscape => title_rows(tsv, text, 150..500, 155..470),
     };
     let old = rows(marker);
     let new = rows(NEW_ITEM);
@@ -1419,6 +1420,9 @@ mod tests {
         let marker = "Meros-010-Offline";
         let old = "5\t1\t11\t1\t1\t4\t456\t286\t177\t18\t75.26\tMeros-010-Offline\n";
         let new = "5\t1\t10\t1\t1\t4\t456\t210\t181\t19\t85.61\tGPUI-Offline-After\n";
+        let detail = "5\t1\t4\t1\t1\t1\t698\t290\t276\t27\t80.12\tMeros-010-Offline\n";
+        assert!(check_list(detail, marker, false, Display::Landscape).is_err());
+        check_list(&format!("{old}{detail}"), marker, false, Display::Landscape)?;
         check_list(old, marker, false, Display::Landscape)?;
         check_list(&format!("{new}{old}"), marker, true, Display::Landscape)?;
         assert!(check_list(old, marker, true, Display::Landscape).is_err());
