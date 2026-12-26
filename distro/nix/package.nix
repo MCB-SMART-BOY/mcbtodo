@@ -6,7 +6,6 @@
   patchelf,
   pkgs,
   pkg-config,
-  rustPlatform,
   sqlite,
   stdenv,
   src,
@@ -14,22 +13,21 @@
 }:
 let
   required = (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.rust-version;
-  # Follow the newest stable compiler in this nixpkgs snapshot. Some
-  # snapshots ship it as a versioned set before updating rustPlatform.
-  stableSets = builtins.filter
-    (name: builtins.match "rustPackages_[0-9]+_[0-9]+" name != null)
-    (builtins.attrNames pkgs);
-  stable = builtins.foldl' (best: name:
-    let
-      available = builtins.replaceStrings [ "_" ] [ "." ] (lib.removePrefix "rustPackages_" name);
-    in
-    if lib.versionAtLeast best.rust.rustc.version available then best else pkgs.${name}.rustPlatform
-  ) rustPlatform stableSets;
+  # Pin the manifest snapshot, not a host compiler. Both Linux architectures
+  # get rustc, Cargo and rust-std from the same upstream stable release.
+  rustOverlay = import (builtins.fetchTarball {
+    url = "https://github.com/oxalica/rust-overlay/archive/88bc42d9c5909c2ef279c8231f6f128805dae3a8.tar.gz";
+    sha256 = "sha256-oU9IMC79Amgv5Jl6PtP6srMdS56c/ApC9rKzVBIEIxg=";
+  });
+  toolchain = (pkgs.extend rustOverlay).rust-bin.stable.latest.minimal;
   platform =
-    if lib.versionAtLeast stable.rust.rustc.version required then
-      stable
+    if lib.versionAtLeast toolchain.version required then
+      pkgs.makeRustPlatform {
+        rustc = toolchain;
+        cargo = toolchain;
+      }
     else
-      throw "Update nixpkgs to a stable Rust toolchain supporting Rust ${required} or newer";
+      throw "Refresh rust-overlay for stable Rust ${required} or newer";
   source = lib.cleanSourceWith {
     inherit src;
     filter =
@@ -71,6 +69,10 @@ platform.buildRustPackage {
   # cargoSetupHook requests a system AWS-LC during preConfigure. Build the
   # locked aws-lc-sys sources here, keeping system SQLite and other hooks.
   preBuild = ''
+    rustc --version
+    cargo --version
+    test "$(rustc --version | cut -d ' ' -f 2)" = "${toolchain.version}"
+    test "$(cargo --version | cut -d ' ' -f 2)" = "${toolchain.version}"
     export AWS_LC_SYS_USE_SYSTEM=0
   '';
   cargoBuildFlags = [

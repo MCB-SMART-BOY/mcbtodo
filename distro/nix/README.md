@@ -1,6 +1,6 @@
 # 使用 Nix 安装 mcbtodo 核心
 
-[共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本、Rust 要求和 Cargo 锁文件，使用同一份 nixpkgs 提供的最新稳定 Rust 工具链、pkg-config 和 SQLite。缺少所需 Rust 版本时请更新 nixpkgs。
+[共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本、Rust 最低要求和 Cargo 锁文件。nixpkgs 提供构建环境、pkg-config 与 SQLite。[rust-overlay](https://github.com/oxalica/rust-overlay) 的固定快照从官方发行清单选择 `rust-bin.stable.latest.minimal`，将同一版 rustc、Cargo 和标准库交给 `makeRustPlatform`。首次求值需要取回带摘要的快照。构建日志会打印并核对编译器和 Cargo 版本。
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
 
@@ -12,6 +12,16 @@
 nix-build --expr 'let pkgs = import <nixpkgs> {}; in pkgs.callPackage ./distro/nix/package.nix { src = ./.; }'
 ./result/bin/mcbtodo --build-info
 ```
+
+## 刷新 stable 工具链
+
+发行前先核对 [Rust 官方 stable 清单](https://static.rust-lang.org/dist/channel-rust-stable.toml) 和 [rust-overlay 的 stable 索引](https://github.com/oxalica/rust-overlay/blob/master/manifests/stable/default.nix)。选择已收录当前 stable 的完整提交号，设为 `REV`。用下列命令计算该提交解包后的摘要。
+
+```sh
+nix-prefetch-url --unpack "https://github.com/oxalica/rust-overlay/archive/$REV.tar.gz"
+```
+
+将 `package.nix` 中的归档提交号和 `sha256` 一起更新。可直接使用上一步的 Nix Base32 摘要。不要改用浮动分支。分别在两种 Linux 架构上重建，核对日志中的 `rustc --version` 和 `cargo --version` 与本次 stable 一致，并完成下方的安装与沙箱检查。
 
 ## 复验历史 0.10.0 发行源码
 
