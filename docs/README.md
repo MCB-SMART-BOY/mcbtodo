@@ -51,6 +51,7 @@ Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows
 | 修改 Markdown 后怎样发现变化 | [开放编辑、监听和缓存](vault-capture.md) → [各阶段测量](vault-stages.md) → [写入批次](vault-plans.md) → [业务提交与恢复](vault-commit.md) |
 | 直接关系、图服务和持久化分别归谁 | [Meros 接入](meros-integration.md) → [Runtime 分区与提交](meros-runtime.md) → [存储与同步](storage-and-sync.md) |
 | 写适配器或外部工具需要什么 | [Agent 适配器](agent-adapter.md) · [现有只读投影契约](contracts/mcbtodo-projection-v1.md) |
+| Android 正式签名版本如何覆盖旧版 | [三条离线覆盖安装演练及证据](android-device.md) |
 | 已经验证到哪一步 | [架构验收](architecture-assessment.md) · [按场景查实测报告](../evidence/README.md) · [原始长文与历史记录](archive/README.md) |
 
 ## Vault 与 Scope
