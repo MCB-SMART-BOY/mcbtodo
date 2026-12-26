@@ -95,32 +95,13 @@ jobs:
       - name: Set up native Rust
         run: rustup toolchain install stable-${{ matrix.target }} --profile minimal
 
+      # The TLS provider builds native code even during cargo check.
+      - name: Check portable boundaries and platform gates
+        run: >-
+          cargo check --locked --tests
+          -p mcbtodo-domain -p mcbtodo-ports -p mcbtodo-agent-codex -p mcbtodo-plugin
+          -p mcbtodo-platform -p mcbtodo-protocol -p mcbtodo-execution -p mcbtodo-worker
+          -p mcbtodo-xtask
+
       - name: Test CLI, workspace storage and the Desktop SDK with an attached owner
         run: cargo xtask ci
-
-  cross-check:
-    name: Cross-check ${{ matrix.target }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [aarch64-apple-darwin, x86_64-pc-windows-msvc]
-    env:
-      RUSTFLAGS: -D warnings
-      TARGET: ${{ matrix.target }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: mcbtodo
-          persist-credentials: false
-
-      - name: Install Rust and target libraries
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
-
-      - name: Check portable boundaries and platform gates
-        run: |
-          cargo check --locked --tests --target "$TARGET" \
-            -p mcbtodo-domain -p mcbtodo-ports -p mcbtodo-agent-codex -p mcbtodo-plugin \
-            -p mcbtodo-platform -p mcbtodo-protocol -p mcbtodo-execution -p mcbtodo-worker \
-            -p mcbtodo-xtask
