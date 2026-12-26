@@ -18,8 +18,8 @@ const MASK: &str = "[verification content masked]";
 pub struct MsgVault {
     http: Arc<Transport>,
     mount: Id,
-    grant: String,
-    source: Source,
+    grant: Arc<str>,
+    source: Arc<Source>,
     account: i64,
 }
 
@@ -146,8 +146,8 @@ impl MsgVault {
             account,
             http: Arc::new(http),
             mount: Id::new_v4(),
-            grant: grant.id,
-            source,
+            grant: grant.id.into(),
+            source: Arc::new(source),
         })
     }
 
@@ -164,8 +164,9 @@ impl MsgVault {
     fn current(&self) -> Result<Grant> {
         let grant: Grant = self.http.get(SELF)?;
         ensure!(
-            grant.id == self.grant
-                && grant.source(&self.source.kind, &self.source.identifier)? == &self.source,
+            grant.id == self.grant.as_ref()
+                && grant.source(&self.source.kind, &self.source.identifier)?
+                    == self.source.as_ref(),
             ClientError::ContextMismatch
         );
         Ok(grant)
@@ -220,10 +221,8 @@ impl Vault for MsgVault {
 
 impl Catalog for MsgVault {
     fn resources(&self, page: Page) -> Result<ResourcePage> {
-        ensure!(
-            self.current()?.permits("search.read"),
-            ClientError::PermissionDenied
-        );
+        let grant = self.current()?;
+        ensure!(grant.permits("search.read"), ClientError::PermissionDenied);
         let list: Listing = self.http.get(&format!(
             "/api/v1/messages/filter?source_id={}&message_type=email&hide_deleted=true&offset={}&limit={}",
             self.account, page.offset, page.limit
@@ -261,12 +260,15 @@ impl Catalog for MsgVault {
                 ))?,
             };
             let source = self.clone();
-            resources.push(Resource::new(
+            let mut resource = Resource::new(
                 selection,
                 message.subject.clone(),
                 "text/plain".into(),
                 move || source.open(&message),
-            ));
+            );
+            resource.rights.text = grant.permits("message.read");
+            resource.rights.cite = false;
+            resources.push(resource);
         }
         Ok(ResourcePage {
             position: Position::Live {

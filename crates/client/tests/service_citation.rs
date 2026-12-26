@@ -93,7 +93,16 @@ fn real_archive_workbench_and_one_turn() -> Result<()> {
     let config = paths.config_path().with_file_name("shell-agents.toml");
     fs::create_dir_all(config.parent().unwrap())?;
     fs::set_permissions(config.parent().unwrap(), fs::Permissions::from_mode(0o700))?;
-    let agent = if let Ok(port) = std::env::var("MCB_DEMO_PI_PORT") {
+    let agent = if let Some(example) = std::env::var_os("MCB_TEST_ACP") {
+        let program = PathBuf::from(example).canonicalize()?;
+        let profile = serde_json::json!({
+            "agents": { "peer": {
+                "program": program, "protocol": "acp", "tools": true, "model": "echo"
+            }}
+        });
+        put(&config, &toml::to_string(&profile)?)?;
+        "peer"
+    } else if let Ok(port) = std::env::var("MCB_DEMO_PI_PORT") {
         let port = port.parse::<u16>()?;
         put(
             &config,
@@ -187,6 +196,11 @@ fn real_archive_workbench_and_one_turn() -> Result<()> {
     changed.binding.pin = Some("0".repeat(64));
     assert!(matches!(vault.resolve(&changed)?, Resolution::Changed));
     desk.execute(DeskAction::Agent(AgentSelection::Select(agent.into())))?;
+    if agent == "peer" {
+        assert!(desk.accepts_focus_edits());
+        desk.ask_with_skills("hello", false, &[])?;
+        assert!(desk.messages.last().unwrap().text.contains("新会话"));
+    }
     let refused = desk.review_for_agent(&found)?;
     configure(&paths, &other)?;
     assert!(refused.ask("must not send").is_err());
@@ -197,12 +211,18 @@ fn real_archive_workbench_and_one_turn() -> Result<()> {
     assert_eq!(turn.text(), text);
     let answer = turn.ask("How many room labels must be confirmed? Reply with the number only.")?;
     ensure!(!answer.trim().is_empty() && !answer.contains("sample agenda"));
-    if agent == "echo" {
+    if matches!(agent, "echo" | "peer") {
         assert!(answer.contains("three room labels") && !answer.contains(&chosen.label));
     } else {
         println!("Local demo model reply: {}", answer.trim());
     }
     assert_eq!(desk.messages.len(), count);
+    if agent == "peer" {
+        assert!(answer.contains("新会话"));
+        desk.ask_with_skills("again", false, &[])?;
+        let continuation = &desk.messages.last().unwrap().text;
+        assert!(continuation.contains("已恢复历史") && !continuation.contains("room labels"));
+    }
     let next = &page.resources[1];
     let replacement = next.pinned(&next.read_text()?)?;
     desk.edit_resource(

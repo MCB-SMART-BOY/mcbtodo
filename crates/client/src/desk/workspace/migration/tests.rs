@@ -65,7 +65,7 @@ fn plan_is_read_only_and_refuses_nested_output() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires MCB_TEST_OLD_CORE (0.9.1) and MCB_RUNTIME_DIR (0.10.x)"]
+#[ignore = "requires MCB_TEST_OLD_CORE and MCB_RUNTIME_DIR pointing to a compatible new core"]
 fn real_migration_with_ordinary_grants_sessions_and_restore() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let home = temp.path().canonicalize()?;

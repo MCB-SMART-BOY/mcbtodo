@@ -197,6 +197,9 @@ pub struct Resource {
     pub media: String,
     reader: Arc<ResourceReader>,
     rights: Rights,
+    // Only a window-mounted service binds a live selection to a workbench.
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    pub(crate) window: Option<Arc<crate::session::Context>>,
     pub(crate) address: Option<Address>,
 }
 
@@ -218,6 +221,8 @@ impl Resource {
                 cite: true,
                 agent: true,
             },
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
+            window: None,
             address: None,
         }
     }

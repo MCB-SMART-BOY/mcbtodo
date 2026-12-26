@@ -348,6 +348,40 @@ mod tests {
     }
 
     #[test]
+    fn entry_writes_require_the_revision_seen_by_the_editor() -> Result<()> {
+        let root = new_id();
+        let mut env = environment(root, new_id());
+        let day = Period::new(Scale::Day, env.date)?;
+        let draft = Entry::new(root, day, &env).unwrap();
+        assert!(matches!(
+            draft.put(&env, root, "create".into())?,
+            ResourceEdit::Revise {
+                expected_revision: None,
+                ..
+            }
+        ));
+        let revision = new_id();
+        env.resources.push(Resource {
+            id: draft.id,
+            home: root,
+            rev: 1,
+            media: "text/markdown".into(),
+            revision,
+            hash: String::new(),
+            len: 6,
+        });
+        assert!(draft.put(&env, root, "duplicate".into()).is_err());
+        let editor = Entry::visible(&env, root)[0];
+        assert!(matches!(
+            editor.put(&env, root, "edit".into())?,
+            ResourceEdit::Revise { expected_revision: Some(seen), .. } if seen == revision
+        ));
+        env.resources[0].revision = new_id();
+        assert!(editor.put(&env, root, "stale".into()).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn civil_pages_cross_months_and_years_without_drifting() -> Result<()> {
         let week = Period::new(Scale::Week, date("2025-01-01"))?;
         assert_eq!(

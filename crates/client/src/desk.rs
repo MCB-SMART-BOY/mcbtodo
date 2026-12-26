@@ -517,7 +517,7 @@ impl Desk {
     }
     /// Browse the current scope through the common resource interface.
     /// Reuse the window's checked session, never open a local fallback.
-    pub fn resource_vault(&self) -> Result<impl crate::vault::Vault + Send + Sync + use<>> {
+    pub fn resource_vault(&self) -> Result<impl crate::vault::Vault + use<>> {
         self.sdk_session()
     }
 

@@ -88,6 +88,11 @@ impl Service {
             }),
             label: entry.label.clone(),
             media: entry.media.clone(),
+            #[cfg(feature = "native-agent")]
+            window: match self.access.as_ref() {
+                Access::Window(context) => Some(Arc::new(context.2.context)),
+                Access::Ticket(..) => None,
+            },
             address: Some(address),
             rights,
             reader: Arc::new(move |intent| {

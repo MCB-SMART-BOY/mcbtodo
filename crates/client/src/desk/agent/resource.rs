@@ -37,6 +37,12 @@ pub struct ResourceTurn<'a> {
 
 impl Desk {
     fn check_resource_origin(&self, selected: &Resource) -> Result<()> {
+        if let Some(window) = &selected.window {
+            ensure!(
+                **window == self.sdk_session()?.context,
+                crate::ClientError::ContextMismatch
+            );
+        }
         // Device send rules belong to one user, root, epoch and scope.
         // An owner's global catalog may include documents from other homes.
         if let Selection::Revision { origin, home, .. } = selected.selection() {

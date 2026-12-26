@@ -104,6 +104,13 @@ fn one_vault_interface_opens_live_text_but_never_offers_workspace_writes() {
     let item = &page.resources[0];
     assert!(matches!(item.selection(), Selection::Live{mount: origin, ..} if *origin == mount));
     assert_eq!(item.label, "Meet at 3");
+    assert!(!item.can_pin());
+    assert!(item.pinned("North gate").is_err());
+    assert!(item.follow().is_err());
+    assert_eq!(
+        source.identity().unwrap_err().downcast_ref(),
+        Some(&mcbtodo_client::ClientError::Incompatible)
+    );
     assert_eq!(item.read_text().unwrap(), "North gate");
     let next = catalog.resources(page.next.unwrap()).unwrap();
     assert!(next.next.is_none() && next.resources.is_empty());

@@ -43,6 +43,12 @@ share the owner for that root. Closing the last workbench releases it.
 Other processes cannot connect to these pipes. The endpoint example below
 uses Linux's shared service.
 
+On Android the application host opens the private workspace first. The
+`host` and `interactive` features attach to that in-process service using
+`Desk::calendar` or `desk::workspace::Target::connect`. The SDK verifies the
+root and only opens a current workspace. Creation and import belong to the
+application host.
+
 ## Connect and read
 
 ```no_run
@@ -119,7 +125,10 @@ fn complete(session: &Session, board: &BoardSnapshot, item: ItemId)
 * `NotSent` indicates the service did not receive this attempt.
   `Rejected` records a definite service rejection.
 * `OutcomeUnknown` carries a `Pending` marker. Use `session.reconcile(&pending)`
-  with the original scope and credentials. No visible receipt is inconclusive.
+  with the original scope and credentials. Before submission, persist
+  `request.pending().to_string()` privately. After a restart, parse that string
+  as `Pending` and reconcile it in the original workspace generation and session.
+  No visible receipt is inconclusive.
   Do not invent another request or switch to a local writer.
 
 Keep a separate board per window. Apply a delta only to the exact observation
@@ -167,7 +176,12 @@ without replacing a concurrent author's update.
   delegated token. `vault-service` enables TLS resource connections using
   resource protocol v1. Either feature enables `interactive` independently.
 * `native-agent` enables optional Linux model adapters. Other systems retain
-  local conversations and reject native program dispatch.
+  local conversations and reject native program dispatch. On Linux a
+  configured ACP program can resume a conversation when the provider
+  supports it. A resource question starts a separate, disposable session.
+  The standalone terminal launched by `/agent-tui` receives no question.
+  Inspect `Desk::question_progress` after a chat failure. An `Unknown` result
+  means that prompt bytes were sent and automatic replay is unsafe.
 * `markdown` adds the Linux Markdown service client, workflow runtime and calendar
   formatting. Create asynchronous calendar requests with `view_request` and
   use `fetch_view_update` or its cancellable variant. Use typed operations and the workflow
@@ -235,6 +249,9 @@ or select a source using `Desk::sources` and `Source::open`. The current
 session is the first entry. All configured sources use the same TLS protocol.
 Match `Vault::identity` to the saved root and epoch before resolving a citation.
 The credential and resource permissions are checked again on each operation.
+When selecting a resource via `Source::open`, keep the original workspace,
+generation, user, session and scope for Agent review. Changing any of them
+requires selecting the resource again.
 Use `resource.pinned(reviewed_text)` for a reviewed representation and
 `Desk::review_for_agent` for a separate, explicit one-shot dispatch.
 Authority to read a citation never grants access to its target.

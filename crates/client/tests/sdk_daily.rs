@@ -457,6 +457,20 @@ fn handshake(
     protocol: u16,
     operations: Vec<Capability>,
 ) -> Result<Client, ClientError> {
+    handshake_with_profile(
+        build,
+        protocol,
+        Some(mcbtodo_client::WORKSPACE_CONTRACT),
+        operations,
+    )
+}
+
+fn handshake_with_profile(
+    build: &'static str,
+    protocol: u16,
+    profile: Option<&'static str>,
+    operations: Vec<Capability>,
+) -> Result<Client, ClientError> {
     use std::io::Write;
 
     let dir = tempfile::tempdir().unwrap();
@@ -479,12 +493,14 @@ fn handshake(
             build: build.into(),
             operations,
         }));
-        let body = serde_json::to_vec(&serde_json::json!({
+        let mut envelope = serde_json::json!({
             "protocol_version": protocol,
-            "workspace_contract": mcbtodo_client::WORKSPACE_CONTRACT,
             "body": { "Ok": reply },
-        }))
-        .unwrap();
+        });
+        if let Some(profile) = profile {
+            envelope["workspace_contract"] = profile.into();
+        }
+        let body = serde_json::to_vec(&envelope).unwrap();
         stream
             .write_all(&(body.len() as u32).to_be_bytes())
             .unwrap();
@@ -505,6 +521,19 @@ fn service_build_is_diagnostic_and_cannot_override_the_contract() {
     for wrong in [ipc - 1, ipc + 1] {
         assert!(matches!(
             handshake("43.2.10", wrong, required.clone()),
+            Err(ClientError::Incompatible)
+        ));
+    }
+    for (version, profile) in [
+        (9, None),
+        (11, None),
+        (11, Some("segments-v2.plan-set-v1")),
+        (ipc, None),
+        (ipc, Some("segments-v2.plan-set-v1")),
+        (ipc, Some("unknown")),
+    ] {
+        assert!(matches!(
+            handshake_with_profile("43.2.10", version, profile, required.clone()),
             Err(ClientError::Incompatible)
         ));
     }
