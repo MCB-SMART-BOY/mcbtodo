@@ -112,3 +112,23 @@ fn missing_windows_lock_never_creates_a_source_file() -> Result<()> {
     assert!(!target.exists());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn dangling_optional_sidecars_cannot_disappear_during_upgrade() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir()?;
+    let source = temp.path().join("source");
+    let target = temp.path().join("new");
+    prepare(&source, &temp.path().join("backup"))?;
+    for name in ["workspace.sqlite3-wal", "workspace.sqlite3-shm"] {
+        let path = source.join(WORKSPACE_DIR).join(name);
+        symlink("absent", &path)?;
+        assert!(Workspace::upgrade(&source, &target).is_err());
+        assert!(!target.exists());
+        assert_eq!(fs::read_link(&path)?, Path::new("absent"));
+        fs::remove_file(&path)?;
+    }
+    Workspace::upgrade(&source, &target)?;
+    Ok(())
+}

@@ -150,8 +150,9 @@ impl Directory {
     /// Never silently drop user files misplaced under the reserved directory.
     /// Well-formed unreferenced objects and interrupted resource writes are
     /// implementation debris and have no entry in the committed history.
-    pub fn check_control(&self) -> Result<()> {
-        for name in self.entries()? {
+    pub fn check_control(&self) -> Result<BTreeSet<OsString>> {
+        let entries = self.entries()?;
+        for name in &entries {
             ensure!(
                 matches!(
                     name.to_str(),
@@ -183,7 +184,7 @@ impl Directory {
                 name.display()
             );
         }
-        Ok(())
+        Ok(entries)
     }
 
     pub fn capture(&self, output: &Path, index: &Path) -> Result<Inventory> {

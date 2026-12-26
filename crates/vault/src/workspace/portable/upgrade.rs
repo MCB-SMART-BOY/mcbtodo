@@ -3,6 +3,7 @@
 use super::*;
 use mcbtodo_platform::workspace::{SetupFailure, manifest::UPGRADE_SOURCES};
 use mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE;
+use std::ffi::OsStr;
 
 #[derive(Debug, Serialize)]
 pub struct Upgraded {
@@ -29,10 +30,12 @@ impl Workspace {
             .context("not a supported upgrade source")?;
         let confirmed = format != UPGRADE_SOURCE;
         let input = Directory::private(&old)?;
-        input.check_control()?;
+        // A dangling link still occupies a sidecar name. Probe directory
+        // entries and pass every present file through the pinned reader.
+        let entries = input.check_control()?;
+        let present = |name: &str| entries.contains(OsStr::new(name));
         ensure!(
-            confirmed
-                || matches!(old.join("confirmed").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound),
+            confirmed || !present("confirmed"),
             "unexpected source confirmation"
         );
         stage(&source, Some(destination), |root| {
@@ -44,7 +47,7 @@ impl Workspace {
             if confirmed {
                 names.push("confirmed");
             }
-            if !confirmed || old.join("workspace.sqlite3-wal").try_exists()? {
+            if !confirmed || present("workspace.sqlite3-wal") {
                 names.push("workspace.sqlite3-wal");
             }
             for name in names {
@@ -53,11 +56,9 @@ impl Workspace {
                 copied.push((name, Fingerprint::read(original, &mut file)?));
                 file.sync_all()?;
             }
-            let index = match old.join("workspace.sqlite3-shm").symlink_metadata() {
-                Ok(_) => Some(input.file("workspace.sqlite3-shm")?),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                Err(e) => return Err(e.into()),
-            };
+            let index = present("workspace.sqlite3-shm")
+                .then(|| input.file("workspace.sqlite3-shm"))
+                .transpose()?;
             let cursor = Store::upgrade_copy(&control, &owner, index.as_ref(), format)?;
             ensure!(
                 cursor.root == id,
@@ -81,6 +82,10 @@ impl Workspace {
                 "working files differ"
             );
             lock.check(&old)?;
+            ensure!(
+                input.check_control()? == entries,
+                "source control files changed during upgrade"
+            );
             ensure!(
                 manifest_text(&old)? == (id, text),
                 "source manifest changed"
