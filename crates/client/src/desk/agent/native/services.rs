@@ -399,7 +399,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcbtodo_domain::workspace::{Cursor, access::User, service::View};
+    use mcbtodo_domain::workspace::{Cursor, access::UserView as User, service::View};
     use mcbtodo_platform::WorkspacePaths;
     use std::{
         fs,

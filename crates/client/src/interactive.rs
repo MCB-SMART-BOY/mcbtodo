@@ -153,7 +153,7 @@ impl Session {
 
     pub(crate) fn owner_revision(&self, id: Id, revision: Id) -> Result<String> {
         ensure!(
-            self.context.session.is_none(),
+            self.client.capabilities().identity().is_owner(),
             ClientError::PermissionDenied
         );
         let Reply::Read(text) = self

@@ -1,7 +1,7 @@
 {
   "format": "mcbtodo.vault",
   "representation": "typed compact JSON, declaration order, UTF-8, UUID lowercase hyphenated, SHA-256 lowercase hex",
-  "owner": "one genesis owner User, exclusive directory lock, one active epoch",
+  "owner": "one protected singleton manager scope (UUIDv5 root, mcbtodo/root-managers), bound to local at genesis and offline restore, exclusive directory lock, one active epoch",
   "cursor": ["root","epoch","seq","digest"],
   "request": ["request_id","base","actions"],
   "limits": {
@@ -19,13 +19,14 @@
     "done":["items"], "reopen":["items"], "undo":["commit"]
   },
   "receipt": ["effect?","actor?","request_id","commit?","cursor","created","completed","unlocked","reopened","events"],
-  "effect": ["user_added","roster(team,remove?,add?)","session_opened","session_closed","granted","revoked","plan(id,status)","restored(from)","direct(item,revision,previous)","withdrawn(item,home,dependencies)"],
+  "effect": ["user_added","transferred(from,to,session)","roster(team,remove?,add?)","session_opened","session_closed","granted","revoked","plan(id,status)","restored(from)","direct(item,revision,previous)","withdrawn(item,home,dependencies)"],
   "previous": ["absent(home,dependencies[(target,relation)])","title","due?","block?","inbox"],
   "actor": ["user","session?","scope","grant?","input"],
   "rights": ["read","notes","draft","decide","write","delegate","tool"],
   "changes": {
     "restored":["from"],
-    "user":["id","name","owner"],
+    "user":["id","name"],
+    "transfer":["from","to","session"],
     "session":["id","user","scope","verifier","closed"],
     "roster":["team","remove?","add?"],
     "grant":["id","issuer","user|team","scope","rights","parent?","revoked"],
@@ -41,9 +42,9 @@
   },
   "invariants": [
     "an offline restore starts a new epoch at the next sequence, closes sessions and revokes grants. Earlier receipts remain immutable.",
-    "genesis creates one root scope and one owner. Actor attribution belongs to the receipt bound by the decision chain.",
+    "genesis enrolls its user in the root manager scope. Transfer replaces that member, closes prior management and other recipient tickets and binds the selected live root session. Actor attribution belongs to the receipt bound by the decision chain.",
     "session: one user and scope, immutable SHA-256 verifier, no bearer token, closure irreversible",
-    "grant: one issuer, immutable singleton user or direct roster of a team scope, target scope and ordered set of rights. Team grants are direct and cannot delegate. Delegation references a parent held by its issuer within the same scope. Revocation irreversible",
+    "grant: one issuer, immutable singleton user or direct roster of a team scope, target scope and ordered set of rights. Team grants are direct. Removing a member irrevocably revokes every immediate delegation they issued through that team. Delegation references a parent held by its issuer within the same scope. Revocation irreversible",
     "day plan drafts are inert. An approval publishes its selected changes and records their inverse at the same sequence. Undo checks item revisions and exact dependency identities.",
     "selected create(key,title,requires) rows bind work IDs before approval. Only undo of the same approval can withdraw untouched creations and their original dependencies. Withdrawn IDs are retired.",
     "one root scope with no home, acyclic ownership, independent overlapping memberships",

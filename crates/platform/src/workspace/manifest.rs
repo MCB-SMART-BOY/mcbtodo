@@ -11,7 +11,8 @@ use uuid::Uuid as Id;
 
 /// Checked against the actual contract.json bytes by the storage crate.
 pub const CURRENT_CONTRACT: &str =
-    "58ab9b91d6cbbae7a1dee7af7f093ec0741a27eed5113b02f1d170a60d93186a";
+    "e2111ff3b6a27db18bef52f315856ec7e78a9ee9b238406d01300af17ed34ea9";
+pub const TEAM_SOURCE: &str = "58ab9b91d6cbbae7a1dee7af7f093ec0741a27eed5113b02f1d170a60d93186a";
 
 /// Direct offline imports only. Neither format is accepted by a live writer.
 pub const PERSONAL_SOURCE: &str =
@@ -64,7 +65,9 @@ pub fn read_manifest(control: &Path) -> Result<Id> {
     let (id, text) = manifest_text(control)?;
     if text != manifest_for(id, CURRENT_CONTRACT) {
         ensure!(
-            text == manifest_for(id, UPGRADE_SOURCE) || text == manifest_for(id, PERSONAL_SOURCE),
+            text == manifest_for(id, UPGRADE_SOURCE)
+                || text == manifest_for(id, PERSONAL_SOURCE)
+                || text == manifest_for(id, TEAM_SOURCE),
             "unknown workspace format or contract"
         );
         anyhow::bail!(
@@ -89,7 +92,9 @@ pub fn requires_upgrade(root: &Path) -> Result<bool> {
         return Ok(false);
     }
     ensure!(
-        text == manifest_for(id, UPGRADE_SOURCE) || text == manifest_for(id, PERSONAL_SOURCE),
+        text == manifest_for(id, UPGRADE_SOURCE)
+            || text == manifest_for(id, PERSONAL_SOURCE)
+            || text == manifest_for(id, TEAM_SOURCE),
         "unknown workspace format or contract"
     );
     Ok(true)

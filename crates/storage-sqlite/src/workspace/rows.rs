@@ -35,10 +35,14 @@ CREATE TABLE scopes(
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE users(
     id BLOB PRIMARY KEY CHECK(length(id)=16),
-    name TEXT UNIQUE NOT NULL,
-    owner INTEGER NOT NULL CHECK(owner IN (0,1))
+    name TEXT UNIQUE NOT NULL
 ) STRICT, WITHOUT ROWID;
-CREATE UNIQUE INDEX single_owner ON users((1)) WHERE owner=1;
+CREATE TABLE root_managers(
+    scope BLOB PRIMARY KEY CHECK(length(scope)=16),
+    member BLOB NOT NULL REFERENCES users(id),
+    session BLOB REFERENCES sessions(id)
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX single_manager ON root_managers((1));
 CREATE TABLE sessions(
     id BLOB PRIMARY KEY CHECK(length(id)=16),
     user BLOB NOT NULL REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED,
@@ -62,8 +66,8 @@ CREATE TABLE grants(
     revoked INTEGER NOT NULL CHECK(revoked IN (0,1)),
     CHECK((user IS NULL) != (team IS NULL)),
     CHECK(team IS NULL OR parent IS NULL),
-    UNIQUE(id,user,scope),
-    FOREIGN KEY(parent,issuer,scope) REFERENCES grants(id,user,scope) DEFERRABLE INITIALLY DEFERRED
+    UNIQUE(id,scope),
+    FOREIGN KEY(parent,scope) REFERENCES grants(id,scope) DEFERRABLE INITIALLY DEFERRED
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE work_items(
     id BLOB PRIMARY KEY REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
@@ -170,13 +174,28 @@ fn calendar(item: &WorkItem) -> (Option<String>, Option<String>, Option<String>)
 
 pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
     match change {
+        Change::Transfer(t) => {
+            db.execute(
+                "UPDATE sessions SET closed=1
+                 WHERE id=(SELECT session FROM root_managers) OR (user=?1 AND id!=?2)",
+                params![t.to.as_bytes(), t.session.as_bytes()],
+            )?;
+            ensure!(
+                db.execute(
+                    "UPDATE root_managers SET member=?1,session=?2 WHERE member=?3",
+                    params![t.to.as_bytes(), t.session.as_bytes(), t.from.as_bytes()]
+                )? == 1,
+                "manager changed"
+            );
+        }
         Change::Restored { .. } => {
+            db.execute("UPDATE root_managers SET session=NULL", [])?;
             db.execute("UPDATE sessions SET closed=1 WHERE closed=0", [])?;
             db.execute("UPDATE grants SET revoked=1 WHERE revoked=0", [])?;
         }
         Change::User(u) => {
-            db.prepare_cached("INSERT INTO users(id,name,owner) VALUES(?1,?2,?3)")?
-                .execute(params![u.id.as_bytes(), u.name, u.owner])?;
+            db.prepare_cached("INSERT INTO users(id,name) VALUES(?1,?2)")?
+                .execute(params![u.id.as_bytes(), u.name])?;
         }
         Change::Session(s) => {
             // Only closing may update an existing session. Never rebind its
@@ -201,6 +220,13 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
             ensure!(changed == 1, "missing or changed session");
         }
         Change::Roster(edit) => {
+            if let Some(user) = edit.remove {
+                db.execute(
+                    "UPDATE grants SET revoked=1 WHERE revoked=0 AND issuer=?1
+                     AND parent IN (SELECT id FROM grants WHERE team=?2)",
+                    params![user.as_bytes(), edit.team.as_bytes()],
+                )?;
+            }
             for (member, present) in edit.changes() {
                 let sql = if present {
                     "INSERT INTO roster(scope,user) VALUES(?1,?2)"
@@ -216,6 +242,19 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
             }
         }
         Change::Grant(g) => {
+            if !g.revoked
+                && let Some(p) = g.parent
+            {
+                let holds: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM grants g
+                     WHERE id=?1 AND scope=?2 AND revoked=0
+                     AND (user=?3 OR EXISTS(SELECT 1 FROM roster r
+                                           WHERE r.scope=g.team AND r.user=?3)))",
+                    params![p.as_bytes(), g.scope.as_bytes(), g.issuer.as_bytes()],
+                    |r| r.get(0),
+                )?;
+                ensure!(holds, "issuer does not hold parent");
+            }
             let (user, team) = match g.subject {
                 access::Subject::User(id) => (Some(id), None),
                 access::Subject::Team(id) => (None, Some(id)),
@@ -447,14 +486,21 @@ pub(super) fn verify(
 ) -> Result<()> {
     matches_rows(
         db,
-        "users",
-        "SELECT id,name,owner FROM users ORDER BY id",
-        &snapshot.users,
-        |row, u| {
-            Ok(uuid(row, 0)? == u.id
-                && row.get_ref(1)?.as_str()? == u.name
-                && row.get::<_, i64>(2)? == i64::from(u.owner))
+        "root_managers",
+        "SELECT scope,member,session FROM root_managers",
+        &snapshot.managers,
+        |row, m| {
+            Ok(uuid(row, 0)? == m.scope
+                && uuid(row, 1)? == m.member
+                && row.get::<_, Option<[u8; 16]>>(2)?.map(Id::from_bytes) == m.session)
         },
+    )?;
+    matches_rows(
+        db,
+        "users",
+        "SELECT id,name FROM users ORDER BY id",
+        &snapshot.users,
+        |row, u| Ok(uuid(row, 0)? == u.id && row.get_ref(1)?.as_str()? == u.name),
     )?;
     matches_rows(
         db,
@@ -658,17 +704,17 @@ mod tests {
         let [owner, pat, lee] = [3, 4, 5].map(Id::from_u128);
         write(&db, &Change::Scope(root.clone()))?;
         write(&db, &Change::Scope(child.clone()))?;
-        let user = |id, owner| {
+        let user = |id| {
             Change::User(User {
                 id,
-                owner,
+
                 name: format!("User {id}"),
             })
         };
-        write(&db, &user(owner, true))?;
-        assert!(write(&db, &user(pat, true)).is_err());
-        write(&db, &user(pat, false))?;
-        write(&db, &user(lee, false))?;
+        write(&db, &user(owner))?;
+
+        write(&db, &user(pat))?;
+        write(&db, &user(lee))?;
         let grant = Grant {
             id: Id::from_u128(6),
             issuer: owner,
@@ -854,6 +900,7 @@ mod tests {
         tx.commit()?;
 
         let snapshot = Snapshot {
+            managers: None,
             users: vec![],
             sessions: vec![],
             grants: vec![],

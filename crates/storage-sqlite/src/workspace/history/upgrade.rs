@@ -5,17 +5,25 @@ use serde::Deserialize;
 use std::{fs::File, os::unix::fs::FileExt};
 
 // SHA-256 of the released sqlite_schema.sql entries in lexical order, joined by LF.
-use mcbtodo_platform::workspace::manifest::PERSONAL_SOURCE;
+use mcbtodo_platform::workspace::manifest::TEAM_SOURCE;
+const TEAM_DDL: &str = "2f4f911da210d613e7bdadcea2cc9b06baf359265eea7ece7c6f0128383f916c";
 const PERSONAL_DDL: &str = "2090153f25d5ac9e12140e7f96265378dc253d3c48562ceea03ab8e0c5cd059a";
 const SOURCE_DDL: &str = "364fc84eb0d298accf3f600dc813a996b595edffefcb8322c20dc279acf20058";
 
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum Input {
+    User { user: LegacyUser },
     Scope { scope: InputScope },
     Other(Change),
 }
 
+#[derive(Deserialize, Serialize)]
+struct LegacyUser {
+    id: Id,
+    name: String,
+    owner: bool,
+}
 #[derive(Deserialize, Serialize)]
 struct InputScope {
     id: Id,
@@ -25,7 +33,7 @@ struct InputScope {
     project: bool,
 }
 
-fn convert(bytes: &[u8]) -> Result<Vec<Change>> {
+fn convert(bytes: &[u8], source: &str, genesis: bool) -> Result<Vec<Change>> {
     ensure!(
         bytes.len() <= CHANGE_BATCH_BYTES,
         "oversized source payload"
@@ -39,6 +47,16 @@ fn convert(bytes: &[u8]) -> Result<Vec<Change>> {
         .into_iter()
         .map(|change| {
             Ok(match change {
+                Input::User { user: u } => {
+                    ensure!(u.owner == genesis, "invalid original manager");
+                    Change::User(access::User {
+                        id: u.id,
+                        name: u.name,
+                    })
+                }
+                Input::Scope { .. } if source != UPGRADE_SOURCE => {
+                    anyhow::bail!("unexpected boolean project")
+                }
                 Input::Scope { scope: s } => Change::Scope(Scope {
                     id: s.id,
                     home: s.home,
@@ -46,9 +64,22 @@ fn convert(bytes: &[u8]) -> Result<Vec<Change>> {
                     name: s.name,
                     project: s.project.then(Project::default),
                 }),
+                Input::Other(Change::User(_) | Change::Transfer(_)) => {
+                    anyhow::bail!("unexpected access change")
+                }
                 Input::Other(
                     Change::Scope(_) | Change::RemovedItem(_) | Change::Restored { .. },
-                ) => anyhow::bail!("unexpected change in source"),
+                ) if source == UPGRADE_SOURCE => anyhow::bail!("unexpected change in source"),
+                Input::Other(Change::Roster(_)) if source != TEAM_SOURCE => {
+                    anyhow::bail!("unexpected roster")
+                }
+                Input::Other(Change::Grant(ref g))
+                    if matches!(g.subject, access::Subject::Team(_))
+                        && (source != TEAM_SOURCE
+                            || g.rights.contains(&access::Right::Delegate)) =>
+                {
+                    anyhow::bail!("unexpected team grant")
+                }
                 Input::Other(c) => c,
             })
         })
@@ -97,40 +128,19 @@ fn rebind(
                 before.as_ref() == Some(&prev) && after.as_ref() == Some(&receipt.cursor.digest),
                 "source commit mismatch at {pos}"
             );
-            let changes = if source == PERSONAL_SOURCE {
+            let changes = convert(&bytes, source, pos == 1)?;
+            if let [Change::Restored { from }] = changes.as_slice() {
+                let mut base = receipt.cursor.clone();
+                base.seq = base.seq.checked_sub(1).context("restore at genesis")?;
+                base.epoch = *from;
+                base.digest = prev.clone();
                 ensure!(
-                    bytes.len() <= CHANGE_BATCH_BYTES,
-                    "oversized source payload"
+                    hash == restore_hash(&base, &seal, receipt.cursor.epoch)?,
+                    "invalid source restore"
                 );
-                let changes: Vec<Change> = serde_json::from_slice(&bytes)?;
-                ensure!(
-                    serde_json::to_vec(&changes)? == bytes
-                        && !changes.iter().any(|c| matches!(
-                            c,
-                            Change::Roster(_)
-                                | Change::Grant(access::Grant {
-                                    subject: access::Subject::Team(_),
-                                    ..
-                                })
-                        )),
-                    "invalid personal source payload"
-                );
-                if let [Change::Restored { from }] = changes.as_slice() {
-                    let mut base = receipt.cursor.clone();
-                    base.seq = base.seq.checked_sub(1).context("restore at genesis")?;
-                    base.epoch = *from;
-                    base.digest = prev.clone();
-                    ensure!(
-                        hash == restore_hash(&base, &seal, receipt.cursor.epoch)?,
-                        "invalid source restore"
-                    );
-                    base.digest = parent.clone();
-                    new_hash = Some(restore_hash(&base, &digest, receipt.cursor.epoch)?);
-                }
-                changes
-            } else {
-                convert(&bytes)?
-            };
+                base.digest = parent.clone();
+                new_hash = Some(restore_hash(&base, &digest, receipt.cursor.epoch)?);
+            }
             bind_commit(source, &prev, &hash, &mut receipt, &bytes)?;
             prev.clone_from(&receipt.cursor.digest);
             changes
@@ -205,8 +215,10 @@ impl Store {
         control: &Path,
         owner: &OwnerLock,
         index: Option<&File>,
-        personal: bool,
+        source: &str,
     ) -> Result<Cursor> {
+        let personal = source != UPGRADE_SOURCE;
+        let team = source == TEAM_SOURCE;
         owner.check(control)?;
         ensure!(
             !control.join("manifest.toml").try_exists()?
@@ -247,14 +259,16 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure!(
             digest(schema(&tx)?.join("\n").as_bytes())
-                == if personal { PERSONAL_DDL } else { SOURCE_DDL },
+                == if team {
+                    TEAM_DDL
+                } else if personal {
+                    PERSONAL_DDL
+                } else {
+                    SOURCE_DDL
+                },
             "unexpected upgrade source schema"
         );
-        let source = if personal {
-            PERSONAL_SOURCE
-        } else {
-            UPGRADE_SOURCE
-        };
+
         let (old, seal) = inspect_head(&tx, source)?;
         let (position, hash, converted) = rebind(&tx, &old, &seal, source, guard, control, owner)?;
         if !personal {
@@ -270,9 +284,18 @@ impl Store {
             tx.execute_batch("INSERT INTO scopes(id,name,project) SELECT id,name,project FROM original; DROP TABLE original;")?;
         }
         tx.execute_batch(
-            "CREATE TEMP TABLE personal_grants AS SELECT * FROM grants; DROP TABLE grants;",
+            "CREATE TEMP TABLE personal_grants AS SELECT * FROM grants; DROP TABLE grants; CREATE TEMP TABLE prior_users AS SELECT * FROM users; DROP TABLE users;",
         )?;
-        for prefix in ["CREATE TABLE roster(", "CREATE TABLE grants("] {
+        for prefix in [
+            "CREATE TABLE users(",
+            "CREATE TABLE root_managers(",
+            "CREATE UNIQUE INDEX single_manager ",
+            "CREATE TABLE roster(",
+            "CREATE TABLE grants(",
+        ] {
+            if team && prefix == "CREATE TABLE roster(" {
+                continue;
+            }
             let table = rows::SCHEMA
                 .split(';')
                 .map(str::trim)
@@ -280,7 +303,16 @@ impl Store {
                 .context("missing access DDL")?;
             tx.execute_batch(table)?;
         }
-        tx.execute_batch("INSERT INTO grants(id,issuer,user,scope,rights,parent,revoked) SELECT id,issuer,user,scope,rights,parent,revoked FROM personal_grants; DROP TABLE personal_grants;")?;
+        tx.execute_batch("INSERT INTO users SELECT id,name FROM prior_users;")?;
+        ensure!(tx.execute("INSERT INTO root_managers(scope,member) SELECT ?1,id FROM prior_users WHERE owner=1",[access::Managers::scope_id(old.root).as_bytes()])?==1,"missing manager");
+        tx.execute_batch("DROP TABLE prior_users")?;
+        if team {
+            tx.execute_batch(
+                "INSERT INTO grants SELECT * FROM personal_grants; DROP TABLE personal_grants;",
+            )?;
+        } else {
+            tx.execute_batch("INSERT INTO grants(id,issuer,user,scope,rights,parent,revoked) SELECT id,issuer,user,scope,rights,parent,revoked FROM personal_grants; DROP TABLE personal_grants;")?;
+        }
         tx.execute(
             "UPDATE vault SET contract=?1, head_hash=?2, seal=?3",
             params![contract(), hash, converted],

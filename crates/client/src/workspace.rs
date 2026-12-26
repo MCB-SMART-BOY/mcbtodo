@@ -18,7 +18,7 @@ pub use mcbtodo_domain::{
     planning::{PlanRequest, PlanResponse},
     workspace::{
         Action, Cursor, Project, Receipt, Request, Resource, Scope, TimeBlock, WorkItem,
-        access::{Grant, Identity, Right, SessionInfo, User},
+        access::{Grant, Identity, Right, SessionInfo, UserView as User},
         service::{
             BoardUpdate, DailyReview, Page, PublicSnapshot, Query, ScopeNotes, Status, View,
         },
@@ -268,7 +268,7 @@ impl Workspace {
             bail!("expected receipt")
         };
         if let Some(session) = self.route.online()
-            && session.context.session.is_some()
+            && !session.client.capabilities().identity().is_owner()
         {
             session
                 .context

@@ -176,7 +176,7 @@ impl State {
         if !allowed(user, Right::Write) {
             return false;
         }
-        let owner = self.user(user).is_some_and(|u| u.owner);
+        let owner = self.is_manager(user);
         let execution = &work.execution;
         match action {
             Action::Assign { assignment, .. } => {

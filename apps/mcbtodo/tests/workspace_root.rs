@@ -873,3 +873,48 @@ fn team_grant_survives_a_roster_handoff_and_failed_replacement() -> Result<()> {
     assert_eq!(run(&["grants"])?, json!([g]));
     Ok(())
 }
+
+#[test]
+fn transfer_requires_a_root_ticket_and_fences_local_authority_on_restart() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let dir = home.path();
+    read(dir, &["init", "Lab"])?;
+    let project = read(dir, &["scope", "Project"])?;
+    let run = |args: &[&str]| mcb(dir).args(["--vault", "data"]).args(args).output();
+    let json = |args: &[&str]| -> Result<Value> {
+        let r = run(args)?;
+        assert!(r.status.success(), "{args:?}: {r:?}");
+        Ok(serde_json::from_slice(&r.stdout)?)
+    };
+    let snapshot = read(dir, &["show"])?;
+    let from = snapshot["managers"]["member"].as_str().unwrap();
+    let managers = snapshot["managers"]["scope"].as_str().unwrap();
+    assert!(snapshot["users"][0].get("owner").is_none());
+    assert_eq!(json(&["team", "list", managers])?, json!([from]));
+    let user = json(&["user", "add", "next"])?;
+    let to = user["id"].as_str().unwrap();
+    assert!(
+        !run(&["team", "replace", managers, from, to])?
+            .status
+            .success()
+    );
+    let sub = json(&[
+        "--scope",
+        id(&project),
+        "session",
+        "open",
+        to,
+        "--out",
+        "project.ticket",
+    ])?;
+    let ticket = json(&["session", "open", to, "--out", "root.ticket"])?;
+    let handoff = |s: &Value| run(&["transfer", from, to, "--session", s["id"].as_str().unwrap()]);
+    assert!(!handoff(&sub)?.status.success());
+    let result = handoff(&ticket)?;
+    assert!(result.status.success(), "{result:?}");
+    let r: Value = serde_json::from_slice(&result.stdout)?;
+    assert_eq!(r["effect"]["transferred"]["to"], to);
+    assert!(!run(&["whoami"])?.status.success());
+    assert!(!run(&["user", "add", "another"])?.status.success());
+    Ok(())
+}

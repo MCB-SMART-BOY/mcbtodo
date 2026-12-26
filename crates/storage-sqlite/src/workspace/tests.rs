@@ -36,7 +36,9 @@ fn accept_batch(
         base: r.store.head().clone(),
         actions,
     };
-    let mut plan = r.state.plan(&request, &BTreeMap::new(), None, 123)?;
+    let mut plan = r
+        .state
+        .plan_as(&request, &BTreeMap::new(), None, 123, actor.as_ref())?;
     if let Some(actor) = actor {
         plan.attribute(actor);
     }
@@ -205,11 +207,10 @@ fn closed_sessions_and_revoked_grants_keep_their_original_attribution() -> Resul
     let [owner] = snapshot.users.as_slice() else {
         anyhow::bail!("expected one genesis owner")
     };
-    assert!(owner.owner);
+    assert!(r.state.is_manager(owner.id));
     let user = User {
         id: Id::new_v4(),
         name: "Pat".into(),
-        owner: false,
     };
     let mut grant = Grant {
         id: Id::new_v4(),
@@ -287,7 +288,10 @@ fn closed_sessions_and_revoked_grants_keep_their_original_attribution() -> Resul
         ("sessions", "UPDATE sessions SET verifier=zeroblob(32)"),
         ("grants", "UPDATE grants SET revoked=0"),
         ("grants", "UPDATE grants SET rights='[\"read\"]'"),
-        ("users", "UPDATE users SET name='Shadow' WHERE owner=0"),
+        (
+            "users",
+            "UPDATE users SET name='Shadow' WHERE id NOT IN (SELECT member FROM root_managers)",
+        ),
         (
             "digest",
             "UPDATE receipts SET result=CAST(replace(CAST(result AS TEXT),'script','forged') AS BLOB) WHERE commit_id IS NOT NULL",
@@ -367,7 +371,6 @@ fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result
             let user = User {
                 id,
                 name: name.into(),
-                owner: false,
             };
             accept(&mut r, access(Change::User(user)), Id::new_v4())?;
         }
@@ -557,7 +560,7 @@ fn reject_tampering_including_missing_no_op() -> Result<()> {
             "decision chain",
         ),
         ("UPDATE work_items SET title='Forged'", "work"),
-        ("UPDATE users SET owner=0", "users"),
+        ("DELETE FROM root_managers", "root_managers"),
         ("CREATE INDEX unauthorized ON members(item)", "schema"),
     ] {
         let tmp = seeded()?;
@@ -1030,5 +1033,74 @@ fn mixed_creation_and_undo_recover_the_proposal_graph_and_retired_ids() -> Resul
     }
     assert_eq!(r.store.head(), &head);
     assert_eq!(r.store.receipt(created.request_id)?.unwrap().1, created);
+    Ok(())
+}
+
+#[test]
+fn interrupted_handoff_always_recovers_one_manager_with_the_matching_credential() -> Result<()> {
+    use access::{Attribution, Session, Transfer, User};
+    let to = Id::from_u128(88);
+    let session = Id::from_u128(89);
+    let access = |change| Action::Access {
+        change: Box::new(change),
+    };
+    if let Some(path) = std::env::var_os(TARGET) {
+        let mut r = open(Path::new(&path))?;
+        let from = r.state.owner().unwrap().id;
+        let actor = Attribution {
+            user: from,
+            session: None,
+            grant: None,
+            scope: r.store.head().root,
+            input: "cli".into(),
+        };
+        accept_as(
+            &mut r,
+            access(Change::Transfer(Transfer { from, to, session })),
+            REQUEST,
+            Some(actor),
+        )?;
+        anyhow::bail!("did not reach interruption point");
+    }
+    for phase in ["before", "after", "written", "synced", "confirmed"] {
+        let tmp = seeded()?;
+        let mut r = open(tmp.path())?;
+        let from = r.state.owner().unwrap().id;
+        let scope = r.store.head().root;
+        let managers = r.state.manager_scope().unwrap();
+        accept(
+            &mut r,
+            access(Change::User(User {
+                id: to,
+                name: "next".into(),
+            })),
+            Id::new_v4(),
+        )?;
+        accept(
+            &mut r,
+            access(Change::Session(Session {
+                id: session,
+                user: to,
+                scope,
+                verifier: digest(b"fixture"),
+                closed: false,
+            })),
+            Id::new_v4(),
+        )?;
+        drop(r);
+        interrupt(
+            tmp.path(),
+            "interrupted_handoff_always_recovers_one_manager_with_the_matching_credential",
+            phase,
+        )?;
+        let r = open(tmp.path())?;
+        let committed = phase != "before";
+        assert_eq!(r.store.receipt(REQUEST)?.is_some(), committed);
+        assert_eq!(
+            r.state.roster(managers).collect::<Vec<_>>(),
+            [if committed { to } else { from }]
+        );
+        assert_eq!(r.state.manager_session(), committed.then_some(session));
+    }
     Ok(())
 }

@@ -316,7 +316,7 @@ impl Resident {
                 })));
             }
             if let Some(actor) = &self.actor
-                && !state.user(actor.user).is_some_and(|u| u.owner)
+                && !state.is_manager(actor.user)
                 && batch
             {
                 use mcbtodo_domain::workspace::access::Right;

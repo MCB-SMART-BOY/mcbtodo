@@ -41,9 +41,10 @@ impl Workspace {
         open: Option<Open>,
     ) -> Result<Self> {
         let access = Access::load("cli")?;
-        Ok(Self {
+        let ticket = access.scope();
+        let mut workspace = Self {
             root,
-            scope: scope.or(access.scope()),
+            scope,
             route: Route::Pending {
                 socket: paths.socket_path(),
                 open: if access.session_id().is_some() {
@@ -53,7 +54,24 @@ impl Workspace {
                 },
                 access,
             },
-        })
+        };
+        // Only the service knows whether this root ticket has been selected
+        // for management. A regular ticket remains pinned to its exact scope.
+        if scope.is_none() && ticket.is_some() {
+            workspace.connect_once()?;
+            if !workspace
+                .route
+                .online()
+                .context("expected named session")?
+                .client
+                .capabilities()
+                .identity()
+                .is_owner()
+            {
+                workspace.scope = ticket;
+            }
+        }
+        Ok(workspace)
     }
 
     pub(super) fn connect_once(&mut self) -> Result<()> {

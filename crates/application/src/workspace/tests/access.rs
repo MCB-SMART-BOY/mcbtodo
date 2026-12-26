@@ -968,10 +968,6 @@ fn subject_scopes_follow_direct_roster_and_keep_independent_paths_after_reopen()
         Ok(i.rights)
     };
     assert!(app.handle_as(named(pc), join(team, student, true)).is_err());
-    assert!(
-        app.handle(share([Right::Read, Right::Delegate].into()))
-            .is_err()
-    );
     assert!(app.handle(join(team, team, true)).is_err());
     assert!(
         submit(
@@ -1111,5 +1107,232 @@ fn team_work_records_the_real_actor_and_cannot_lend_rights_to_a_personal_delegat
     app.handle(edit(Some(student), None))?;
     assert!(app.handle_as(named(ticket), work(&app)).is_err());
     assert!(app.handle_as(named(ticket), Command::Head).is_ok());
+    Ok(())
+}
+
+#[test]
+fn management_transfer_preserves_authority_history_and_exclusively_binds_one_ticket() -> Result<()>
+{
+    use mcbtodo_domain::workspace::access::{Effect, Subject, Transfer};
+    let (dir, mut app) = setup(16)?;
+    let root = app.workspace.head().root;
+    let from = app.workspace.current()?.owner().unwrap().id;
+    let (to, session) = user(&mut app, "successor")?;
+    let spare = Id::new_v4();
+    app.handle(Command::Admin(Admin::Open {
+        id: spare,
+        user: to,
+        verifier: "2".repeat(64),
+    }))?;
+    let Reply::User(peer) = app.handle(Command::Admin(Admin::AddUser {
+        name: "peer".into(),
+    }))?
+    else {
+        unreachable!()
+    };
+    let parent = grant(&mut app, to, &[Right::Read, Right::Delegate])?;
+    let Reply::Grant(child) = app.handle_as(
+        named(session),
+        Command::Admin(Admin::Grant {
+            subject: Subject::User(peer.id),
+            via: Some(parent),
+            rights: [Right::Read].into(),
+        }),
+    )?
+    else {
+        unreachable!()
+    };
+    let transfer = Transfer { from, to, session };
+    let handoff = |t| Command::Admin(Admin::Transfer(t));
+    let before = app.workspace.head().clone();
+    assert!(app.handle_as(named(session), handoff(transfer)).is_err());
+    assert!(
+        app.handle(handoff(Transfer {
+            to: peer.id,
+            ..transfer
+        }))
+        .is_err()
+    );
+    assert!(
+        app.handle(handoff(Transfer {
+            from: peer.id,
+            ..transfer
+        }))
+        .is_err()
+    );
+    assert_eq!(&before, app.workspace.head());
+    let Reply::Receipt(r) = app.handle(handoff(transfer))? else {
+        unreachable!()
+    };
+    assert_eq!(r.effect, Some(Effect::Transferred(transfer)));
+    assert_eq!(r.actor.unwrap().user, from);
+    assert_eq!(r.cursor.seq, before.seq + 1);
+    assert!(app.handle(Command::Whoami).is_err());
+    assert!(
+        app.handle_as(
+            Caller {
+                session: Some((spare, "2".repeat(64))),
+                input: "shell".into()
+            },
+            Command::Whoami
+        )
+        .is_err()
+    );
+    drop(app);
+    let mut app = Resident::new(Workspace::open(dir.path())?, 16)?;
+    assert!(app.handle(Command::Admin(Admin::Users)).is_err());
+    let Reply::Identity(i) = app.handle_as(named(session), Command::Whoami)? else {
+        unreachable!()
+    };
+    assert!(i.user.owner && i.user.id == to && i.session == Some(session));
+    let state = app.workspace.current()?;
+    assert_eq!(state.grant(parent).unwrap().issuer, from);
+    assert!(state.active(&child));
+    assert!(state.session(spare).unwrap().closed);
+    assert!(app.handle_as(named(session), handoff(transfer)).is_err());
+    assert!(
+        app.handle_as(named(session), Command::Admin(Admin::Close { id: session }))
+            .is_err()
+    );
+    let back = Id::new_v4();
+    app.handle_as(
+        named(session),
+        Command::Admin(Admin::Open {
+            id: back,
+            user: from,
+            verifier: "3".repeat(64),
+        }),
+    )?;
+    // A former manager might receive a new, unrelated delegation right.
+    // Their historical signature gives them no control over root grants.
+    app.handle_as(
+        named(session),
+        Command::Admin(Admin::Grant {
+            subject: Subject::User(from),
+            via: None,
+            rights: [Right::Read, Right::Delegate].into(),
+        }),
+    )?;
+    let prior = || Caller {
+        session: Some((back, "3".repeat(64))),
+        input: "shell".into(),
+    };
+    let Reply::Grants(visible) = app.handle_as(prior(), Command::Admin(Admin::Grants))? else {
+        unreachable!()
+    };
+    assert!(!visible.iter().any(|g| g.id == parent));
+    assert!(
+        app.handle_as(prior(), Command::Admin(Admin::Revoke { id: parent }))
+            .is_err()
+    );
+    assert!(app.workspace.current()?.active(&child));
+    app.handle_as(named(session), Command::Admin(Admin::Revoke { id: parent }))?;
+    assert!(!app.workspace.current()?.active(&child));
+    let Reply::Receipt(r) = app.handle_as(
+        named(session),
+        handoff(Transfer {
+            from: to,
+            to: from,
+            session: back,
+        }),
+    )?
+    else {
+        unreachable!()
+    };
+    assert_eq!(r.actor.unwrap().session, Some(session));
+    assert!(app.handle_as(named(session), Command::Whoami).is_err());
+    assert!(app.handle(Command::Whoami).is_err());
+    drop(app);
+    let mut app = Resident::new(Workspace::open(dir.path())?, 16)?;
+    let Reply::Show(s) = app.handle_as(
+        Caller {
+            session: Some((back, "3".repeat(64))),
+            input: "shell".into(),
+        },
+        Command::Show,
+    )?
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        s.managers.unwrap().scope,
+        mcbtodo_domain::workspace::access::Managers::scope_id(root)
+    );
+    Ok(())
+}
+
+#[test]
+fn rejoining_cannot_revive_old_delegations_or_their_descendants() -> Result<()> {
+    use mcbtodo_domain::workspace::access::{Right::*, RosterEdit, Subject};
+    let (dir, mut app) = setup(16)?;
+    let team = app.workspace.head().root;
+    let (a, pc) = user(&mut app, "student")?;
+    let add = |name: &str| Command::Admin(Admin::AddUser { name: name.into() });
+    let Reply::User(b) = app.handle(add("assistant"))? else {
+        unreachable!()
+    };
+    let Reply::User(c) = app.handle(add("reader"))? else {
+        unreachable!()
+    };
+    let mobile = Id::new_v4();
+    app.handle(Command::Admin(Admin::Open {
+        id: mobile,
+        user: b.id,
+        verifier: "2".repeat(64),
+    }))?;
+    let other = || Caller {
+        session: Some((mobile, "2".repeat(64))),
+        input: "shell".into(),
+    };
+    let edit = |remove, add| Command::Admin(Admin::EditRoster(RosterEdit { team, remove, add }));
+    app.handle(edit(None, Some(a)))?;
+    let give = |subject, via| {
+        Command::Admin(Admin::Grant {
+            subject,
+            via,
+            rights: [Read, Delegate].into(),
+        })
+    };
+    let Reply::Grant(g) = app.handle(give(Subject::Team(team), None))? else {
+        unreachable!()
+    };
+    let delegate = || give(Subject::User(b.id), Some(g.id));
+    assert!(
+        app.handle_as(other(), give(Subject::User(c.id), Some(g.id)))
+            .is_err()
+    );
+    let Reply::Grant(first) = app.handle_as(named(pc), delegate())? else {
+        unreachable!()
+    };
+    let Reply::Grant(leaf) = app.handle_as(other(), give(Subject::User(c.id), Some(first.id)))?
+    else {
+        unreachable!()
+    };
+    let independent = grant(&mut app, b.id, &[Read, Write])?;
+    app.handle(edit(Some(a), Some(b.id)))?;
+    assert!(app.handle_as(named(pc), delegate()).is_err());
+    let Reply::Grant(second) = app.handle_as(other(), give(Subject::User(c.id), Some(g.id)))?
+    else {
+        unreachable!()
+    };
+    app.handle(edit(None, Some(a)))?;
+    drop(app);
+    let mut app = Resident::new(Workspace::open(dir.path())?, 16)?;
+    let state = app.workspace.current()?;
+    assert!(state.grant(first.id).unwrap().revoked);
+    assert!(!state.active(&first));
+    assert!(!state.active(&leaf));
+    assert!(state.active(&second));
+    assert!(state.active(state.grant(independent).unwrap()));
+    let Reply::Grant(fresh) = app.handle_as(named(pc), delegate())? else {
+        unreachable!()
+    };
+    assert_ne!(fresh.id, first.id);
+    app.handle(edit(Some(a), None))?;
+    app.handle(edit(None, Some(a)))?;
+    let state = app.workspace.current()?;
+    assert!(state.grant(fresh.id).unwrap().revoked);
+    assert!(state.active(&second));
+    assert!(!state.active(&leaf));
     Ok(())
 }

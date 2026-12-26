@@ -30,6 +30,13 @@ pub(super) enum Commands {
         #[command(subcommand)]
         command: Sessions,
     },
+    /// Replace the sole root manager. Supply the recipient's live root session ID.
+    Transfer {
+        from: Id,
+        to: Id,
+        #[arg(long)]
+        session: Id,
+    },
     /// Manage the direct User members of an existing subject Scope.
     Team {
         #[command(subcommand)]
@@ -83,7 +90,7 @@ pub(super) enum Teams {
         from: Id,
         to: Id,
     },
-    /// Grant to the roster in the selected target Scope. Excludes Delegate.
+    /// Grant to the roster in the selected target Scope.
     Grant {
         team: Id,
         #[arg(long)]
@@ -163,6 +170,7 @@ pub(super) fn run(
             rights: spec,
             via,
         } => emit(client.grant(user, rights(&spec)?, via)?),
+        Commands::Transfer { from, to, session } => emit(client.transfer(from, to, session)?),
         Commands::Team { command } => match command {
             Teams::List { team } => emit(client.roster(team)?),
             Teams::Add { team, user } => emit(client.edit_roster(team, None, Some(user))?),

@@ -1,7 +1,7 @@
 //! Single-root commands shared by local callers and the daemon.
 //! A view describes current facts on a specified civil day. A change page
 //! advances an exact durable cursor, independent of any view's progress.
-use super::access::{Admin, Grant, Identity, SessionInfo, User};
+use super::access::{Admin, Grant, Identity, SessionInfo, UserView};
 use super::{Change, Cursor, Id, Receipt, Request, Resource, Snapshot, WorkItem};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -177,8 +177,8 @@ pub enum Reply {
     ScopeNotes(Box<ScopeNotes>),
     Environment(Box<Environment>),
     Activity(Box<Activity>),
-    User(User),
-    Users(Vec<User>),
+    User(UserView),
+    Users(Vec<UserView>),
     Roster(Vec<Id>),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
@@ -390,6 +390,7 @@ impl Batch {
             .map(|change| match change {
                 Change::Session(s) => Change::Session(s.info()),
                 Change::Restored { from } => Change::Restored { from },
+                Change::Transfer(t) => Change::Transfer(t),
                 Change::User(v) => Change::User(v),
                 Change::Grant(v) => Change::Grant(v),
                 Change::Proposal(v) => Change::Proposal(v),

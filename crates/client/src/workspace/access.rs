@@ -3,7 +3,7 @@ use super::{Access, Command, Id, Reply, Workspace};
 use anyhow::{Context, Result, bail, ensure};
 use mcbtodo_domain::workspace::{
     Receipt,
-    access::{Admin, Grant, Identity, Right, RosterEdit, SessionInfo, Subject, User},
+    access::{Admin, Grant, Identity, Right, RosterEdit, SessionInfo, Subject, UserView as User},
     service::ScopeNotes,
 };
 use std::{collections::BTreeSet, io::Write, path::Path};
@@ -99,6 +99,21 @@ impl Workspace {
             bail!("unexpected roster response")
         };
         Ok(users)
+    }
+
+    /// Bind the protected manager roster to exactly one existing root ticket.
+    pub fn transfer(&mut self, from: Id, to: Id, session: Id) -> Result<Receipt> {
+        use mcbtodo_domain::workspace::access::{Effect, Transfer};
+        let t = Transfer { from, to, session };
+        let Reply::Receipt(r) = self.call(Command::Admin(Admin::Transfer(t)))? else {
+            bail!("unexpected transfer response")
+        };
+        ensure!(
+            r.effect == Some(Effect::Transferred(t)),
+            "unexpected transfer receipt"
+        );
+        self.check_cursor(&r.cursor)?;
+        Ok(r)
     }
 
     pub fn edit_roster(

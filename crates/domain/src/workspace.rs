@@ -288,6 +288,7 @@ pub struct Proposal {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot<S = Session> {
+    pub managers: Option<access::Managers>,
     pub users: Vec<User>,
     pub sessions: Vec<S>,
     pub grants: Vec<Grant>,
@@ -309,6 +310,7 @@ pub enum Change<S = Session> {
     Restored {
         from: Id,
     },
+    Transfer(access::Transfer),
     User(User),
     Session(S),
     Grant(Grant),
@@ -331,6 +333,7 @@ pub enum Change<S = Session> {
 /// Rebuildable, keyed current facts. Raw resource content stays outside this index.
 #[derive(Default, Clone)]
 pub struct Facts {
+    managers: Option<access::Managers>,
     users: BTreeMap<Id, User>,
     grants: BTreeMap<Id, Grant>,
     sessions: BTreeMap<Id, Session>,
@@ -405,7 +408,8 @@ impl Facts {
     }
 
     fn contains(&self, id: Id) -> bool {
-        self.users.contains_key(&id)
+        self.managers.as_ref().is_some_and(|m| m.scope == id)
+            || self.users.contains_key(&id)
             || self.grants.contains_key(&id)
             || self.sessions.contains_key(&id)
             || self.scopes.contains_key(&id)
@@ -424,7 +428,21 @@ impl Facts {
 
     fn replace(&mut self, change: &Change) -> Option<WorkItem> {
         match change {
+            Change::Transfer(t) => {
+                if let Some(m) = &mut self.managers {
+                    for s in self.sessions.values_mut() {
+                        if Some(s.id) == m.session || (s.user == t.to && s.id != t.session) {
+                            s.closed = true;
+                        }
+                    }
+                    m.member = t.to;
+                    m.session = Some(t.session);
+                }
+            }
             Change::Restored { .. } => {
+                if let Some(m) = &mut self.managers {
+                    m.session = None;
+                }
                 for session in self.sessions.values_mut() {
                     session.closed = true;
                 }
@@ -433,6 +451,15 @@ impl Facts {
                 }
             }
             Change::User(row) => {
+                if self.users.is_empty()
+                    && let Some(root) = self.scopes.values().find(|s| s.home.is_none())
+                {
+                    self.managers = Some(access::Managers {
+                        scope: access::Managers::scope_id(root.id),
+                        member: row.id,
+                        session: None,
+                    });
+                }
                 self.users.insert(row.id, row.clone());
             }
             Change::Grant(row) => {
@@ -465,6 +492,21 @@ impl Facts {
                 self.retired.insert(row.id);
             }
             Change::Roster(edit) => {
+                // End this membership interval permanently, including when the
+                // same account later rejoins. Descendants follow their parent.
+                if let Some(user) = edit.remove {
+                    let parents: BTreeSet<_> = self
+                        .grants
+                        .values()
+                        .filter(|g| g.subject == access::Subject::Team(edit.team))
+                        .map(|g| g.id)
+                        .collect();
+                    for g in self.grants.values_mut() {
+                        if g.issuer == user && g.parent.is_some_and(|p| parents.contains(&p)) {
+                            g.revoked = true;
+                        }
+                    }
+                }
                 for (m, present) in edit.changes() {
                     if present {
                         self.members.insert(m);
@@ -491,6 +533,7 @@ impl Facts {
     fn snapshot_with<S>(&self, cursor: Cursor, session: impl Fn(&Session) -> S) -> Snapshot<S> {
         Snapshot {
             cursor,
+            managers: self.managers.clone(),
             users: self.users.values().cloned().collect(),
             sessions: self.sessions.values().map(session).collect(),
             grants: self.grants.values().cloned().collect(),
@@ -509,6 +552,7 @@ impl Facts {
         for &id in self
             .scopes
             .keys()
+            .chain(self.managers.iter().map(|m| &m.scope))
             .chain(self.users.keys())
             .chain(self.grants.keys())
             .chain(self.sessions.keys())
@@ -574,11 +618,8 @@ impl Facts {
         }
         let mut collected = BTreeSet::new();
         for m in &self.members {
-            if let Some(user) = self.users.get(&m.item) {
-                check(
-                    !user.owner && self.scopes.contains_key(&m.scope),
-                    "invalid team member",
-                )?;
+            if self.users.contains_key(&m.item) {
+                check(self.scopes.contains_key(&m.scope), "invalid team member")?;
                 continue;
             }
             self.validate_member(m.scope, m.item)?;
@@ -856,7 +897,7 @@ impl State {
     }
 
     /// Attribution comes from the authenticated request context, never from
-    /// the serialized action. Local, non-session calls act as the owner.
+    /// the serialized action. Local attribution is available only while management is local.
     pub fn plan_as(
         &self,
         req: &Request,
@@ -873,20 +914,7 @@ impl State {
         let mut plan = Plan::new(&req.base, req.request_id);
         match req.actions.as_slice() {
             [Action::Access { change }] => {
-                self.facts.check_change(change)?;
-                use access::Effect::*;
-                plan.receipt.effect = Some(match change.as_ref() {
-                    Change::Roster(edit) => {
-                        self.facts.check_roster_actor(actor)?;
-                        Roster(*edit)
-                    }
-                    Change::User(u) => UserAdded(u.id),
-                    Change::Session(s) if s.closed => SessionClosed(s.id),
-                    Change::Session(s) => SessionOpened(s.id),
-                    Change::Grant(g) if g.revoked => Revoked(g.id),
-                    Change::Grant(g) => Granted(g.id),
-                    _ => unreachable!("validated access change"),
-                });
+                plan.receipt.effect = Some(self.facts.access_effect(change, actor)?);
                 plan.changes.push((**change).clone());
             }
             [actions @ .., Action::RecordPlan { record }] => {
@@ -895,7 +923,11 @@ impl State {
             [Action::Assign { .. } | Action::Run { .. }, ..] => {
                 let user = actor
                     .map(|a| a.user)
-                    .or_else(|| self.owner().map(|u| u.id))
+                    .or_else(|| {
+                        self.owner()
+                            .filter(|_| self.manager_session().is_none())
+                            .map(|u| u.id)
+                    })
                     .filter(|id| self.user(*id).is_some())
                     .ok_or(Invalid("unknown recording user"))?;
                 self.plan_execution(&mut plan, &req.actions, user, at_micros)?;
@@ -1182,6 +1214,7 @@ impl State {
             return Ok(());
         }
         let mut next = Facts {
+            managers: self.facts.managers.clone(),
             users: self.facts.users.clone(),
             grants: self.facts.grants.clone(),
             sessions: self.facts.sessions.clone(),

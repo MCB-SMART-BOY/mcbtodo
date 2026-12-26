@@ -5,10 +5,37 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct User {
     pub id: Id,
     pub name: String,
+}
+
+/// Read projection only. Never accepted as a user fact.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserView {
+    pub id: Id,
+    pub name: String,
     pub owner: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Managers {
+    /// Private singleton roster. Never a collection or ordinary team.
+    pub scope: Id,
+    pub member: Id,
+    pub session: Option<Id>,
+}
+impl Managers {
+    pub fn scope_id(root: Id) -> Id {
+        Id::new_v5(&root, b"mcbtodo/root-managers")
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Transfer {
+    pub from: Id,
+    pub to: Id,
+    pub session: Id,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Session {
@@ -126,6 +153,7 @@ pub enum Effect {
     Restored {
         from: Id,
     },
+    Transferred(Transfer),
     UserAdded(Id),
     Roster(RosterEdit),
     SessionOpened(Id),
@@ -165,7 +193,7 @@ impl Attribution {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Identity {
     pub cursor: Cursor,
-    pub user: User,
+    pub user: UserView,
     pub session: Option<Id>,
     pub scope: Id,
     pub rights: BTreeSet<Right>,
@@ -188,7 +216,7 @@ pub struct ScopeMember {
 pub struct ScopeAccess {
     pub cursor: Cursor,
     pub scope: Id,
-    pub users: Vec<User>,
+    pub users: Vec<UserView>,
     pub grants: Vec<Grant>,
     /// Owner-only direct membership, limited to teams with a visible grant.
     pub rosters: std::collections::BTreeMap<Id, BTreeSet<Id>>,
@@ -212,6 +240,7 @@ pub enum Admin {
     Roster {
         team: Id,
     },
+    Transfer(Transfer),
     EditRoster(RosterEdit),
     AddUser {
         name: String,
@@ -257,7 +286,7 @@ impl Caller {
 impl Facts {
     fn check_session(&self, row: &Session) -> Valid<()> {
         check(
-            self.users.get(&row.user).is_some_and(|u| !u.owner)
+            self.users.contains_key(&row.user)
                 && self.scopes.contains_key(&row.scope)
                 && row.verifier.len() == 64
                 && row
@@ -277,14 +306,8 @@ impl Facts {
                 seen.len() < 32
                     && seen.insert(g.subject)
                     && match g.subject {
-                        Subject::User(id) => self.users.get(&id).is_some_and(|u| !u.owner),
-                        // Membership can change without a new grant. Until delegated
-                        // issuance is bound to a membership interval, fail closed.
-                        Subject::Team(id) => {
-                            self.scopes.contains_key(&id)
-                                && g.parent.is_none()
-                                && !g.rights.contains(&Right::Delegate)
-                        }
+                        Subject::User(id) => self.users.contains_key(&id),
+                        Subject::Team(id) => self.scopes.contains_key(&id) && g.parent.is_none(),
                     }
                     && self.scopes.contains_key(&g.scope)
                     && g.rights.contains(&Right::Read),
@@ -292,8 +315,8 @@ impl Facts {
             )?;
             let Some(parent) = g.parent else {
                 return check(
-                    self.users.get(&g.issuer).is_some_and(|u| u.owner),
-                    "grant must originate with owner",
+                    self.users.contains_key(&g.issuer),
+                    "unknown original issuer",
                 );
             };
             let p = self
@@ -301,7 +324,18 @@ impl Facts {
                 .get(&parent)
                 .ok_or(Invalid("missing parent grant"))?;
             check(
-                p.subject == Subject::User(g.issuer)
+                self.users.contains_key(&g.issuer)
+                    && match p.subject {
+                        Subject::User(id) => id == g.issuer,
+                        Subject::Team(scope) => {
+                            !seen.contains(&Subject::User(g.issuer))
+                                && (!live
+                                    || self.members.contains(&super::Member {
+                                        scope,
+                                        item: g.issuer,
+                                    }))
+                        }
+                    }
                     && g.scope == p.scope
                     && p.rights.contains(&Right::Delegate)
                     && g.rights.is_subset(&p.rights),
@@ -312,7 +346,14 @@ impl Facts {
     }
     pub(super) fn validate_access(&self) -> Valid<()> {
         check(
-            self.users.is_empty() || self.users.values().filter(|u| u.owner).count() == 1,
+            match &self.managers {
+                None => self.users.is_empty(),
+                Some(m) => {
+                    self.users.contains_key(&m.member)
+                        && m.session
+                            .is_none_or(|id| self.valid_manager_session(id, m.member))
+                }
+            },
             "expected one owner",
         )?;
         for u in self.users.values() {
@@ -326,23 +367,87 @@ impl Facts {
         }
         Ok(())
     }
-    pub fn check_roster_actor(&self, actor: Option<&Attribution>) -> Valid<()> {
+    fn valid_manager_session(&self, id: Id, user: Id) -> bool {
+        self.sessions.get(&id).is_some_and(|s| {
+            !s.closed
+                && s.user == user
+                && self
+                    .scopes
+                    .get(&s.scope)
+                    .is_some_and(|scope| scope.home.is_none())
+        })
+    }
+    fn check_manager_actor(&self, actor: Option<&Attribution>) -> Valid<()> {
         check(
             actor.is_some_and(|a| {
-                a.session.is_none() && self.users.get(&a.user).is_some_and(|u| u.owner)
+                a.grant.is_none()
+                    && self
+                        .managers
+                        .as_ref()
+                        .is_some_and(|m| m.member == a.user && m.session == a.session)
             }),
-            "roster edits require an authenticated owner",
+            "authenticated root manager required",
         )
     }
 
-    pub fn check_change(&self, c: &Change) -> Valid<()> {
+    /// Derive the same receipt under the pre-decision state for planning
+    /// and recovery. In particular, a team issuer must hold the parent now.
+    pub fn access_effect(&self, c: &Change, actor: Option<&Attribution>) -> Valid<Effect> {
+        self.check_change(c)?;
+        Ok(match c {
+            Change::Transfer(t) => {
+                self.check_manager_actor(actor)?;
+                check(
+                    actor.is_some_and(|a| {
+                        self.scopes.get(&a.scope).is_some_and(|s| s.home.is_none())
+                    }),
+                    "root scope required",
+                )?;
+                Effect::Transferred(*t)
+            }
+            Change::Roster(edit) => {
+                self.check_manager_actor(actor)?;
+                Effect::Roster(*edit)
+            }
+            Change::User(u) => Effect::UserAdded(u.id),
+            Change::Session(s) if s.closed => Effect::SessionClosed(s.id),
+            Change::Session(s) => Effect::SessionOpened(s.id),
+            Change::Grant(g) if g.revoked => Effect::Revoked(g.id),
+            Change::Grant(g) => {
+                if g.parent
+                    .and_then(|p| self.grants.get(&p))
+                    .is_some_and(|p| matches!(p.subject, Subject::Team(_)))
+                {
+                    check(
+                        actor.is_some_and(|a| {
+                            a.user == g.issuer
+                                && a.scope == g.scope
+                                && a.grant == g.parent
+                                && a.session.and_then(|id| self.sessions.get(&id)).is_some_and(
+                                    |s| !s.closed && s.user == a.user && s.scope == a.scope,
+                                )
+                        }),
+                        "team delegation requires the issuing member's live session",
+                    )?;
+                }
+                Effect::Granted(g.id)
+            }
+            _ => return Err(Invalid("invalid access change")),
+        })
+    }
+    fn check_change(&self, c: &Change) -> Valid<()> {
         match c {
+            Change::Transfer(t) => check(
+                t.from != t.to
+                    && self.managers.as_ref().is_some_and(|m| m.member == t.from)
+                    && self.valid_manager_session(t.session, t.to),
+                "transfer requires the current manager and a live root session of another user",
+            ),
             Change::Roster(edit) => check(
                 edit.remove != edit.add
                     && self.scopes.contains_key(&edit.team)
                     && edit.changes().all(|(m, present)| {
-                        self.users.get(&m.item).is_some_and(|u| !u.owner)
-                            && self.members.contains(&m) != present
+                        self.users.contains_key(&m.item) && self.members.contains(&m) != present
                     }),
                 "invalid or unchanged subject membership",
             ),
@@ -350,22 +455,28 @@ impl Facts {
                 label(&u.name)?;
                 check(
                     self.available(u.id)
-                        && !u.owner
                         && !u.name.chars().any(char::is_control)
                         && !self.users.values().any(|p| p.name == u.name),
                     "duplicate or invalid user",
                 )
             }
             Change::Session(s) if s.closed => check(
-                self.sessions.get(&s.id)
-                    == Some(&Session {
-                        closed: false,
-                        ..s.clone()
-                    }),
+                self.managers
+                    .as_ref()
+                    .is_none_or(|m| m.session != Some(s.id))
+                    && self.sessions.get(&s.id)
+                        == Some(&Session {
+                            closed: false,
+                            ..s.clone()
+                        }),
                 "invalid session close",
             ),
             Change::Session(s) => {
-                check(self.available(s.id), "session id unavailable")?;
+                check(
+                    self.managers.as_ref().is_none_or(|m| m.member != s.user)
+                        && self.available(s.id),
+                    "session id unavailable",
+                )?;
                 self.check_session(s)
             }
             Change::Grant(g) if g.revoked => check(
@@ -377,12 +488,12 @@ impl Facts {
                 "invalid revocation",
             ),
             Change::Grant(g) => {
-                if matches!(g.subject, Subject::Team(_)) {
-                    check(
-                        !g.rights.contains(&Right::Delegate) && g.parent.is_none(),
-                        "team grants must be direct and cannot delegate",
-                    )?;
-                }
+                check(
+                    g.subject != Subject::User(g.issuer)
+                        && (g.parent.is_some()
+                            || self.managers.as_ref().is_some_and(|m| m.member == g.issuer)),
+                    "invalid issuer or self delegation",
+                )?;
                 check(self.available(g.id), "grant id unavailable")?;
                 self.lineage(g, true)
             }
@@ -391,8 +502,25 @@ impl Facts {
     }
 }
 impl State {
+    pub fn manager_scope(&self) -> Option<Id> {
+        self.facts.managers.as_ref().map(|m| m.scope)
+    }
     pub fn owner(&self) -> Option<&User> {
-        self.users().find(|u| u.owner)
+        self.user(self.facts.managers.as_ref()?.member)
+    }
+    pub fn manager_session(&self) -> Option<Id> {
+        self.facts.managers.as_ref()?.session
+    }
+    pub fn view_user(&self, u: &User) -> UserView {
+        UserView {
+            id: u.id,
+            name: u.name.clone(),
+            owner: self.is_manager(u.id),
+        }
+    }
+    pub fn is_manager(&self, user: Id) -> bool {
+        self.manager_scope()
+            .is_some_and(|scope| self.in_roster(user, scope))
     }
     pub fn users(&self) -> impl Iterator<Item = &User> {
         self.facts.users.values()
@@ -402,7 +530,7 @@ impl State {
     }
     /// Effective access includes the owner and live delegation chains only.
     pub(super) fn allowed(&self, id: Id, scope: Id, right: Right) -> bool {
-        self.user(id).is_some_and(|user| user.owner)
+        self.is_manager(id)
             || self
                 .available_grants(id, scope)
                 .any(|g| g.rights.contains(&right))
@@ -417,7 +545,7 @@ impl State {
                 ScopeMember {
                     id: u.id,
                     name: u.name.clone(),
-                    owner: u.owner,
+                    owner: self.is_manager(u.id),
                     can_execute: write,
                     can_review: write,
                 }
@@ -451,12 +579,27 @@ impl State {
             .take_while(move |m| m.scope == team)
             .filter(|m| self.facts.users.contains_key(&m.item))
             .map(|m| m.item)
+            .chain(
+                self.facts
+                    .managers
+                    .iter()
+                    .filter(move |m| m.scope == team)
+                    .map(|m| m.member),
+            )
+    }
+
+    fn in_roster(&self, user: Id, team: Id) -> bool {
+        self.facts
+            .managers
+            .as_ref()
+            .is_some_and(|m| m.scope == team && m.member == user)
+            || self.teams.get(&user).is_some_and(|t| t.contains(&team))
     }
 
     pub fn holds(&self, user: Id, g: &Grant) -> bool {
         match g.subject {
             Subject::User(id) => user == id,
-            Subject::Team(team) => self.teams.get(&user).is_some_and(|t| t.contains(&team)),
+            Subject::Team(team) => self.in_roster(user, team),
         }
     }
 
@@ -476,6 +619,6 @@ impl State {
             .filter(|g| self.active(g))
     }
     pub fn active(&self, g: &Grant) -> bool {
-        self.facts.lineage(g, true).is_ok()
+        self.grant(g.id) == Some(g) && self.facts.lineage(g, true).is_ok()
     }
 }

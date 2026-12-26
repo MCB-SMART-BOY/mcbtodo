@@ -84,7 +84,6 @@ fn replay_keeps_legacy_unfinished_inbox_work_recoverable() -> Valid<()> {
         f.state.facts.apply(&Change::User(User {
             id: id(3),
             name: "owner".into(),
-            owner: true,
         }));
         let (item, run, at) = (id(2), id(4), DateTime::<Utc>::UNIX_EPOCH);
         f.edit(vec![add(2, &[])])?;

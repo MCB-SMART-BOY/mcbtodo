@@ -1,7 +1,10 @@
 //! Offline, one-way import. Never open the released files through SQLite:
 //! even a reader could create a shared-memory index or checkpoint the WAL.
 use super::*;
-use mcbtodo_platform::workspace::{SetupFailure, manifest::PERSONAL_SOURCE};
+use mcbtodo_platform::workspace::{
+    SetupFailure,
+    manifest::{PERSONAL_SOURCE, TEAM_SOURCE},
+};
 use mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE;
 
 #[derive(Debug, Serialize)]
@@ -19,7 +22,12 @@ impl Workspace {
         let old = source.join(WORKSPACE_DIR);
         let lock = OwnerLock::acquire(&old).context("locking the upgrade source")?;
         let (id, text) = manifest_text(&old)?;
-        let personal = text == manifest_for(id, PERSONAL_SOURCE);
+        let format = if text == manifest_for(id, TEAM_SOURCE) {
+            TEAM_SOURCE
+        } else {
+            PERSONAL_SOURCE
+        };
+        let personal = text == manifest_for(id, format);
         ensure!(
             personal || text == manifest_for(id, UPGRADE_SOURCE),
             "not a supported upgrade source"
@@ -54,7 +62,12 @@ impl Workspace {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => None,
                 Err(e) => return Err(e.into()),
             };
-            let cursor = Store::upgrade_copy(&control, &owner, index.as_ref(), personal)?;
+            let cursor = Store::upgrade_copy(
+                &control,
+                &owner,
+                index.as_ref(),
+                if personal { format } else { UPGRADE_SOURCE },
+            )?;
             ensure!(
                 cursor.root == id,
                 "source manifest and database root differ"

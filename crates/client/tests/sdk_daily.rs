@@ -10,7 +10,7 @@ use mcbtodo_domain::{
     Id,
     workspace::{
         Cursor, Receipt,
-        access::{Attribution, Identity, Right, User},
+        access::{Attribution, Identity, Right, UserView as User},
         service::{Capabilities, Capability, Command, Reply, WorkspaceKind},
     },
 };

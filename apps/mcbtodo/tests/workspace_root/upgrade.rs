@@ -28,6 +28,15 @@ fn released(home: &Path, corrupt: &str) -> Result<()> {
     db.execute_batch(
         "PRAGMA foreign_keys=OFF; BEGIN;
         DROP TABLE roster;
+        DROP TABLE root_managers;
+        DROP TABLE users;
+        CREATE TABLE users(
+    id BLOB PRIMARY KEY CHECK(length(id)=16),
+    name TEXT UNIQUE NOT NULL,
+    owner INTEGER NOT NULL CHECK(owner IN (0,1))
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX single_owner ON users((1)) WHERE owner=1;
+        INSERT INTO users VALUES(zeroblob(16),'owner',1);
         DROP TABLE grants;
         CREATE TABLE grants(
     id BLOB PRIMARY KEY CHECK(length(id)=16),

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 /// Owner-visible directory entry. Named sessions have no user directory.
 #[derive(Clone)]
-pub struct AccessUser(access::User);
+pub struct AccessUser(access::UserView);
 impl AccessUser {
     pub fn id(&self) -> UserId {
         UserId(self.0.id)
@@ -82,6 +82,7 @@ impl Grant {
 /// The visible active grants and directory at one cursor.
 #[derive(Clone)]
 pub struct AccessSnapshot {
+    manager: bool,
     cursor: Cursor,
     users: Vec<AccessUser>,
     grants: Vec<Grant>,
@@ -107,13 +108,14 @@ impl AccessSnapshot {
         if user == ctx.user || !rights.contains(&Right::Read) {
             return Err(ClientError::InvalidRequest);
         }
-        if ctx.session.is_none() {
+        if self.manager {
             if via.is_some() || !self.users.iter().any(|u| u.id() == user && !u.is_owner()) {
                 return Err(ClientError::InvalidRequest);
             }
         } else if !self.grants.iter().any(|g| {
             Some(g.id) == via
-                && g.subject == GrantSubject::User(ctx.user)
+                && (g.subject == GrantSubject::User(ctx.user)
+                    || matches!(g.subject, GrantSubject::Team(_)))
                 && g.rights.contains(&Right::Delegate)
                 && rights.iter().all(|r| g.rights.contains(r))
         }) {
@@ -141,7 +143,7 @@ impl AccessSnapshot {
             .find(|g| g.id == id)
             .ok_or(ClientError::InvalidRequest)?;
         let ctx = self.cursor.context;
-        if ctx.session.is_some() && g.issuer != ctx.user {
+        if !self.manager && (g.via.is_none() || g.issuer != ctx.user) {
             return Err(ClientError::PermissionDenied);
         }
         Ok(GrantReview {
@@ -246,7 +248,8 @@ impl Session {
         if scope != self.scope().0
             || members.iter().any(|m| {
                 m.id.is_nil()
-                    || (m.id == self.context.user.0 && m.owner != self.context.session.is_none())
+                    || (m.id == self.context.user.0
+                        && m.owner != self.client.capabilities().identity().is_owner())
                     || !ids.insert(m.id)
                     || m.name.trim().is_empty()
                     || m.name.chars().any(char::is_control)
@@ -282,7 +285,7 @@ impl Session {
         s: access::ScopeAccess,
     ) -> Result<AccessSnapshot, ClientError> {
         let cursor = self.cursor(s.cursor, None)?;
-        let named = self.context.session.is_some();
+        let named = !self.client.capabilities().identity().is_owner();
         let caller = self.context.user.0;
         let mut ids = BTreeSet::new();
         if s.scope != self.scope().0
@@ -295,13 +298,12 @@ impl Session {
                     || !g.rights.contains(&access::Right::Read)
                     || match g.subject {
                         access::Subject::User(user) => {
-                            named && user != caller && g.issuer != caller
+                            named && user != caller && (g.parent.is_none() || g.issuer != caller)
                         }
                         access::Subject::Team(team) => {
                             team.is_nil()
                                 || (!named && !s.rosters.contains_key(&team))
                                 || g.parent.is_some()
-                                || g.rights.contains(&access::Right::Delegate)
                         }
                     }
             })
@@ -309,6 +311,7 @@ impl Session {
             return Err(ClientError::InvalidResponse);
         }
         Ok(AccessSnapshot {
+            manager: !named,
             cursor,
             users: s.users.into_iter().map(AccessUser).collect(),
             grants: s.grants.into_iter().map(Grant::from_reply).collect(),
@@ -336,11 +339,11 @@ impl Session {
         rights: impl IntoIterator<Item = Right>,
     ) -> Result<GrantReview, ClientError> {
         self.check(observed.cursor())?;
-        if self.context.session.is_some() {
+        if !self.client.capabilities().identity().is_owner() {
             return Err(ClientError::PermissionDenied);
         }
         let rights: Vec<_> = rights.into_iter().collect();
-        if team.0.is_nil() || !rights.contains(&Right::Read) || rights.contains(&Right::Delegate) {
+        if team.0.is_nil() || !rights.contains(&Right::Read) {
             return Err(ClientError::InvalidRequest);
         }
         Ok(GrantReview {
@@ -423,6 +426,7 @@ mod tests {
             revoked: false,
         };
         AccessSnapshot {
+            manager: false,
             cursor: Cursor {
                 raw,
                 context,
@@ -431,6 +435,20 @@ mod tests {
             users: vec![],
             grants: vec![grant(Right::Delegate), grant(Right::Write)],
         }
+    }
+
+    #[test]
+    fn a_team_can_supply_one_complete_parent() {
+        let mut access = snapshot();
+        access.grants[0].subject = GrantSubject::Team(access.cursor.scope());
+        let via = Some(access.grants[0].id());
+        let target = UserId(Id::new_v4());
+        assert!(access.give(target, &[Right::Read], via).is_ok());
+        assert!(
+            access
+                .give(target, &[Right::Read, Right::Write], via)
+                .is_err()
+        );
     }
 
     #[test]

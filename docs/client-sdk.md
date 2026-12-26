@@ -41,7 +41,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 ### 创建会话
 
 1. `Endpoint::new(socket, root)` 接受绝对路径。默认每次 IPC 交换预算为 30 秒，`with_timeout` 可指定大于零、不超过 300 秒的期限。超时不会自动重试。
-2. 需要指定身份时使用 `Credentials::from_file(ticket)`。文件应为私有普通文件。桌面或 CLI 主动选择继承设备环境时可以用 `Credentials::from_env()`。设置了 `MCB_SESSION` 时必须成功读取该票据，未设置时使用本机所有者凭据。凭据不会写入 SDK 的错误消息。
+2. 需要指定身份时使用 `Credentials::from_file(ticket)`。文件应为私有普通文件。桌面或 CLI 主动选择继承设备环境时可以用 `Credentials::from_env()`。设置了 `MCB_SESSION` 时必须成功读取该票据，未设置时尝试本机管理凭据。[在线交接](scope-authorization.md)后须用指定票据重新连接。凭据不会写入 SDK 的错误消息。
 3. `Client::connect` 通过认证握手读取服务构建版本、工作区类型、能力和身份。后续请求固定根 ID 与世代。相同路径上换了工作区也不能沿用旧会话。需要同时核对设备清单时启用 `host` 并使用 `host::connect`。
 4. `client.session(None)` 选择当前身份的默认 Scope。`session.in_scope(id)` 在服务核对后返回新对象。具名会话不能跳出其 Scope。`session.identity()` 读取当前授权，`client.capabilities()` 属于初始握手快照。服务仍会在实际执行时重新核对权限。
 
@@ -58,9 +58,9 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `receipt`、`reconcile` | 只读。核对原 ID、根、世代、用户、会话、来源和 Scope | 需 Read。无可见回执仍可能有在途请求 |
 | `plans`、`review_plan`、`recheck_plan` | 只读列表及详情 | 需 Read。计划相关事实变化后应重新审阅 |
 | `apply_plan`、`undo_plan` | 用相应状态的凭据执行计划决定 | 需 Decide。采纳后先重取详情取得新的撤销凭据。结果未知时核对计划状态及实际工作项 |
-| `scope_access`、`review_grant`、`review_revoke` | 读取授权快照，然后在本地形成审阅对象 | 快照需 Read。具名委派必须由同一条有效父授权完整覆盖 |
+| `scope_access`、`review_grant`、`review_revoke` | 读取授权快照，然后在本地形成审阅对象 | 快照需 Read。委派须由同一条有效个人或团队父授权完整覆盖 |
 | `confirm_grant` | 用完整基线提交授权或撤销 | 所有者或有相应 Delegate 的主体。未知时重读授权快照并核对实际权限 |
-| `changes` | 按提交分页读取变化数量和直接修改的工作项 ID | 仅本地所有者根会话。每页 1 至 128 笔，不向 SDK 公开含验证信息的原始日志 |
+| `changes` | 按提交分页读取变化数量和直接修改的工作项 ID | 仅根管理者在根范围的会话。每页 1 至 128 笔，不向 SDK 公开含验证信息的原始日志 |
 
 新建工作使用 `DailyAction::Add { title }`，归属当前范围。通过 `Receipt::created()` 取得新 ID，`DailyAction::Rename { item, title }` 修改标题。标题按自身的 UTF-8 字节数限制到 4096，不包含命令前缀。`Inbox` 和 `Require` 分别调整收件箱和前置依赖。SDK 拒绝新增任务和调整前置依赖的空白预览。即使依赖未改变，服务也必须明确告知原关系。预览错误不可转换成自动提交。
 

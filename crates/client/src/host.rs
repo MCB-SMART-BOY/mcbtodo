@@ -283,7 +283,7 @@ mod tests {
             Id,
             workspace::{
                 Cursor,
-                access::{Identity, Right, User},
+                access::{Identity, Right, UserView as User},
                 service::{Capabilities, Capability, Command, Reply, WorkspaceKind},
             },
         };

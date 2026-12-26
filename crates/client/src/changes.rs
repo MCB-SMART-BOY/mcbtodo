@@ -75,13 +75,15 @@ pub(crate) fn validate_page(
 }
 
 impl Session {
-    /// Full history is available only in the local owner's root session.
+    /// Full history is available only in the manager's root session.
     pub fn changes(&self, base: &Cursor, limit: usize) -> Result<ChangePage, ClientError> {
         self.check(base)?;
         if !self.client.capabilities().supports(Capability::Changes) {
             return Err(ClientError::Incompatible);
         }
-        if self.context.session.is_some() || self.context.scope.0 != self.context.root.0 {
+        if !self.client.capabilities().identity().is_owner()
+            || self.context.scope.0 != self.context.root.0
+        {
             return Err(ClientError::PermissionDenied);
         }
         if !(1..=128).contains(&limit) {

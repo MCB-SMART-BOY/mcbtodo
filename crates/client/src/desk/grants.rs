@@ -780,7 +780,7 @@ mod member_windows {
         use super::*;
         use mcbtodo_domain::workspace::{
             Cursor,
-            access::{Grant, User},
+            access::{Grant, UserView as User},
         };
 
         #[test]

@@ -9,7 +9,7 @@ use mcbtodo_domain::{
     time::DateTimeSpan,
     workspace::{
         Action, Scope,
-        access::{Identity, Right, User},
+        access::{Identity, Right, UserView as User},
         service::*,
     },
 };

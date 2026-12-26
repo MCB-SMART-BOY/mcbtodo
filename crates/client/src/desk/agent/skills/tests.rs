@@ -2,7 +2,7 @@ use super::*;
 use crate::{Client, Endpoint, desk::AgentCapability};
 use mcbtodo_domain::workspace::{
     Cursor,
-    access::{Identity, Right, User},
+    access::{Identity, Right, UserView as User},
     service::{Capabilities, Capability, Command, Reply, View, WorkspaceKind},
 };
 use mcbtodo_platform::{

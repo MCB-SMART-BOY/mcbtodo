@@ -169,7 +169,6 @@ pub(super) fn initialize(db: &Connection, root: Scope) -> Result<()> {
     let user = access::User {
         id: Id::new_v4(),
         name: "owner".into(),
-        owner: true,
     };
     let mut receipt = Receipt {
         cursor: Cursor {
@@ -194,6 +193,13 @@ pub(super) fn initialize(db: &Connection, root: Scope) -> Result<()> {
     for change in &changes {
         rows::write(db, change)?;
     }
+    db.execute(
+        "INSERT INTO root_managers(scope,member) VALUES(?1,?2)",
+        params![
+            access::Managers::scope_id(id).as_bytes(),
+            receipt.created[1].as_bytes()
+        ],
+    )?;
     decision.append(db, "", &hash, &receipt)?;
     db.execute(
         "INSERT INTO vault VALUES (1,?1,?2,?3,0,?4,?5)",
@@ -466,7 +472,7 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
         if next == 0 {
             ensure!(
                 matches!(&changes[..], [Change::Scope(root), Change::User(user)]
-                    if root.id == head.root && user.owner && receipt.created == [root.id, user.id])
+                    if root.id == head.root && receipt.created == [root.id, user.id])
                     && receipt.actor.is_none()
                     && hash == digest(b"workspace.genesis"),
                 "invalid workspace genesis"
@@ -509,20 +515,21 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
         let mut ordinal = 0;
         for change in &changes {
             match change {
-                Change::User(_) | Change::Roster(_) | Change::Session(_) | Change::Grant(_)
+                Change::User(_)
+                | Change::Transfer(_)
+                | Change::Roster(_)
+                | Change::Session(_)
+                | Change::Grant(_)
                     if next > 0 =>
                 {
                     // A later close or revocation must not conceal a broken
                     // grant lineage or an illegal transition at issuance.
                     ensure!(changes.len() == 1, "mixed access decision");
-                    if let Change::Roster(edit) = change {
-                        facts.check_roster_actor(receipt.actor.as_ref())?;
-                        ensure!(
-                            receipt.effect == Some(access::Effect::Roster(*edit)),
-                            "invalid roster receipt"
-                        );
-                    }
-                    facts.check_change(change)?;
+                    ensure!(
+                        receipt.effect
+                            == Some(facts.access_effect(change, receipt.actor.as_ref())?),
+                        "invalid access receipt"
+                    );
                 }
                 Change::Event(e) => {
                     ensure!(

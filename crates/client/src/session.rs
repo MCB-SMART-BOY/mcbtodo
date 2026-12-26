@@ -315,8 +315,14 @@ impl Client {
     ) -> Result<Self, ClientError> {
         let identity = Identity::new(caps.identity);
         if identity.session() != access.session_id().map(SessionId)
-            || access.scope().is_some_and(|id| id != identity.scope().0)
-            || identity.session().is_none() != identity.is_owner()
+            || access.scope().is_some_and(|id| {
+                if identity.is_owner() {
+                    id != identity.cursor.context.root.0
+                } else {
+                    id != identity.scope().0
+                }
+            })
+            || identity.session().is_none() && !identity.is_owner()
         {
             return Err(ClientError::Authentication);
         }
@@ -373,7 +379,7 @@ impl Client {
     pub(crate) fn bound_session(&self, scope: Option<ScopeId>) -> Result<Session, ClientError> {
         let original = &self.capabilities.identity;
         let scope = scope.unwrap_or(original.scope());
-        if original.session().is_some() && scope != original.scope() {
+        if !original.is_owner() && scope != original.scope() {
             return Err(ClientError::PermissionDenied);
         }
         let context = Context {
