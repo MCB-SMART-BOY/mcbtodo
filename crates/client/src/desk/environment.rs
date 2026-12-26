@@ -184,19 +184,7 @@ impl Desk {
     }
 
     pub fn read_resource(&self, id: Id, revision: Id) -> Result<String> {
-        if !self.is_owner() {
-            // A grant for scope notes is not authority to read arbitrary
-            // resources or older revisions. Retain the shared byte budget.
-            let notes = self.scope_notes()?;
-            return notes
-                .notes
-                .into_iter()
-                .find(|n| n.resource == id && n.revision == revision)
-                .context("文档不可见或版本已变化")?
-                .text
-                .context("文档超过范围笔记的读取上限");
-        }
-        self.sdk_session()?.owner_revision(id, revision)
+        self.sdk_session()?.resource_text(id, revision)
     }
 
     pub fn manage(&mut self, actions: Vec<Action>) -> Result<()> {

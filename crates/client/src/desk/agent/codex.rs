@@ -1,5 +1,5 @@
-//! A single turn on a durable Codex app-server thread. Thread history stays with
-//! Codex. Never retry dispatch or implicitly replace a missing thread.
+//! A single Codex app-server turn. Resource questions require a fresh ephemeral
+//! thread. Never retry dispatch or implicitly replace a missing durable thread.
 mod dynamic;
 use super::native::{APPROVAL_LIMIT, Bridge};
 use anyhow::{Context, Result, bail, ensure};
@@ -45,20 +45,11 @@ pub(super) fn run(
     if let Some(name) = model {
         params["model"] = json!(name);
     }
-    let method = if let Some(id) = session {
-        params["threadId"] = json!(id);
-        params["excludeTurns"] = json!(true);
-        "thread/resume"
-    } else {
-        params["ephemeral"] = json!(false);
-        if io.has_cli() && io.access.tools && !io.personal {
-            params["dynamicTools"] = json!([dynamic::specification()]);
-        }
-        "thread/start"
-    };
-    io.send(json!({"id":2,"method":method,"params":params}))?;
+    let ephemeral = io.ephemeral();
+    let cli = io.has_cli() && io.access.tools && !io.personal;
+    io.send(thread_request(params, session, ephemeral, cli)?)?;
     let response = reply(io, 2, &mut pending)?;
-    let thread = thread_id(&response, io.cwd(), session)?;
+    let thread = thread_id(&response, io.cwd(), session, ephemeral)?;
     ensure!(
         model.is_none_or(|requested| response["model"] == requested),
         "Codex 未确认所选模型，问题尚未发送"
@@ -87,17 +78,43 @@ pub(super) fn run(
     result
 }
 
-fn thread_id<'a>(result: &'a Value, cwd: &str, session: Option<&str>) -> Result<&'a str> {
+fn thread_request(
+    mut params: Value,
+    session: Option<&str>,
+    ephemeral: bool,
+    cli: bool,
+) -> Result<Value> {
+    let method = if let Some(id) = session {
+        ensure!(!ephemeral, "资料问答不能恢复已有 Codex 对话");
+        params["threadId"] = json!(id);
+        params["excludeTurns"] = json!(true);
+        "thread/resume"
+    } else {
+        params["ephemeral"] = json!(ephemeral);
+        if cli {
+            params["dynamicTools"] = json!([dynamic::specification()]);
+        }
+        "thread/start"
+    };
+    Ok(json!({"id":2,"method":method,"params":params}))
+}
+
+fn thread_id<'a>(
+    result: &'a Value,
+    cwd: &str,
+    session: Option<&str>,
+    ephemeral: bool,
+) -> Result<&'a str> {
     let id = string(&result["thread"]["id"])?;
     ensure!(
         session.is_none_or(|previous| id == previous)
-            && result["thread"]["ephemeral"] == false
+            && result["thread"]["ephemeral"] == ephemeral
             && result["cwd"] == cwd
             && result["approvalPolicy"] == "untrusted"
             && result["approvalsReviewer"] == "user"
             && result["sandbox"]["type"] == "readOnly"
             && result["sandbox"]["networkAccess"] == false,
-        "Codex 未确认指定对话、目录或只读审批设置"
+        "Codex 未确认指定对话、临时状态、目录或只读审批设置"
     );
     Ok(id)
 }
@@ -357,16 +374,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resume_does_not_fall_back_to_a_new_or_less_restricted_thread() -> Result<()> {
-        let mut state = json!({
+    fn resource_question_starts_a_fresh_ephemeral_thread_and_cannot_resume() -> Result<()> {
+        let start = thread_request(json!({}), None, true, false)?;
+        assert_eq!(start["method"], "thread/start");
+        assert_eq!(start["params"], json!({"ephemeral":true}));
+        assert!(thread_request(json!({}), Some("saved"), true, false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn durable_threads_keep_start_and_resume_parameters() -> Result<()> {
+        let start = thread_request(json!({}), None, false, true)?;
+        assert_eq!(start["method"], "thread/start");
+        assert_eq!(start["params"]["ephemeral"], false);
+        assert!(start["params"]["dynamicTools"].is_array());
+        let resume = thread_request(json!({}), Some("saved"), false, true)?;
+        assert_eq!(resume["method"], "thread/resume");
+        assert_eq!(
+            resume["params"],
+            json!({"threadId":"saved","excludeTurns":true})
+        );
+        Ok(())
+    }
+
+    fn thread_response() -> Value {
+        json!({
             "thread":{"id":"same","ephemeral":false},"cwd":"/work",
             "approvalPolicy":"untrusted","approvalsReviewer":"user",
             "sandbox":{"type":"readOnly","networkAccess":false}
-        });
-        let resume = |state: &Value| thread_id(state, "/work", Some("same")).map(str::to_owned);
+        })
+    }
+
+    #[test]
+    fn server_must_confirm_the_requested_thread_lifetime() -> Result<()> {
+        let mut state = thread_response();
+        assert_eq!(thread_id(&state, "/work", None, false)?, "same");
+        assert!(thread_id(&state, "/work", None, true).is_err());
+        state["thread"]["ephemeral"] = json!(true);
+        assert_eq!(thread_id(&state, "/work", None, true)?, "same");
+        assert!(thread_id(&state, "/work", None, false).is_err());
+        assert!(thread_id(&state, "/work", Some("same"), false).is_err());
+        state["thread"].as_object_mut().unwrap().remove("ephemeral");
+        assert!(thread_id(&state, "/work", None, true).is_err());
+        assert!(thread_id(&state, "/work", None, false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn resume_does_not_fall_back_to_a_new_or_less_restricted_thread() -> Result<()> {
+        let mut state = thread_response();
+        let resume =
+            |state: &Value| thread_id(state, "/work", Some("same"), false).map(str::to_owned);
         assert_eq!(resume(&state)?, "same");
-        assert!(thread_id(&state, "/work", Some("other")).is_err());
-        assert!(thread_id(&state, "/other", None).is_err());
+        assert!(thread_id(&state, "/work", Some("other"), false).is_err());
+        assert!(thread_id(&state, "/other", None, false).is_err());
         state["sandbox"]["networkAccess"] = json!(true);
         assert!(resume(&state).is_err());
         state["sandbox"]["networkAccess"] = json!(false);

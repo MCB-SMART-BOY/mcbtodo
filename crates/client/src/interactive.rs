@@ -27,14 +27,30 @@ impl Client {
         access: &Access,
         input: &'static str,
     ) -> Result<(Self, Identity)> {
-        let Reply::Capabilities(caps) =
+        let timeout = std::time::Duration::from_secs(if access.is_remote() { 10 } else { 60 });
+        let received = if access.is_remote() {
+            ensure!(
+                socket.as_os_str().is_empty() && root.as_os_str().is_empty(),
+                ClientError::InvalidRequest
+            );
+            mcbtodo_protocol::workspace::request_typed(
+                socket,
+                root,
+                None,
+                access,
+                &Command::Capabilities,
+                timeout,
+            )
+            .map_err(ClientError::exchange)?
+        } else {
             request_as(socket, root, None, access, Command::Capabilities)?
-        else {
+        };
+        let Reply::Capabilities(caps) = received else {
             bail!(ClientError::Incompatible)
         };
         let identity = caps.identity.clone();
         let client = Self::from_capabilities(
-            Endpoint::new(socket, root).with_timeout(std::time::Duration::from_secs(60)),
+            Endpoint::new(socket, root).with_timeout(timeout),
             access.clone(),
             input,
             *caps,

@@ -87,8 +87,16 @@ fn receipt(id: Id, changed: bool) -> Receipt {
     }
 }
 
-fn fixture<F>(
+fn fixture<F>(exchanges: usize, respond: F) -> (tempfile::TempDir, Session, thread::JoinHandle<()>)
+where
+    F: FnMut(Command) -> Option<Reply> + Send + 'static,
+{
+    fixture_as(exchanges, identity(), respond)
+}
+
+fn fixture_as<F>(
     exchanges: usize,
+    principal: Identity,
     mut respond: F,
 ) -> (tempfile::TempDir, Session, thread::JoinHandle<()>)
 where
@@ -111,7 +119,7 @@ where
             assert_eq!(caller.session.unwrap().0, SESSION);
             let reply = match (i, command) {
                 (0, Command::Capabilities) => Some(Reply::Capabilities(Box::new(Capabilities {
-                    identity: identity(),
+                    identity: principal.clone(),
                     workspace: WorkspaceKind::SingleRoot,
                     build: "27.1.5".into(),
                     operations: vec![Capability::Daily, Capability::Board, Capability::Receipt],
@@ -123,7 +131,7 @@ where
                         operation,
                     },
                 ) => match *operation {
-                    Command::Whoami => Some(Reply::Identity(identity())),
+                    Command::Whoami => Some(Reply::Identity(principal.clone())),
                     operation => respond(operation),
                 },
                 _ => panic!("unexpected operation or scope"),
@@ -138,6 +146,89 @@ where
         .session(None)
         .unwrap();
     (dir, session, peer)
+}
+
+#[cfg(feature = "interactive")]
+#[test]
+fn vault_rights_and_effects_are_independent() {
+    use mcbtodo_client::vault::{Ability, Vault};
+    let (_temp, session, peer) = fixture(3, |command| match command {
+        Command::Daily {
+            request,
+            preview: false,
+            ..
+        } => Some(Reply::Receipt(receipt(request.request_id, true))),
+        Command::Receipt { request_id } => Some(Reply::Receipt(receipt(request_id, true))),
+        _ => panic!("unexpected read or retry"),
+    });
+    let source: &dyn Vault = &session;
+    let ops = source.operations().unwrap();
+    assert!(matches!(ops.catalog, Ability::Denied));
+    assert!(matches!(ops.text, Ability::Denied));
+    let Ability::Available(writer) = ops.daily else {
+        panic!("missing writer")
+    };
+    let Ability::Available(recovery) = ops.reconcile else {
+        panic!("missing receipt lookup")
+    };
+    let base = ops.workspace_cursor.as_ref().unwrap();
+    let item: ItemId = ITEM.to_string().parse().unwrap();
+    let work = writer
+        .prepare_daily(base, TimeZone::UTC, vec![DailyAction::Complete(item)])
+        .unwrap();
+    let SubmitOutcome::Acknowledged(ack) = writer.submit(&work) else {
+        panic!("write not confirmed")
+    };
+    assert_eq!(ack.id(), work.id());
+    assert_eq!(recovery.reconcile(&work.pending()).unwrap().id(), work.id());
+    peer.join().unwrap();
+}
+
+#[cfg(feature = "interactive")]
+#[test]
+fn scoped_catalog_only_reopens_the_selected_visible_revision() {
+    use mcbtodo_client::vault::{Ability, Page, Position, Vault};
+    use mcbtodo_domain::workspace::service::{Note, ScopeNotes};
+    let mut reader = identity();
+    reader.rights = [Right::Notes].into_iter().collect();
+    let mut reads = 0;
+    let (_temp, session, peer) = fixture_as(4, reader, move |command| {
+        assert!(matches!(command, Command::ScopeNotes));
+        reads += 1;
+        let note = Note {
+            resource: ITEM,
+            link: Id::from_u128(91),
+            revision: Id::from_u128(if reads == 3 { 93 } else { 92 }),
+            bytes: 5,
+            text: (reads != 2).then(|| "hello".into()),
+        };
+        Some(Reply::ScopeNotes(Box::new(ScopeNotes {
+            scope_revision: 1,
+            cursor: identity().cursor,
+            scope: ROOT,
+            name: "scope".into(),
+            notes: vec![note],
+            omitted: 2,
+            project: None,
+        })))
+    });
+    let ops = session.operations().unwrap();
+    assert!(matches!(ops.daily, Ability::Denied));
+    assert!(matches!(ops.reconcile, Ability::Denied));
+    let Ability::Available(catalog) = ops.catalog else {
+        panic!("missing catalog")
+    };
+    let page = catalog.resources(Page::default()).unwrap();
+    assert!(matches!(page.position, Position::Workspace(ref c) if c.sequence() == 1));
+    assert_eq!(page.omitted, 2);
+    assert!(page.next.is_none());
+    assert_eq!(page.resources.len(), 1);
+    assert!(page.resources[0].read_text().is_err(), "budget lost");
+    assert!(
+        page.resources[0].read_text().is_err(),
+        "new revision substituted"
+    );
+    peer.join().unwrap();
 }
 
 fn prepared(session: &Session) -> mcbtodo_client::PreparedDaily {

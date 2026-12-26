@@ -223,7 +223,14 @@ impl Desk {
             });
         }
         // Claim the attached service before creating any execution records.
-        let lifetime = self.worker_lifetime(WORKER)?;
+        let lifetime = if self.remote_address().is_some() {
+            // A TLS service owns its own lifetime. Verify a worker can still
+            // load this exact route before committing any start records.
+            self.bind_worker_login(&mut Command::new("/proc/self/exe"))?;
+            None
+        } else {
+            self.worker_lifetime(WORKER)?
+        };
         // Reserve before the atomic begin, so even an interruption between
         // commit and spawn is visible. No worker exists on an unknown receipt.
         let mut reserved = Vec::new();
@@ -283,13 +290,27 @@ impl Desk {
         ensure!(data.len() <= 256 * 1024, "任务过大");
         let job: BackgroundJob = serde_json::from_slice(&data)?;
         let paths = WorkspacePaths::discover()?;
-        let mut desk = Self::calendar(
-            &paths,
-            job.root.clone(),
-            job.zone.parse()?,
-            Some(job.date),
-            Some(job.scope),
-        )?;
+        let zone = job.zone.parse()?;
+        let mut desk = if let Some(binding) = job.remote {
+            let login = crate::desk::RemoteLogin::from_env()?.context("需要原远程凭证")?;
+            let (_, root, epoch, _) = login.destination();
+            ensure!(
+                job.root.as_os_str().is_empty()
+                    && login.access.remote_binding() == Some(binding)
+                    && (root, epoch) == (job.vault, job.epoch)
+                    && job.session == login.session_id(),
+                "远程凭证或工作区已变化"
+            );
+            Self::calendar_remote(&paths, &login, zone, Some(job.date), Some(job.scope))?
+        } else {
+            Self::calendar(
+                &paths,
+                job.root.clone(),
+                zone,
+                Some(job.date),
+                Some(job.scope),
+            )?
+        };
         desk.verify_member_launch()?;
         job.active(&desk)?;
         let path = job.lock_path(&desk)?;

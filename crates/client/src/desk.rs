@@ -18,6 +18,14 @@ use mcbtodo_protocol::workspace::Access;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+fn workbench_socket(paths: &WorkspacePaths, access: &Access) -> PathBuf {
+    if access.is_remote() {
+        PathBuf::new()
+    } else {
+        paths.socket_path()
+    }
+}
+
 mod access;
 pub use access::{AgentAccess, AgentCapability};
 mod grants;
@@ -32,6 +40,8 @@ pub use mcbtodo_domain::workspace::{
     AgentDelivery, Assignment, Execution, Performer, Run, RunStatus, RunUpdate,
 };
 mod agent;
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
+pub use agent::ResourceTurn;
 #[cfg(all(target_os = "linux", feature = "native-agent", feature = "host"))]
 pub use agent::background::{BackgroundJob, BackgroundState};
 pub use agent::{AgentApproval, AgentProgram, ModelService, QuestionProgress, VaultSkill};
@@ -48,6 +58,11 @@ pub use environment::Environment;
     feature = "host"
 ))]
 mod startup;
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    feature = "host"
+))]
+pub use startup::RemoteLogin;
 #[cfg(all(
     any(target_os = "linux", target_os = "macos", windows),
     feature = "host"
@@ -330,9 +345,9 @@ impl Desk {
             paths.home_dir().is_absolute(),
             crate::ClientError::InvalidRequest
         );
-        let socket = paths.socket_path();
         let input = frontend.input();
         let (root, access) = target.into_parts(input);
+        let socket = workbench_socket(paths, &access);
         let connection = crate::Client::open_workbench(&socket, &root, &access, input)?;
         let desk = Self::load_projection(paths, zone, date, scope, frontend, access, connection)?;
         #[cfg(target_os = "linux")]
@@ -359,7 +374,7 @@ impl Desk {
         access: Access,
         (sdk, info): (crate::Client, Identity),
     ) -> Result<Self> {
-        let socket = paths.socket_path();
+        let socket = workbench_socket(paths, &access);
         let root = sdk.root_path().to_owned();
         let scope = scope.unwrap_or(info.scope);
         let binding = sdk.bound_session(Some(crate::ScopeId(scope)))?;
@@ -389,6 +404,10 @@ impl Desk {
     }
     pub fn user_id(&self) -> Id {
         self.user.as_ref().map_or(Id::nil(), |user| user.id)
+    }
+    /// The connected address, if this window is bound to a TLS service.
+    pub fn remote_address(&self) -> Option<std::net::SocketAddr> {
+        self.access.remote_target().map(|(address, _, _)| address)
     }
     /// Distinguish independent credentials belonging to the same user.
     pub fn session_id(&self) -> Option<Id> {
@@ -426,6 +445,12 @@ impl Desk {
         }
         Ok(())
     }
+    /// Browse the current scope through the common resource interface.
+    /// Reuse the window's checked session, never open a local fallback.
+    pub fn resource_vault(&self) -> Result<impl crate::vault::Vault + Send + Sync + use<>> {
+        self.sdk_session()
+    }
+
     fn sdk_session(&self) -> Result<crate::Session> {
         let session = self
             .sdk

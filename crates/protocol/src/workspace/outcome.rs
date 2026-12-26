@@ -87,6 +87,8 @@ fn inner(command: &Command) -> &Command {
     }
 }
 
+/// The wire correlation key also covers previews and receipt lookups. Its
+/// presence alone cannot indicate a write.
 pub fn request_id(command: &Command) -> Option<Id> {
     match inner(command) {
         Command::Work(req) | Command::Apply(req) | Command::Daily { request: req, .. } => {
@@ -159,37 +161,88 @@ impl ExchangeError {
             }
             Self::Unknown(error) => error,
         };
-        use mcbtodo_domain::{planning::PlanRequest, workspace::access::Admin};
-        match inner(command) {
-            Command::Receipt { .. }
-            | Command::Daily { preview: true, .. }
-            | Command::Admin(
-                Admin::ScopeAccess
-                | Admin::Roster { .. }
-                | Admin::Users
-                | Admin::Sessions
-                | Admin::Grants
-                | Admin::Audit { .. },
-            ) => error,
-            Command::Plan { request, .. }
-                if !matches!(
-                    request,
-                    PlanRequest::Show { .. } | PlanRequest::List | PlanRequest::Workbench { .. }
-                ) =>
-            {
-                ProtocolError::OutcomeUnknown(format!(
-                    "{error}. Check plan list and show before retrying"
-                ))
-            }
-            Command::Admin(_) | Command::AdminAt { .. } => ProtocolError::OutcomeUnknown(format!(
+        use mcbtodo_domain::workspace::service::OperationEffect;
+        match command.policy().effect {
+            OperationEffect::ReadOnly => error,
+            OperationEffect::Receipt(id) => ProtocolError::OutcomeUnknown(format!(
+                "{error}. Check receipt {id} or retry the identical request"
+            )),
+            OperationEffect::Plan => ProtocolError::OutcomeUnknown(format!(
+                "{error}. Check plan list and show before retrying"
+            )),
+            OperationEffect::Administration => ProtocolError::OutcomeUnknown(format!(
                 "{error}. Inspect grants, users or audit before retrying"
             )),
-            _ => match request_id(command) {
-                Some(id) => ProtocolError::OutcomeUnknown(format!(
-                    "{error}. Check receipt {id} or retry the identical request"
-                )),
-                None => error,
-            },
         }
     }
+}
+
+#[test]
+fn scoped_recovery_distinguishes_receipts_plans_and_administration() {
+    use mcbtodo_domain::{
+        planning::PlanRequest,
+        workspace::{Request, access::Admin},
+    };
+
+    let base = Cursor {
+        root: Id::new_v4(),
+        epoch: Id::new_v4(),
+        seq: 1,
+        digest: "test".into(),
+    };
+    let id = Id::new_v4();
+    let lost = |operation| {
+        let command = Command::Scoped {
+            scope: base.root,
+            operation: Box::new(operation),
+        };
+        ExchangeError::Unknown(ProtocolError::Workspace("lost".into()))
+            .into_protocol_error(&command)
+    };
+    let plan = |request| Command::Plan {
+        timezone: "UTC".into(),
+        request,
+    };
+    for read in [
+        Command::Receipt { request_id: id },
+        plan(PlanRequest::Show { id }),
+        Command::Admin(Admin::Roster { team: id }),
+    ] {
+        assert!(matches!(lost(read), ProtocolError::Workspace(_)));
+    }
+    let write = Command::Apply(Request {
+        request_id: id,
+        base: base.clone(),
+        actions: vec![],
+    });
+    let advice = |operation| {
+        let ProtocolError::OutcomeUnknown(message) = lost(operation) else {
+            panic!("expected reconciliation advice");
+        };
+        message
+    };
+    assert!(advice(write.clone()).contains(&format!("Check receipt {id}")));
+    let publish = plan(PlanRequest::Apply {
+        id,
+        proof: String::new(),
+    });
+    assert!(advice(publish).contains("Check plan list and show"));
+    for operation in [Admin::Revoke { id }, Admin::Users] {
+        let edit = Command::AdminAt {
+            base: base.clone(),
+            operation,
+        };
+        assert!(advice(edit).contains("Inspect grants, users or audit"));
+    }
+    let rejected = Failure::rejected(FailureCode::PermissionDenied, Some(id), "denied");
+    let result = validate(&write, None, Err(rejected)).unwrap_err();
+    assert!(matches!(
+        result.into_protocol_error(&write),
+        ProtocolError::Workspace(_)
+    ));
+    assert!(matches!(
+        ExchangeError::NotSent(ProtocolError::Workspace("offline".into()))
+            .into_protocol_error(&write),
+        ProtocolError::Workspace(_)
+    ));
 }

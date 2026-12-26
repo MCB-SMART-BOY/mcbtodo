@@ -105,6 +105,101 @@ impl Drop for SessionService {
     }
 }
 
+/// One reviewed TLS ticket. A later file replacement cannot change a live
+/// window's route, identity or trust anchor. Never serialize its contents.
+#[derive(Clone)]
+pub struct RemoteLogin {
+    pub(super) access: Access,
+    #[cfg(target_os = "linux")]
+    ticket: PathBuf,
+}
+
+impl RemoteLogin {
+    /// Select an explicit remote credential without changing process-wide
+    /// settings. Local credentials and owner cookies cannot select a server.
+    pub fn from_file(path: &std::path::Path) -> Result<Self> {
+        Self::read(path)?.context("请选择远程会话文件。本地成员文件仅能在本地工作区使用。")
+    }
+
+    /// Inspect MCB_SESSION before any default workspace discovery. An
+    /// unreadable credential is a hard failure, never an owner fallback.
+    pub fn from_env() -> Result<Option<Self>> {
+        match std::env::var_os("MCB_SESSION") {
+            Some(path) => Self::read(std::path::Path::new(&path)),
+            None => Ok(None),
+        }
+    }
+
+    fn read(path: &std::path::Path) -> Result<Option<Self>> {
+        let ticket = std::path::absolute(path)?;
+        let access = Access::from_file(&ticket, Frontend::Desktop.input())
+            .map_err(|_| anyhow::anyhow!("无法读取成员会话，请核对文件格式及私有权限。"))?;
+        Ok(access.is_remote().then_some(Self {
+            access,
+            #[cfg(target_os = "linux")]
+            ticket,
+        }))
+    }
+
+    /// Public identifier for matching the login with a reviewed session.
+    pub fn session_id(&self) -> Option<Id> {
+        self.access.session_id()
+    }
+
+    /// Server, workspace, epoch and home scope declared by the file. The
+    /// peer is authenticated only when opening the calendar.
+    pub fn destination(&self) -> (std::net::SocketAddr, Id, Id, Id) {
+        let (address, root, epoch) = self.access.remote_target().expect("remote login");
+        (
+            address,
+            root,
+            epoch,
+            self.access.scope().expect("remote scope"),
+        )
+    }
+}
+
+impl Desk {
+    /// Read a calendar over the ticket's authenticated channel. Never
+    /// discover, initialize, start, upgrade or select a local workspace.
+    pub fn calendar_remote(
+        paths: &WorkspacePaths,
+        login: &RemoteLogin,
+        zone: Tz,
+        date: Option<NaiveDate>,
+        scope: Option<Id>,
+    ) -> Result<Self> {
+        ensure!(
+            paths.home_dir().is_absolute(),
+            crate::ClientError::InvalidRequest
+        );
+        let (_, root, epoch, home) = login.destination();
+        let access = login.access.clone();
+        let frontend = Frontend::Desktop;
+        let connection = crate::Client::open_workbench(
+            std::path::Path::new(""),
+            std::path::Path::new(""),
+            &access,
+            frontend.input(),
+        )?;
+        let identity = &connection.1;
+        ensure!(
+            identity.session.is_some()
+                && (identity.cursor.root, identity.cursor.epoch, identity.scope)
+                    == (root, epoch, home),
+            crate::ClientError::ContextMismatch
+        );
+        let desk = Self::load_projection(paths, zone, date, scope, frontend, access, connection)?;
+        #[cfg(target_os = "linux")]
+        let desk = {
+            let mut desk = desk;
+            desk.login.ticket = Some(login.ticket.clone());
+            desk
+        };
+        Ok(desk)
+    }
+}
+
 fn absent(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref::<ProtocolError>(),
         Some(ProtocolError::Io(e)) if e.kind() == io::ErrorKind::NotConnected)
@@ -116,7 +211,7 @@ impl Desk {
     /// silently accepts a restored generation. Never replay a write.
     pub fn reconnect(&mut self) -> Result<bool> {
         match self.refresh() {
-            Err(e) if absent(&e) && self.access.scope().is_none() => {}
+            Err(e) if absent(&e) && !self.access.is_remote() && self.access.scope().is_none() => {}
             other => return other,
         }
         let paths = self.paths.as_ref().context("no interactive workspace")?;

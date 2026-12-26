@@ -189,15 +189,40 @@ impl Desk {
     /// Capture a pending thought in this scope. Add and mark-inbox are one
     /// daily request, so a failed capture cannot leave an ordinary work item.
     pub fn capture_inbox(&mut self, scope: Id, seen: &Cursor, title: &str) -> Result<()> {
+        self.capture_inbox_checked(scope, seen, title, |_, _| Ok(()))
+    }
+
+    /// Reserve the exact item and receipt lookup in a separate personal ledger.
+    /// A failed reservation aborts before dispatch. As with capture_inbox,
+    /// success can leave an uncertain write: inspect pending_write and only
+    /// reconcile the original token. The reservation cannot alter the request.
+    pub fn capture_inbox_checked(
+        &mut self,
+        scope: Id,
+        seen: &Cursor,
+        title: &str,
+        reserve: impl FnOnce(Id, Pending) -> Result<()>,
+    ) -> Result<()> {
         let title = title.trim();
         crate::daily::validate_title(title)?;
         let id = Id::new_v4();
-        self.change_inbox(scope, seen, id, Some(title))
+        self.change_inbox(scope, seen, id, Some(title), |token| reserve(id, token))
+    }
+
+    /// Read only. A missing or mismatched receipt must not be treated as a
+    /// failed creation or as permission to retry it.
+    pub fn reconcile_inbox(&self, token: &Pending, work: Id) -> Result<()> {
+        let receipt = self.sdk_session()?.reconcile(token)?;
+        ensure!(
+            receipt.commit().is_some() && receipt.created() == [crate::ItemId(work)],
+            ClientError::InvalidResponse
+        );
+        Ok(())
     }
 
     /// File the existing item in place without assigning a time.
     pub fn file_inbox(&mut self, scope: Id, seen: &Cursor, id: Id) -> Result<()> {
-        self.change_inbox(scope, seen, id, None)?;
+        self.change_inbox(scope, seen, id, None, |_| Ok(()))?;
         self.focus_filed_work(id);
         Ok(())
     }
@@ -263,6 +288,7 @@ impl Desk {
         seen: &Cursor,
         id: Id,
         title: Option<&str>,
+        reserve: impl FnOnce(Pending) -> Result<()>,
     ) -> Result<()> {
         self.check_inbox(scope, seen)?;
         let mut actions = Vec::with_capacity(2);
@@ -279,7 +305,7 @@ impl Desk {
             present: title.is_some(),
         });
         let timezone = self.zone.name().into();
-        self.submit_scoped(seen, |request_id| Command::Daily {
+        self.submit_scoped_checked(seen, reserve, |request_id| Command::Daily {
             request: Request {
                 request_id,
                 base: seen.clone(),
@@ -307,6 +333,16 @@ impl Desk {
     }
 
     fn submit_scoped(&mut self, base: &Cursor, command: impl FnOnce(Id) -> Command) -> Result<()> {
+        self.submit_scoped_checked(base, |_| Ok(()), command)
+    }
+
+    fn submit_scoped_checked(
+        &mut self,
+        base: &Cursor,
+        reserve: impl FnOnce(Pending) -> Result<()>,
+        command: impl FnOnce(Id) -> Command,
+    ) -> Result<()> {
+        self.check_write_ready()?;
         let session = self.sdk_session()?;
         let request_id = Id::new_v4();
         let pending = Pending {
@@ -315,6 +351,7 @@ impl Desk {
             context: session.context,
         };
         let command = command(request_id);
+        reserve(pending)?;
         self.dispatch_write(pending, None, || {
             session.send_write(base, pending, command, None)
         })

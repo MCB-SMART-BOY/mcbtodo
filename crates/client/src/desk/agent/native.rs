@@ -181,14 +181,27 @@ fn work_namespace(namespace: Id, trust: Option<Id>) -> Id {
     })
 }
 
+pub(super) enum Dispatch<'a> {
+    Conversation,
+    #[cfg(feature = "host")]
+    Background(&'a super::background::BackgroundJob),
+    Resource(&'a super::ResourceTurn<'a>),
+}
+
 pub(super) fn run(
     desk: &Desk,
     adapter: &Adapter,
     payload: &[u8],
     focus: bool,
     access: AgentAccess,
-    task: Option<&super::background::BackgroundJob>,
+    dispatch: Dispatch<'_>,
 ) -> Result<(Response, Vec<Tool>)> {
+    let (task, resource): (Option<&super::background::BackgroundJob>, _) = match dispatch {
+        Dispatch::Conversation => (None, None),
+        #[cfg(feature = "host")]
+        Dispatch::Background(job) => (Some(job), None),
+        Dispatch::Resource(turn) => (None, Some(turn)),
+    };
     let profile = &adapter.profile;
     let name = &adapter.name;
     let (label, personal) = adapter
@@ -224,7 +237,7 @@ pub(super) fn run(
             &serde_json::to_vec(&adapter.skills)?,
         )
     };
-    let trusted = if task.is_some() {
+    let trusted = if task.is_some() || resource.is_some() {
         None
     } else {
         desk.trusted_agent_root(access)?
@@ -253,10 +266,17 @@ pub(super) fn run(
         ))?,
     );
     paths.prepare_state()?;
-    let base = paths.state_dir().join(format!("agent-{key}"));
+    // A resource question cannot resume a chat or leave a resumable thread.
+    let scratch = resource.map(|_| tempfile::tempdir()).transpose()?;
+    let base = match &scratch {
+        Some(dir) => dir.path().join("agent"),
+        None => paths.state_dir().join(format!("agent-{key}")),
+    };
     launch::private(&base)?;
     let path = paths.state_dir().join(format!("thread-{key}.json"));
-    let session: Option<String> = if task.is_some() {
+    let session: Option<String> = if resource.is_some() {
+        None
+    } else if task.is_some() {
         ensure!(!path.try_exists()?, "后台任务已有会话，禁止自动重发");
         None
     } else if path.try_exists()? {
@@ -314,6 +334,7 @@ pub(super) fn run(
         buf: vec![],
         remaining: WIRE_LIMIT,
         task,
+        resource,
         deadline: Instant::now()
             + if task.is_some() {
                 Duration::from_secs(6 * 3600)
@@ -365,6 +386,7 @@ pub(super) struct Bridge<'a> {
     buf: Vec<u8>,
     remaining: usize,
     task: Option<&'a super::background::BackgroundJob>,
+    resource: Option<&'a super::ResourceTurn<'a>>,
     deadline: Instant,
     checked: Instant,
     text: String,
@@ -376,6 +398,9 @@ pub(super) struct Bridge<'a> {
 }
 
 impl Bridge<'_> {
+    pub(super) fn ephemeral(&self) -> bool {
+        self.resource.is_some()
+    }
     pub(super) fn cwd(&self) -> &str {
         "/work"
     }
@@ -424,6 +449,9 @@ impl Bridge<'_> {
                     .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
             "无效会话编号"
         );
+        if self.resource.is_some() {
+            return Ok(());
+        }
         self.paths
             .write_state_file(&self.path, &serde_json::to_vec(id)?)
     }
@@ -435,6 +463,9 @@ impl Bridge<'_> {
             Some("session/prompt" | "turn/start")
         );
         if prompt {
+            if let Some(turn) = self.resource {
+                turn.recheck()?;
+            }
             self.desk.verify_dispatch()?;
             if let Some(adapter) = &self.desk.agent {
                 self.desk.check_skills(&adapter.skills)?;
@@ -518,6 +549,9 @@ impl Bridge<'_> {
         Ok(())
     }
     fn publish(&self) {
+        if self.resource.is_some() {
+            return;
+        }
         let text = if self.focus && self.text.trim_start().starts_with(['{', '`']) {
             "正在整理建议…"
         } else {

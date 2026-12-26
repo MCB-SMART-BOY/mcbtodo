@@ -5,8 +5,8 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-This local candidate pairs SDK 0.12.0-rc.1 and Desktop 0.12.0-rc.1
-with core 0.11.0-rc.1. Check `SDK_VERSION` and `WORKSPACE_IPC` against
+This local candidate pairs SDK 0.12.0-rc.2 and Desktop 0.12.0-rc.2
+with core 0.11.0-rc.2. Check `SDK_VERSION` and `WORKSPACE_IPC` against
 `mcbtodo --build-info` before opening any data. IPC 10 rejects IPC 9 and 5.
 Test on a private copy. A pre-upgrade backup is required for rollback after
 writing multiple segments, revision-bound plans or delivery receipts.
@@ -32,7 +32,7 @@ Adjust the path relative to the consumer's manifest.
 
 ```toml
 [dependencies]
-mcbtodo-client = { path = "../crates/client", version = "=0.12.0-rc.1" }
+mcbtodo-client = { path = "../crates/client", version = "=0.12.0-rc.2" }
 ```
 
 On Linux, run the matching `mcbtodo serve` on an initialized test workspace.
@@ -165,6 +165,10 @@ without replacing a concurrent author's update.
   fall back to local execution. The service projects sessions into public
   `SessionInfo` records before returning snapshots or change pages. Neither
   response contains a `verifier` field.
+* In this source checkout, `interactive` also exposes `vault::Vault` for
+  operation discovery on a bound `Session`. `msgvault` adds Linux loopback
+  email access with a delegated token. These additions require the local
+  checkout until a new SDK is published.
 * `native-agent` enables optional Linux model adapters. Other systems retain
   local conversations and reject native program dispatch.
 * `markdown` adds the Linux Markdown service client, workflow runtime and calendar
@@ -201,6 +205,38 @@ confirmation before calling `Prepared::connect`. Keep the original workspace off
 Ordinary grants and sessions need to be issued again. Use `Desk::edit_team_at`
 to apply a roster change against the reviewed access snapshot. Refresh and review
 again on conflict. A team change never transfers current assignments.
+
+## Selecting a resource from a Vault
+
+Call `source.operations()` on a `&dyn vault::Vault` for the current grant.
+Catalog, text, daily edits and reconciliation have independent availability.
+`Denied` means the caller lacks a grant. `Unsupported` means the provider
+has no such operation. Propagate discovery failures and discard previously
+visible content on access loss. Operations always check access again.
+
+For native edits use an explicitly selected `workspace_cursor` as the initial
+base. Keep the prepared request through preview, confirmation and recovery.
+Daily publication can be unavailable while receipt lookup remains possible.
+Catalog pages carry a workspace position or a live observation. Check
+`omitted` and `next` and keep the selected resource with its original source.
+
+On Linux use `vault::msgvault::MsgVault::connect` with a loopback socket address,
+a delegated token from a trusted caller, and the source type and identifier.
+The caller must trust the local listener. Never pass an owner key. The adapter
+only issues GET requests, disables proxies and redirects, and limits each
+response to 8 MiB and each request to ten seconds. Each mount selects one source.
+Browsing email uses `search.read` and opening text requires `message.read`.
+A row with no source message identifier cannot be reopened safely. There is
+no common snapshot across HTTP requests. Discard live selections when switching
+sources or reconnecting. Avoid saving provider-local keys as lasting links.
+
+With `native-agent`, present the actual text and destination from
+`desk.review_for_agent(&resource)` before seeking approval. Drop the review
+to cancel. Only an explicit `ask` sends the text. The response is transient
+and the provider may retain input. Native documents must match the current
+session, cursor and home scope. The workbench does not enable tools, attach
+the focused task, or publish a plan for this operation. The encoded question
+and material together must fit within 64 KiB.
 
 The standalone consumer in `examples/sdk-daily` uses only the default SDK.
 Run `cargo xtask smoke sdk` from the source checkout to exercise it against

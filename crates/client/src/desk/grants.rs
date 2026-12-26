@@ -586,7 +586,10 @@ mod member_windows {
                 let path = self.login.ticket.as_ref().context("缺少成员登录文件")?;
                 let access = Access::from_file(path, "sdk")?;
                 ensure!(
-                    access.session_id() == Some(id) && access.scope() == Some(self.scope),
+                    access.session_id() == Some(id)
+                        && access.scope() == Some(self.scope)
+                        && access.remote_target() == self.access.remote_target()
+                        && access.remote_binding() == self.access.remote_binding(),
                     "成员凭证已更换，请重新登录"
                 );
                 command.env("MCB_SESSION", path).env(
@@ -682,6 +685,10 @@ mod member_windows {
             // file is a hard error even in a window with owner credentials.
             let access = super::super::Access::from_file(ticket_path, "sdk")
                 .map_err(|_| anyhow::anyhow!("请选择有效的私有成员凭证文件（仅本人可读写）"))?;
+            ensure!(
+                !access.is_remote() && !self.access.is_remote(),
+                "请在独立的远程工作区窗口中打开远程会话。"
+            );
             let (sdk, identity) =
                 crate::Client::open_workbench(&self.socket, &self.root, &access, "sdk")
                     .map_err(|_| anyhow::anyhow!("凭证不可用，请核对当前库、会话和服务连接"))?;

@@ -6,6 +6,7 @@ use rustls::{
     ClientConfig, ClientConnection, RootCertStore, StreamOwned,
     pki_types::{CertificateDer, ServerName, pem::PemObject},
 };
+use sha2::{Digest, Sha256};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream},
@@ -18,7 +19,8 @@ use std::{
 
 #[derive(Clone)]
 pub(super) struct Server {
-    address: SocketAddr,
+    pub(super) address: SocketAddr,
+    pub(super) issuer: [u8; 32],
     config: Arc<ClientConfig>,
 }
 
@@ -46,6 +48,7 @@ impl Server {
         if certs.next().is_some() {
             return Err(invalid());
         }
+        let issuer = Sha256::digest(ca.as_ref()).into();
         roots.add(ca).map_err(|_| invalid())?;
         let config = ClientConfig::builder_with_provider(Arc::new(
             rustls::crypto::aws_lc_rs::default_provider(),
@@ -56,6 +59,7 @@ impl Server {
         .with_no_client_auth();
         Ok(Self {
             address,
+            issuer,
             config: Arc::new(config),
         })
     }

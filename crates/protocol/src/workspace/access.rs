@@ -121,6 +121,20 @@ impl Access {
         self.server.is_some()
     }
 
+    /// Public routing metadata only. The session secret and trust anchor
+    /// never leave the transport through this API.
+    pub fn remote_target(&self) -> Option<(SocketAddr, Id, Id)> {
+        let (root, epoch) = self.target()?;
+        Some((self.server.as_ref()?.address, root, epoch))
+    }
+
+    /// Recheck both the destination and the pinned issuer before a child
+    /// process opens a new TLS connection from its copy of the file.
+    pub fn remote_binding(&self) -> Option<(SocketAddr, [u8; 32])> {
+        let server = self.server.as_ref()?;
+        Some((server.address, server.issuer))
+    }
+
     pub(super) fn target(&self) -> Option<(Id, Id)> {
         self.ticket.as_ref().map(|t| (t.root, t.epoch))
     }

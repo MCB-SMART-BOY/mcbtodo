@@ -56,6 +56,54 @@ fn capabilities_authenticate_without_conferring_a_right() -> Result<()> {
 }
 
 #[test]
+fn a_read_grant_cannot_preview_writes_or_open_management_operations() -> Result<()> {
+    let (_dir, mut app) = setup(8)?;
+    let (id, session) = user(&mut app, "reader")?;
+    grant(&mut app, id, &[Right::Read])?;
+    let req = request(&app, vec![Action::Done { items: vec![A] }]);
+    let scoped = |operation| Command::Scoped {
+        scope: req.base.root,
+        operation: Box::new(operation),
+    };
+    let preview = Command::Daily {
+        request: req.clone(),
+        timezone: "UTC".into(),
+        preview: true,
+        confirm: None,
+    };
+    for denied in [
+        preview.clone(),
+        scoped(preview.clone()),
+        Command::Apply(req.clone()),
+        scoped(Command::Apply(req.clone())),
+        Command::Admin(Admin::Users),
+        Command::Show,
+        Command::Manage {
+            request_id: req.request_id,
+            base: req.base.clone(),
+            edit: Management::Batch(vec![]),
+        },
+    ] {
+        rejected(
+            app.handle_as(named(session), denied),
+            FailureCode::PermissionDenied,
+        );
+    }
+    rejected(
+        app.handle(scoped(Command::Show)),
+        FailureCode::PermissionDenied,
+    );
+    rejected(
+        app.handle(scoped(scoped(Command::Whoami))),
+        FailureCode::InvalidRequest,
+    );
+    assert!(matches!(app.handle(scoped(preview))?, Reply::Review(_)));
+    assert_eq!(*app.workspace.head(), req.base);
+    assert!(app.workspace.receipt(req.request_id)?.is_none());
+    Ok(())
+}
+
+#[test]
 fn invalid_requests_are_rejected_before_admission() -> Result<()> {
     let (_dir, mut app) = setup(8)?;
     let head = app.workspace.head().clone();

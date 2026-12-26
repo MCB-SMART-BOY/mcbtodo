@@ -748,6 +748,9 @@ fn inbox_capture_is_atomic_and_recovery_only_checks_the_original_receipt() -> Re
              Action::Inbox { id: captured, present: true }]
             if id == captured && title == "现场笔记" && requires.is_empty()
         ));
+        let Action::Add { id: work, .. } = request.actions[0] else {
+            unreachable!()
+        };
         drop(stream);
         let (mut stream, _, operation) = check()?;
         assert_eq!(
@@ -762,17 +765,44 @@ fn inbox_capture_is_atomic_and_recovery_only_checks_the_original_receipt() -> Re
         receipt.completed.clear();
         receipt.unlocked.clear();
         receipt.events.clear();
-        write_result(&mut stream, Ok(Reply::Receipt(receipt)))?;
+        receipt.created.push(work);
+        write_result(&mut stream, Ok(Reply::Receipt(receipt.clone())))?;
+        for _ in 0..2 {
+            let (mut stream, _, operation) = check()?;
+            assert_eq!(
+                operation,
+                Command::Receipt {
+                    request_id: request.request_id
+                }
+            );
+            write_result(&mut stream, Ok(Reply::Receipt(receipt.clone())))?;
+        }
         refreshed(check()?)
     });
     let mut window = desk(&paths)?;
     assert!(window.capture_inbox(ROOT, &cursor(1), "  ").is_err());
     assert!(window.capture_inbox(A, &cursor(1), "wrong scope").is_err());
-    window.capture_inbox(ROOT, &cursor(1), " 现场笔记 ")?;
+    assert!(
+        window
+            .capture_inbox_checked(ROOT, &cursor(1), "must not send", |_, _| anyhow::bail!(
+                "private ledger failed"
+            ))
+            .is_err()
+    );
+    assert_eq!(window.write_status(), WriteStatus::Ready);
+    let mut record = None;
+    window.capture_inbox_checked(ROOT, &cursor(1), " 现场笔记 ", |id, token| {
+        record = Some((id, token));
+        Ok(())
+    })?;
+    let (work, token) = record.unwrap();
     let pending = window.pending_write().unwrap();
     assert!(window.capture_inbox(ROOT, &cursor(1), "again").is_err());
     let mut reopened = desk(&paths)?;
     assert_eq!(reopened.pending_write(), Some(pending));
+    assert_eq!(token, pending);
+    assert!(reopened.reconcile_inbox(&token, A).is_err());
+    reopened.reconcile_inbox(&token, work)?;
     assert!(reopened.poll_workspace()?);
     assert_eq!(reopened.last_acknowledged_write(), Some(pending.id()));
     peer.join().unwrap()?;
