@@ -130,8 +130,25 @@ pub(crate) fn export_with(db: &Workspace, out: &Path, note: Option<&[u8]>) -> Re
     let backup = dir.path().join("backup");
     let snapshot = db.backup(&backup)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    let check = dir.path().join("extracted");
+    let sha = pack(&backup, file.as_file_mut(), note, &check)?;
+    let restored = Workspace::restore(&check, &dir.path().join("verified"))?;
+    ensure!(snapshot == restored.snapshot, "backup verification failed");
+    file.as_file().sync_all()?;
+    file.persist(out)?;
+    Ok(sha)
+}
+
+/// Reopen the exact bytes destined for the document picker. The caller
+/// checks restoration of the extracted workspace before publishing the file.
+pub(crate) fn pack(
+    backup: &Path,
+    file: &mut File,
+    note: Option<&[u8]>,
+    check: &Path,
+) -> Result<String> {
     {
-        let mut tar = tar::Builder::new(file.as_file_mut());
+        let mut tar = tar::Builder::new(&mut *file);
         tar.follow_symlinks(false);
         if let Some(bytes) = note {
             ensure!(bytes.len() as u64 <= MAX_RECORD, "handoff too large");
@@ -141,16 +158,11 @@ pub(crate) fn export_with(db: &Workspace, out: &Path, note: Option<&[u8]>) -> Re
             header.set_cksum();
             tar.append_data(&mut header, HANDOFF, bytes)?;
         }
-        tar.append_dir_all("", &backup)?;
+        tar.append_dir_all("", backup)?;
         tar.finish()?;
     }
-    let check = dir.path().join("extracted");
-    fs::DirBuilder::new().mode(0o700).create(&check)?;
-    let (sha, read_back) = unpack(file.as_file_mut(), &check)?;
+    fs::DirBuilder::new().mode(0o700).create(check)?;
+    let (sha, read_back) = unpack(file, check)?;
     ensure!(read_back.as_deref() == note, "handoff verification failed");
-    let restored = Workspace::restore(&check, &dir.path().join("verified"))?;
-    ensure!(snapshot == restored.snapshot, "backup verification failed");
-    file.as_file().sync_all()?;
-    file.persist(out)?;
     Ok(sha)
 }

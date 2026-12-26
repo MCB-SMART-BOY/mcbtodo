@@ -88,6 +88,8 @@ fn verify() -> Result<()> {
         "--no-default-features",
         "--test",
         "handoff",
+        "--test",
+        "gpui_backup",
     ]))
 }
 

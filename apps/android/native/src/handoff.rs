@@ -20,6 +20,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod backup;
+use backup::Trace;
+pub use backup::export_gpui;
+
 const RECORD_LIMIT: u64 = 8 * 1024 * 1024;
 const JOURNAL: &str = "android-handoff.json";
 const INPUT: &str = "workspace.in.tar";
@@ -56,6 +60,7 @@ enum Package {
     Native,
     Preview,
     Lab,
+    Gpui,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -73,6 +78,10 @@ struct Source {
     selection: Option<Selection>,
     cursor: Cursor,
     decisions: Decisions,
+    // Flat, read-only provenance. Never feed archived decisions back into
+    // the active request ledger. Preserve the checksum of earlier formats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<Trace>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,9 +114,16 @@ impl Envelope {
                 && self.sha256 == self.checksum()?,
             "invalid handoff metadata"
         );
+        self.source.validate_history()?;
+        if self.source.package == Package::Gpui {
+            ensure!(
+                self.snapshot == self.source.cursor,
+                "different backup generation"
+            );
+        }
         match (self.source.package, &self.source.selection) {
             (Package::Preview, Some(selected)) => selected.validate()?,
-            (Package::Lab, None) => {
+            (Package::Lab | Package::Gpui, None) => {
                 let d = &self.source.decisions;
                 ensure!(
                     d.pending.is_none() && d.retired.is_none() && d.acknowledged.is_none(),
@@ -161,6 +177,7 @@ fn export(
         source: Source {
             package,
             selection: selected,
+            history: vec![],
             cursor,
             decisions,
         },
@@ -248,23 +265,30 @@ fn confirmation(root: &Path) -> Result<String> {
     Ok(digest(&fs::read(seal)?))
 }
 
-impl Record {
-    fn view(&self) -> Value {
-        let from = &self.source.cursor;
-        let label = match self.source.package {
+impl Package {
+    fn label(self) -> &'static str {
+        match self {
             Package::Native => "本机旧版",
             Package::Preview => "原生测试版 .preview",
             Package::Lab => "实验版 .desktop.lab",
-        };
+            Package::Gpui => "正式版备份",
+        }
+    }
+}
+
+impl Record {
+    fn view(&self) -> Value {
+        let from = &self.source.cursor;
+        let label = self.source.package.label();
         let mut message = format!(
-            "{label}\n工作区 {}\n原世代 {} · 版本 {}\n新世代 {}\n共 {} 项工作。\n\n{}",
-            from.root,
-            from.epoch,
-            from.seq,
-            self.target.epoch,
-            self.count,
-            self.receipt.description()
+            "{label}\n工作区 {}\n原世代 {} · 版本 {}\n新世代 {}\n共 {} 项工作。\n\n",
+            from.root, from.epoch, from.seq, self.target.epoch, self.count
         );
+        if self.source.package == Package::Gpui {
+            message.push_str(&self.source.history_description());
+        } else {
+            message.push_str(&self.receipt.description());
+        }
         if let Some(change) = &self.source.decisions.pending {
             message.push_str(&format!("\n原请求（保留原文，不会重发）\n{change}"));
         }
@@ -278,7 +302,7 @@ impl Record {
             "token":self.token,"count":self.count,"source":from,"target":self.target,
             "imported":self.sha256.is_some(),"sha256":self.sha256, "message":message,
             "pending":self.source.decisions.pending, "receipt":self.receipt,
-            "selection":self.source.selection})
+            "selection":self.source.selection,"history_count":self.source.history.len()})
     }
 }
 
@@ -344,6 +368,7 @@ impl Install {
                 && record.sha256.is_some() == (record.source.package != Package::Native),
             "invalid migration"
         );
+        record.source.validate_history()?;
         Ok(record)
     }
 
@@ -367,6 +392,7 @@ impl Install {
                 Source {
                     package: Package::Native,
                     selection: Some(selected),
+                    history: vec![],
                     cursor,
                     decisions,
                 },
@@ -379,6 +405,7 @@ impl Install {
             source.cursor.root == db.head().root && source.cursor.epoch != db.head().epoch,
             "copy identity"
         );
+        source.verify_receipts(&db)?;
         let record = Record {
             token: Id::new_v4(),
             target: db.head().clone(),
@@ -475,6 +502,7 @@ impl Install {
                 && record.receipt == Receipt::lookup(&db, source.decisions.pending.as_deref()),
             "review changed"
         );
+        source.verify_receipts(&db)?;
         drop(db);
         if !record.approved {
             if token.is_none() {
