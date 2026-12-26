@@ -65,6 +65,12 @@ pub fn resolve(paths: &WorkspacePaths, requested: Option<&Path>) -> Result<PathB
 
 /// Remember only a root already verified by a successful open.
 pub fn select(paths: &WorkspacePaths, root: &Path, expected: Id) -> Result<()> {
+    // Migration and explicit CLI selection share one snapshot and device
+    // lock. Do not overwrite a choice made while checking the target root.
+    let state = file(paths);
+    let previous = crate::private_file::metadata_if_present(&state)?
+        .map(|_| paths.read_state_file(&state))
+        .transpose()?;
     let path = root.canonicalize()?;
     ensure!(
         workspace_id(&path)? == expected,
@@ -74,5 +80,9 @@ pub fn select(paths: &WorkspacePaths, root: &Path, expected: Id) -> Result<()> {
         path,
         root: expected,
     };
-    paths.write_state_file(&file(paths), &serde_json::to_vec(&selection)?)
+    paths.compare_write_state(
+        &state,
+        previous.as_deref(),
+        &serde_json::to_vec(&selection)?,
+    )
 }

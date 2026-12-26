@@ -792,3 +792,51 @@ fn state_edits_only_replace_the_snapshot_observed_under_the_device_lock() -> any
     );
     Ok(())
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn workspace_selection_respects_the_migration_lock_and_snapshot() -> anyhow::Result<()> {
+    use mcbtodo_platform::{
+        private_file::open_private_file,
+        workspace::{
+            location,
+            manifest::{CURRENT_CONTRACT, manifest_for},
+        },
+    };
+
+    let home = TempDir::new()?;
+    let paths = WorkspacePaths::from_home(home.path().canonicalize()?);
+    let create = |name: &str| -> anyhow::Result<_> {
+        let root = paths.home_dir().join(name);
+        let control = root.join(".mcb");
+        fs::create_dir(&root)?;
+        #[cfg(windows)]
+        mcbtodo_platform::private_file::create_private_dir(&control)?;
+        #[cfg(unix)]
+        fs::create_dir(&control)?;
+        let id = uuid::Uuid::new_v4();
+        fs::write(
+            control.join("manifest.toml"),
+            manifest_for(id, CURRENT_CONTRACT),
+        )?;
+        Ok((root, id))
+    };
+    let (first, first_id) = create("old")?;
+    let (second, second_id) = create("new")?;
+    location::select(&paths, &first, first_id)?;
+    let file = paths.state_dir().join("workspace.json");
+    let before = paths.read_state_file(&file)?;
+    let guard = open_private_file(&paths.state_dir().join(".settings.lock"))?;
+    guard.try_lock()?;
+    assert!(location::select(&paths, &second, second_id).is_err());
+    assert_eq!(paths.read_state_file(&file)?, before);
+    drop(guard);
+    location::select(&paths, &second, second_id)?;
+    assert!(
+        paths
+            .compare_write_state(&file, Some(&before), before.as_bytes())
+            .is_err()
+    );
+    assert_eq!(location::resolve(&paths, None)?, second);
+    Ok(())
+}
