@@ -65,51 +65,35 @@ mcbtodo --vault "$trial/restored" audit
 
 应用升级检查与切换都不应调用 `Daily` 重放请求。确认记录和候选工作区先整体发布到 `files/.mcbtodo/android-handoff`，正式库一旦出现就不再创建替代目录。只在首次安装经用户明确选择后，由共用工作台负责空库初始化。
 
-[Android 工作流](../../.github/workflows/android.yml) 使用 JDK 21、Gradle 9.9.4、SDK 37、Build Tools 37.0.0、NDK r30 和稳定版 Rust。配置 `ANDROID_HOME` 和两个 Rust 目标后，从本目录运行。
+[Android 工作流](../../.github/workflows/android.yml) 使用 JDK 21、Gradle 9.9.4、SDK 37、Build Tools 37.0.0、NDK r30 和最新 stable Rust。原生桥与宿主任务组成独立 Cargo workspace，共用一份 `Cargo.lock`，继承仓库根目录的 `rust-toolchain.toml`。应用不单独指定 Rust 版本下限。默认成员是原生桥，宿主工具的 XML 解析库不进入 APK。发行暂存须保留 `native/xtask` 和 `native/.cargo/config.toml`。
+
+从本目录 `apps/android` 进入 `native` 使用本工作区的命令。配置 `ANDROID_HOME` 及 stable 的 `aarch64-linux-android`、`x86_64-linux-android` 两个目标后，可按以下步骤检查并打包。
 
 ```sh
-cargo fmt --manifest-path native/Cargo.toml --check
-cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
-cargo test --locked --manifest-path native/Cargo.toml
-cargo test --locked --manifest-path native/Cargo.toml --no-default-features --test handoff
-gradle :app:assemblePreview :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+cd native
+cargo xtask verify
+cd ..
+gradle :app:assemblePreview :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lint
+cd native
+cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/preview/app-preview-unsigned.apk
+cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/release/app-release-unsigned.apk
 ```
+
+`verify` 运行格式、Clippy、工作区测试并关闭旧 JNI 重测迁移。Gradle 负责 Android 打包，调用 `cargo xtask build-jni` 传入 NDK 目录、最低 API 和输出目录。两种架构均按 16 KiB 页面对齐。`check-apk` 使用 aapt 对照包名、版本和元数据，使用 zipalign、unzip 和 readelf 校验对齐、JNI 和 ELF 架构，再把 APK 与 AGP 元数据的 SHA-256 写入同目录的 `unsigned.sha256`。CI 在隔离的 `mcbtest` 模拟器执行仪器测试后，用 `cargo xtask emulator` 检查重启后的任务与进程。
 
 `assemblePreview` 生成待签名的独立迁出更新。原生 `assembleRelease` 只保留用于旧界面回归。正式同包更新由 Desktop 的 Android 工程构建。使用 `apksigner verify --verbose --print-certs` 分别核对原包和签名后更新，再在专用设备验证覆盖安装。仅在两种架构上完成升级、回执、离线操作和恢复验收之后，才可退役原生界面。
 
 ## 复现三代历史和中断
 
-从仓库根目录执行，使用本地受信任的历史标签。下面只生成合成数据，目标路径应为全新的私有临时目录。若在共享环境中运行，请先设定独立的 HOME 与构建目录。
+从 `apps/android/native` 执行。需要包含三个公开 Android 发行标签的 Git 仓库。`history` 将每个标签解引用到 [固定的发行提交](native/xtask/src/history.rs)，不一致就停止。它在临时目录按各版本自己的锁文件构建旧桥，复现回复丢失和回执缺失，并检查升级、确认中断、旧库保留及离线写入。省略 `--samples` 可只运行测试。
 
 ```sh
-set -eu
 umask 077
 trial=$(mktemp -d)
-export CARGO_TARGET_DIR="$trial/target"
-export MCB_ANDROID_FIXTURES="$trial"
-export MCB_ANDROID_021_FIXTURE="$trial/fixture-0.2.1"
-for version in 0.1.0 0.2.0 0.2.1; do
-  mkdir "$trial/$version"
-  git archive "android-v$version" | tar -xf - -C "$trial/$version"
-  old="$trial/$version/apps/android/native"
-  mkdir -p "$old/examples"
-  cp apps/android/native/tests/fixtures/legacy_021.rs "$old/examples/fixture.rs"
-  cargo build --locked --manifest-path "$old/Cargo.toml" --example fixture
-  cp "$CARGO_TARGET_DIR/debug/examples/fixture" "$trial/fixture-$version"
-done
-export MCB_ANDROID_DEVICE_SAMPLES="$trial/samples"
-cargo test --locked --manifest-path apps/android/native/Cargo.toml -- --include-ignored --skip no_space
+cargo xtask history --samples "$trial/samples"
+cargo xtask low-space
 ```
 
-六个 `版本-matched` 和 `版本-missing` 目录含 `files/workspace` 和 `shared_prefs/decisions.xml`。前者已写入第二条任务并模拟回复丢失，后者只保留原始请求。将样本用于隔离测试设备时，先由原 APK 读取，再用同证书的新 APK 覆盖。确认原文、工作区身份和回执后，离线重启两次并新增任务。独立测试包还应验证已选副本、导入取消、文件损坏与已有正式库的拒绝行为。
+样本输出目录必须尚不存在。六个 `版本-matched` 和 `版本-missing` 目录含 `files/workspace` 和 `shared_prefs/decisions.xml`。前者已写入第二条任务并模拟回复丢失，后者只保留原始请求。将样本用于隔离测试设备时，先由原 APK 读取，再用同证书的新 APK 覆盖。确认原文、工作区身份和回执后，离线重启两次并新增任务。独立测试包还应验证已选副本、导入取消、文件损坏与已有正式库的拒绝行为。
 
-另有低空间回归。只在 Linux 私有 8 MiB tmpfs 中运行测试二进制，避免填充宿主磁盘。以下命令使用上面相同的构建目录和 bubblewrap。
-
-```sh
-bin=$(cargo test --locked --manifest-path apps/android/native/Cargo.toml --no-run \
-  --test handoff --message-format=json | jq -r 'select(.target.name=="handoff" and .executable!=null) | .executable')
-bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/lib /lib \
-  --symlink usr/bin /bin --proc /proc --dev /dev --ro-bind "$bin" /test \
-  --size 8388608 --tmpfs /tmp --setenv TMPDIR /tmp --setenv HOME /tmp --chdir /tmp \
-  /test --ignored --exact no_space_during_review_leaves_the_original_retryable
-```
+`low-space` 要求 Linux、bubblewrap 和可用的用户命名空间。在私有 8 MiB tmpfs 中分别填满预览和确认所需的空间，释放后重新检查并切换。测试先检查挂载容量，宿主磁盘不参与填充。Android CI 将历史与低空间演练放在独立作业中，无需 SDK 或设备。

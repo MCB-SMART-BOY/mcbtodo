@@ -1,14 +1,28 @@
 [workspace]
 resolver = "3"
+members = ["xtask"]
+default-members = ["."]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+hex = "0.4"
+serde_json = "1"
+sha2 = "0.11"
+tar = { version = "0.4.47", default-features = false }
+tempfile = "3"
 
 [package]
 name = "mcbtodo-mobile"
 description = "Local mcbtodo workspace owner for Android"
 version = "0.11.0"
-edition = "2024"
-rust-version = "1.100"
-license = "Apache-2.0"
-publish = false
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [lib]
 name = "mcbtodo_mobile"
@@ -19,7 +33,7 @@ default = ["native-ui"]
 native-ui = ["dep:jni"]
 
 [dependencies]
-anyhow = "1"
+anyhow.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10.4", features = ["serde"] }
 jni = { version = "0.22.5", optional = true }
@@ -27,12 +41,12 @@ rustix = { version = "1", features = ["fs"] }
 mcbtodo-application = { path = "../../../crates/application", version = "=0.11.0", default-features = false }
 mcbtodo-domain = { path = "../../../crates/domain", version = "=0.11.0" }
 mcbtodo-platform = { path = "../../../crates/platform", version = "=0.11.0" }
-tar = { version = "0.4.47", default-features = false }
-sha2 = "0.11"
-hex = "0.4"
+tar.workspace = true
+sha2.workspace = true
+hex.workspace = true
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tempfile = "3"
+serde_json.workspace = true
+tempfile.workspace = true
 
 [profile.release]
 strip = "debuginfo"
