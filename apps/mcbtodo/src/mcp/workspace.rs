@@ -15,7 +15,7 @@ use mcbtodo_domain::{
 };
 use mcbtodo_platform::WorkspacePaths;
 use serde_json::{Map, Value, json};
-use std::{num::NonZeroUsize, path::Path};
+use std::num::NonZeroUsize;
 
 const SELECT: &[&str] = &["id", "proof"];
 const DAY: &[&str] = &["date", "limit"];
@@ -215,7 +215,7 @@ pub(super) struct Access {
 
 impl Access {
     pub(super) fn connect(
-        root: &Path,
+        target: crate::workspace_cli::Target,
         paths: &WorkspacePaths,
         decisions: bool,
         scope: Option<Id>,
@@ -223,7 +223,7 @@ impl Access {
         notes: bool,
     ) -> Result<Self> {
         Ok(Self {
-            session: Box::new(ToolSession::connect(paths, root, scope)?),
+            session: Box::new(ToolSession::open(paths, target, scope)?),
             decisions,
             work_changes,
             notes,
@@ -472,8 +472,9 @@ fn missing_work_reply_reports_the_request_key_and_replays_after_reopen() -> Resu
         Ok(())
     };
     let actor = thread::scope(|threads| -> Result<_> {
+        let target = crate::workspace_cli::Target::resolve(&paths, Some(&root))?;
         let caller =
-            threads.spawn(|| Access::connect(&root, &paths, false, Some(base.root), true, false));
+            threads.spawn(|| Access::connect(target, &paths, false, Some(base.root), true, false));
         let mut owner = Resident::new(Workspace::open(&root)?, 4)?;
         serve(&mut owner, false)?; // capabilities
         serve(&mut owner, false)?; // read permission

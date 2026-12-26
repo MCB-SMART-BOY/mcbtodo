@@ -179,7 +179,8 @@ impl Desk {
             paths.home_dir().is_absolute(),
             crate::ClientError::InvalidRequest
         );
-        let connect = || Self::open_projection(paths, root.clone(), zone, date, scope, frontend);
+        let target = Target::resolve(paths, Some(&root))?;
+        let connect = || Self::open_projection(paths, target.clone(), zone, date, scope, frontend);
         #[cfg(any(target_os = "macos", windows))]
         {
             // Every owner window needs its own handle, including when a

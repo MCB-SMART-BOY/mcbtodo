@@ -5,7 +5,7 @@ use chrono::NaiveDate;
 use clap::{Args, Subcommand};
 mod local;
 use mcbtodo_application::workspace::Workspace;
-pub(super) use mcbtodo_client::workspace::Workspace as Client;
+pub(super) use mcbtodo_client::workspace::{Target, Workspace as Client};
 use mcbtodo_domain::{
     Id,
     time::{DateSpan, parse_date},
@@ -13,10 +13,7 @@ use mcbtodo_domain::{
 };
 use mcbtodo_platform::WorkspacePaths;
 use serde::Serialize;
-use std::{
-    io::{self, Read, Write},
-    path::PathBuf,
-};
+use std::io::{self, Read, Write};
 
 #[derive(Args)]
 pub(super) struct ProjectDates {
@@ -201,11 +198,16 @@ pub(super) fn timezone(
 
 pub(super) fn client(
     paths: &WorkspacePaths,
-    root: PathBuf,
+    target: Target,
     require_daemon: bool,
     scope: Option<Id>,
 ) -> Result<Client> {
-    Client::cli(paths, root, scope, (!require_daemon).then_some(local::open))
+    Client::cli_target(
+        paths,
+        target,
+        scope,
+        (!require_daemon).then_some(local::open),
+    )
 }
 
 pub(super) fn work_home(client: &Client, root: Id, requested: Option<Id>) -> Result<Id> {
@@ -220,7 +222,7 @@ pub(super) fn work_home(client: &Client, root: Id, requested: Option<Id>) -> Res
 
 pub(super) fn run(
     paths: &WorkspacePaths,
-    root: PathBuf,
+    target: Target,
     scope: Option<Id>,
     command: Command,
     prepare: bool,
@@ -259,24 +261,22 @@ pub(super) fn run(
         );
     }
     if matches!(command, Command::Init { .. } | Command::Select) {
-        ensure!(
-            std::env::var_os("MCB_SESSION").is_none(),
-            "workspace owner required"
-        );
+        ensure!(!target.is_named(), "workspace owner required");
+        let root = target.local_path().context("local workspace required")?;
         paths.prepare_state()?;
         let lock = paths.lock_daemon_state()?;
         let cursor = if let Command::Init { name } = command {
-            Workspace::create(&root, &name)?.head().clone()
+            Workspace::create(root, &name)?.head().clone()
         } else {
-            let workspace = Workspace::open(&root)?;
+            let workspace = Workspace::open(root)?;
             let head = workspace.head().clone();
-            mcbtodo_vault::location::select(paths, &root, head.root)?;
+            mcbtodo_vault::location::select(paths, root, head.root)?;
             head
         };
         drop(lock);
         return emit(cursor);
     }
-    let mut client = client(paths, root, false, scope)?;
+    let mut client = client(paths, target, false, scope)?;
     let request = match command {
         Command::Apply => serde_json::from_slice::<Request>(&input(64 * 1024 * 1024)?)?,
         Command::Head => return read(client, Client::head),

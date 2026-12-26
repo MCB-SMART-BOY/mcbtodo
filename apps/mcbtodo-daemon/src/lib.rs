@@ -46,6 +46,18 @@ pub struct Serve {
     #[cfg(feature = "meros-graph")]
     #[arg(long)]
     managed_writes: bool,
+    /// Also accept ticket-authenticated TLS connections to this SQLite workspace.
+    #[cfg(feature = "meros-graph")]
+    #[arg(long, value_name = "IP:PORT", requires_all = ["tls_cert", "tls_key"])]
+    listen: Option<std::net::SocketAddr>,
+    /// PEM server certificate chain, leaf first.
+    #[cfg(feature = "meros-graph")]
+    #[arg(long, value_name = "CERT-CHAIN.PEM", requires = "listen")]
+    tls_cert: Option<std::path::PathBuf>,
+    /// PEM private key, readable only by the service account.
+    #[cfg(feature = "meros-graph")]
+    #[arg(long, value_name = "PRIVATE-KEY.PEM", requires = "listen")]
+    tls_key: Option<std::path::PathBuf>,
 }
 
 impl Serve {
@@ -127,7 +139,7 @@ impl Serve {
                     self.worker_slots.is_none() && !self.managed_writes,
                     "worker and Markdown audit flags do not apply to SQLite workspaces"
                 );
-                let result = workspace::run(&paths, &root, self.attached);
+                let result = workspace::run(&paths, &root, &self);
                 if self.attached
                     && let Err(error) = &result
                     && error.is::<endpoint::StateLockBusy>()
@@ -145,6 +157,11 @@ impl Serve {
                 root.display()
             );
         }
+        #[cfg(feature = "meros-graph")]
+        anyhow::ensure!(
+            self.listen.is_none(),
+            "--listen requires a SQLite workspace"
+        );
         if !paths.vault_root().try_exists()? && !paths.config_path().try_exists()? {
             eprintln!(
                 "No workspace yet. Open mcbtodo-desktop or run mcbtodo workspace init NAME before starting the service."
@@ -160,6 +177,28 @@ impl Serve {
 mod tests {
     use super::*;
     use mcbtodo_platform::WorkspacePaths;
+
+    #[test]
+    fn tls_requires_a_listener_and_both_pem_files() -> Result<()> {
+        let flags = [
+            ["--listen", "127.0.0.1:9443"],
+            ["--tls-cert", "chain.pem"],
+            ["--tls-key", "key.pem"],
+        ];
+        for mask in 0..8 {
+            let mut args = vec!["mcbtodo serve"];
+            for (index, pair) in flags.iter().enumerate() {
+                if mask & (1 << index) != 0 {
+                    args.extend_from_slice(pair);
+                }
+            }
+            let supported = mask == 0 || (cfg!(feature = "meros-graph") && mask == 7);
+            assert_eq!(Serve::try_parse_from(&args).is_ok(), supported, "{args:?}");
+        }
+        #[cfg(feature = "meros-graph")]
+        assert!(Serve::try_parse_from(["mcbtodo serve"])?.listen.is_none());
+        Ok(())
+    }
 
     #[test]
     fn managed_writes_require_an_explicit_flag_and_meros() -> Result<()> {

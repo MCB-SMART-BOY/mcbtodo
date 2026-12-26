@@ -221,7 +221,8 @@ impl Capabilities {
     }
 }
 
-/// Explicit paths. Neither lookup in PATH nor service startup is performed.
+/// Explicit local paths or the service bound to a remote session file.
+/// Neither lookup in PATH nor service startup is performed.
 #[derive(Clone)]
 pub struct Endpoint {
     socket: PathBuf,
@@ -229,12 +230,18 @@ pub struct Endpoint {
     timeout: Duration,
 }
 impl Endpoint {
+    /// Select a local daemon and workspace by absolute path.
     pub fn new(socket: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
         Self {
             socket: socket.into(),
             root: root.into(),
             timeout: Duration::from_secs(30),
         }
+    }
+    /// Use only the address and trust anchor in a remote ticket.
+    /// Local and unbound credentials are rejected.
+    pub fn remote() -> Self {
+        Self::new(PathBuf::new(), PathBuf::new())
     }
     /// Total time budget for each IPC exchange, including connect and reply.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
@@ -248,6 +255,10 @@ impl Endpoint {
 #[derive(Clone)]
 pub struct Credentials(Access);
 impl Credentials {
+    /// Whether the file supplies its own service address and trust anchor.
+    pub fn is_remote(&self) -> bool {
+        self.0.is_remote()
+    }
     /// Use MCB_SESSION if set, otherwise use the local daemon's private cookie.
     pub fn from_env() -> Result<Self, ClientError> {
         Access::load("sdk")
@@ -276,21 +287,30 @@ impl fmt::Debug for Client {
     }
 }
 impl Client {
+    pub fn is_remote(&self) -> bool {
+        self.access.is_remote()
+    }
+
     pub fn connect(mut endpoint: Endpoint, credentials: Credentials) -> Result<Self, ClientError> {
         if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             return Err(ClientError::Incompatible);
         }
-        if !endpoint.socket.is_absolute()
-            || !endpoint.root.is_absolute()
-            || endpoint.timeout.is_zero()
-            || endpoint.timeout > Duration::from_secs(300)
-        {
+        if endpoint.timeout.is_zero() || endpoint.timeout > Duration::from_secs(300) {
             return Err(ClientError::InvalidRequest);
         }
-        endpoint.root = endpoint
-            .root
-            .canonicalize()
-            .map_err(|_| ClientError::Unavailable)?;
+        if credentials.is_remote() {
+            if !endpoint.root.as_os_str().is_empty() || !endpoint.socket.as_os_str().is_empty() {
+                return Err(ClientError::InvalidRequest);
+            }
+        } else {
+            if !endpoint.socket.is_absolute() || !endpoint.root.is_absolute() {
+                return Err(ClientError::InvalidRequest);
+            }
+            endpoint.root = endpoint
+                .root
+                .canonicalize()
+                .map_err(|_| ClientError::Unavailable)?;
+        }
         let access = credentials.0;
         let Reply::Capabilities(caps) = request_typed(
             &endpoint.socket,

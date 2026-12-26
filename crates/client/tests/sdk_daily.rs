@@ -27,6 +27,19 @@ const ROOT: Id = Id::from_u128(10);
 const USER: Id = Id::from_u128(11);
 const SESSION: Id = Id::from_u128(12);
 
+#[test]
+fn remote_endpoint_rejects_an_unbound_ticket() {
+    let ticket = tempfile::NamedTempFile::new().unwrap();
+    let (bytes, _) = Access::issue(&identity().cursor, SESSION, ROOT);
+    fs::write(ticket.path(), bytes).unwrap();
+    let credentials = Credentials::from_file(ticket.path()).unwrap();
+    assert!(!credentials.is_remote());
+    assert!(matches!(
+        Client::connect(Endpoint::remote(), credentials),
+        Err(ClientError::InvalidRequest)
+    ));
+}
+
 fn identity() -> Identity {
     Identity {
         user: User {

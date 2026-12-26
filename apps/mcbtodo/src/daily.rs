@@ -279,20 +279,20 @@ fn execute(
 ) -> Result<(), Failure> {
     let paths = WorkspacePaths::discover().map_err(|err| Failure(1, err.to_string()))?;
     {
-        let path =
-            mcbtodo_vault::location::resolve(&paths, root.as_deref()).map_err(workspace_failure)?;
-        if mcbtodo_vault::is_workspace(&path).map_err(|err| Failure(1, err.to_string()))? {
+        let target = crate::workspace_cli::Target::resolve(&paths, root.as_deref())
+            .map_err(workspace_failure)?;
+        if target.is_workspace().map_err(workspace_failure)? {
             if !prepare && let Action::Plan { command, format } = action {
                 let zone = crate::workspace_cli::timezone(&paths, timezone)
                     .map_err(|e| Failure(1, e.to_string()))?;
-                let mut client = crate::workspace_cli::client(&paths, path, false, scope)
+                let mut client = crate::workspace_cli::client(&paths, target, false, scope)
                     .map_err(workspace_failure)?;
                 let invocation = plan::invocation(root.as_deref(), timezone, scope);
                 return plan::run(command, format, out, &invocation, |request| {
                     client.plan(zone, request).map_err(workspace_failure)
                 });
             }
-            return workspace::execute(&paths, path, timezone, scope, action, prepare, out)
+            return workspace::execute(&paths, target, timezone, scope, action, prepare, out)
                 .map_err(workspace_failure);
         }
     }

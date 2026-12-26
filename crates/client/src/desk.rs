@@ -1,5 +1,5 @@
 //! Shared interactive workbench. Conversation history stays on this device.
-use crate::workspace::Workspace;
+use crate::workspace::{Target, Workspace};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -292,11 +292,26 @@ impl Desk {
         date: Option<NaiveDate>,
         scope: Option<Id>,
     ) -> Result<Self> {
-        Self::open_projection(paths, root, zone, date, scope, Frontend::Shell)
+        Self::open_target(
+            paths,
+            Target::resolve(paths, Some(&root))?,
+            zone,
+            date,
+            scope,
+        )
+    }
+    pub fn open_target(
+        paths: &WorkspacePaths,
+        target: Target,
+        zone: Tz,
+        date: Option<NaiveDate>,
+        scope: Option<Id>,
+    ) -> Result<Self> {
+        Self::open_projection(paths, target, zone, date, scope, Frontend::Shell)
     }
     fn open_projection(
         paths: &WorkspacePaths,
-        root: PathBuf,
+        target: Target,
         zone: Tz,
         date: Option<NaiveDate>,
         scope: Option<Id>,
@@ -308,7 +323,7 @@ impl Desk {
         );
         let socket = paths.socket_path();
         let input = frontend.input();
-        let access = Access::load(input)?;
+        let (root, access) = target.into_parts(input);
         let connection = crate::Client::open_workbench(&socket, &root, &access, input)?;
         let desk = Self::load_projection(paths, zone, date, scope, frontend, access, connection)?;
         #[cfg(target_os = "linux")]

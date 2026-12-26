@@ -85,19 +85,73 @@ pub struct ToolSession {
     scope: Option<Id>,
 }
 
+/// Resolve the CLI's workspace and credential together. A ticket replaced
+/// between command dispatch and the first exchange must not change either.
+#[derive(Clone)]
+pub struct Target {
+    root: Option<PathBuf>,
+    access: Access,
+}
+
+impl Target {
+    pub fn resolve(paths: &WorkspacePaths, requested: Option<&Path>) -> Result<Self> {
+        let access = Access::load("cli")?;
+        let root = if access.is_remote() {
+            ensure!(
+                requested.is_none(),
+                "a remote MCB_SESSION cannot be combined with --vault"
+            );
+            None
+        } else {
+            Some(mcbtodo_platform::workspace::location::resolve(
+                paths, requested,
+            )?)
+        };
+        Ok(Self { root, access })
+    }
+
+    pub fn local_path(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    pub fn is_named(&self) -> bool {
+        self.access.session_id().is_some()
+    }
+
+    pub fn is_workspace(&self) -> Result<bool> {
+        match self.local_path() {
+            Some(path) => mcbtodo_platform::workspace::is_workspace(path),
+            None => Ok(true),
+        }
+    }
+
+    pub(crate) fn into_parts(self, input: &str) -> (PathBuf, Access) {
+        (self.root.unwrap_or_default(), self.access.with_input(input))
+    }
+}
+
 impl ToolSession {
     pub fn connect(paths: &WorkspacePaths, root: &Path, scope: Option<Id>) -> Result<Self> {
-        let access = Access::load("mcp")?;
+        Self::open(paths, Target::resolve(paths, Some(root))?, scope)
+    }
+
+    pub fn open(paths: &WorkspacePaths, target: Target, scope: Option<Id>) -> Result<Self> {
+        let (root, access) = target.into_parts("mcp");
+        let root = if access.is_remote() {
+            root
+        } else {
+            root.canonicalize()?
+        };
         let scope = scope.or(access.scope());
         let socket = paths.socket_path();
         let capabilities = request_as(
             &socket,
-            root,
+            &root,
             None,
             &access,
             scoped(scope, Command::Capabilities),
         )?;
-        let session = bind(&socket, root, access, "mcp", scope, capabilities)?;
+        let session = bind(&socket, &root, access, "mcp", scope, capabilities)?;
         // Starting an MCP session still requires read access. Capabilities
         // and identity alone are available even when read was revoked.
         let client = Self { session, scope };

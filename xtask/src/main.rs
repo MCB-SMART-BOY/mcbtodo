@@ -242,7 +242,7 @@ enum Task {
 
 #[derive(Subcommand)]
 enum Scenario {
-    /// Coordinate a six-VM release team over private QEMU links (ARM64 Linux).
+    /// Run ten guests and eleven users over native workspace TLS (ARM64 Linux).
     #[cfg(target_os = "linux")]
     Cluster,
     /// Scoped User sessions, delegation, provider changes, revocation and restart.

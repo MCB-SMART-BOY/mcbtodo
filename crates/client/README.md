@@ -51,7 +51,12 @@ fn read_board(socket: &Path, root: &Path) -> Result<usize, ClientError> {
 }
 ```
 
-Supply absolute socket and root paths. To require a named session, use
+For a local connection supply absolute socket and root paths. For a TLS
+workspace ticket issued with `session open --connect ... --ca ...`, use
+`Client::connect(Endpoint::remote(), Credentials::from_file(ticket)?)`.
+The service address and trust anchor travel with the private ticket.
+A failed remote connection never selects a local workspace.
+To require a named session, use
 `Credentials::from_file` with a private ticket. `Credentials::from_env` uses
 `MCB_SESSION` when set and the local owner cookie otherwise. A bad named
 credential fails closed. Capabilities describe the service. Rights are checked

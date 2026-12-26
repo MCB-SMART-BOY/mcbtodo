@@ -1,5 +1,5 @@
 //! Device tickets remain separate from the portable workspace.
-use crate::workspace_cli::{client, emit, timezone};
+use crate::workspace_cli::{Target, client, emit, timezone};
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use mcbtodo_client::desk::{Desk, UnconfirmedPlan, WriteStatus};
@@ -9,6 +9,7 @@ use serde_json::json;
 use std::{
     collections::BTreeSet,
     io::{self, IsTerminal, Write},
+    net::SocketAddr,
     path::PathBuf,
 };
 
@@ -104,6 +105,12 @@ pub(super) enum Sessions {
         user: Id,
         #[arg(long)]
         out: PathBuf,
+        /// Bind the issued ticket to this TLS service (IP:PORT).
+        #[arg(long, requires = "ca", value_name = "IP:PORT")]
+        connect: Option<SocketAddr>,
+        /// Embed the trusted CA certificate for --connect.
+        #[arg(long, requires = "connect", value_name = "PEM")]
+        ca: Option<PathBuf>,
         /// Issue a root management ticket. Ordinary tickets never gain management rights.
         #[arg(long)]
         management: bool,
@@ -123,27 +130,38 @@ fn rights(s: &str) -> Result<BTreeSet<Right>> {
         })
         .collect()
 }
+pub(super) fn desk(
+    paths: &WorkspacePaths,
+    target: Target,
+    zone: chrono_tz::Tz,
+    date: Option<chrono::NaiveDate>,
+    scope: Option<Id>,
+) -> Result<Desk> {
+    #[cfg(target_os = "linux")]
+    if !target.is_named()
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && let Some(root) = target.local_path()
+    {
+        return Desk::interactive(paths, root.to_owned(), zone, date, scope);
+    }
+    Desk::open_target(paths, target, zone, date, scope)
+}
+
 pub(super) fn run(
     paths: &WorkspacePaths,
-    root: PathBuf,
+    target: Target,
     zone: Option<chrono_tz::Tz>,
     scope: Option<Id>,
     cmd: Commands,
 ) -> Result<()> {
     if let Commands::Shell { date, events } = cmd {
-        let open = Desk::open_in;
-        #[cfg(target_os = "linux")]
-        let open = if io::stdin().is_terminal() && io::stdout().is_terminal() {
-            Desk::interactive
-        } else {
-            open
-        };
         return interact(
-            open(paths, root, timezone(paths, zone)?, date, scope)?,
+            desk(paths, target, timezone(paths, zone)?, date, scope)?,
             events,
         );
     }
-    let mut client = client(paths, root, false, scope)?;
+    let mut client = client(paths, target, false, scope)?;
     match cmd {
         Commands::Whoami => emit(client.whoami()?),
         Commands::Notes => emit(client.notes()?),
@@ -152,9 +170,11 @@ pub(super) fn run(
                 Sessions::Open {
                     user,
                     out,
+                    connect,
+                    ca,
                     management,
                 },
-        } => emit(client.issue_ticket(user, &out, management)?),
+        } => emit(client.issue_ticket_at(user, &out, management, connect.zip(ca.as_deref()))?),
         Commands::User {
             command: Users::Add { name },
         } => emit(client.add_user(name)?),

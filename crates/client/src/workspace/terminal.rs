@@ -1,7 +1,7 @@
 //! CLI-only ownership policy. The executable supplies the in-process
 //! executor and holds any exclusive lock for the lifetime of that executor.
 //! Interactive and MCP sessions cannot opt into fallback after a connection.
-use super::{Access, Id, Route, Workspace, WorkspacePaths, bind, scoped};
+use super::{Id, Route, Target, Workspace, WorkspacePaths, bind, scoped};
 use anyhow::{Context, Result, bail, ensure};
 pub use mcbtodo_domain::workspace::service::{Command, Reply};
 use mcbtodo_protocol::{
@@ -40,7 +40,16 @@ impl Workspace {
         scope: Option<Id>,
         open: Option<Open>,
     ) -> Result<Self> {
-        let access = Access::load("cli")?;
+        Self::cli_target(paths, Target::resolve(paths, Some(&root))?, scope, open)
+    }
+
+    pub fn cli_target(
+        paths: &WorkspacePaths,
+        target: Target,
+        scope: Option<Id>,
+        open: Option<Open>,
+    ) -> Result<Self> {
+        let (root, access) = target.into_parts("cli");
         let ticket = access.scope();
         let mut workspace = Self {
             root,

@@ -503,8 +503,8 @@ fn run(cli: Cli) -> Result<()> {
     if let Command::Shell(Deferred(action)) = command {
         ensure!(!cli.prepare, "--prepare requires a business change");
         let paths = WorkspacePaths::discover()?;
-        let root = mcbtodo_vault::location::resolve(&paths, cli.vault.as_deref())?;
-        return shell::run(&paths, root, cli.timezone, cli.work_scope, action);
+        let target = workspace_cli::Target::resolve(&paths, cli.vault.as_deref())?;
+        return shell::run(&paths, target, cli.timezone, cli.work_scope, action);
     }
     if let Command::Workspace {
         command: Deferred(action),
@@ -512,8 +512,8 @@ fn run(cli: Cli) -> Result<()> {
     {
         ensure!(cli.timezone.is_none(), "workspace does not use --timezone");
         let paths = WorkspacePaths::discover()?;
-        let root = mcbtodo_vault::location::resolve(&paths, cli.vault.as_deref())?;
-        return workspace_cli::run(&paths, root, cli.work_scope, action, cli.prepare);
+        let target = workspace_cli::Target::resolve(&paths, cli.vault.as_deref())?;
+        return workspace_cli::run(&paths, target, cli.work_scope, action, cli.prepare);
     }
     ensure!(!cli.prepare, "--prepare requires a SQLite business change");
     if matches!(command, Command::Init) {
@@ -533,12 +533,13 @@ fn run(cli: Cli) -> Result<()> {
             | Command::SavedView { .. }
     ) {
         let paths = WorkspacePaths::discover()?;
-        let root = mcbtodo_vault::location::resolve(&paths, cli.vault.as_deref())?;
+        let target = workspace_cli::Target::resolve(&paths, cli.vault.as_deref())?;
         #[cfg(target_os = "linux")]
         if matches!(command, Command::Tui { chat: false, .. })
             && cli.vault.is_none()
             && cli.work_scope.is_none()
-            && std::env::var_os("MCB_SESSION").is_none()
+            && !target.is_named()
+            && let Some(root) = target.local_path()
             && io::stdin().is_terminal()
             && io::stdout().is_terminal()
             && !paths.config_path().try_exists()?
@@ -557,7 +558,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             workspace_cli::run(
                 &paths,
-                root.clone(),
+                target.clone(),
                 None,
                 workspace_cli::Command::Init {
                     name: "我的工作".into(),
@@ -565,11 +566,11 @@ fn run(cli: Cli) -> Result<()> {
                 false,
             )?;
         }
-        if mcbtodo_vault::is_workspace(&root)? {
+        if target.is_workspace()? {
             if implicit_output {
                 return daily::workspace::execute(
                     &paths,
-                    root,
+                    target,
                     cli.timezone,
                     cli.work_scope,
                     daily::Action::Workbench {
@@ -596,7 +597,7 @@ fn run(cli: Cli) -> Result<()> {
                     "--allow-daily-writes is unavailable for SQLite. Plan decisions require a separate explicit grant"
                 );
                 return mcp::serve_workspace(
-                    &root,
+                    target,
                     workspace_cli::timezone(&paths, cli.timezone)?,
                     &paths,
                     allow_plan_decisions,
@@ -607,16 +608,9 @@ fn run(cli: Cli) -> Result<()> {
             }
             #[cfg(unix)]
             if let Command::Tui { date, chat, .. } = command {
-                let open = mcbtodo_client::desk::Desk::open_in;
-                #[cfg(target_os = "linux")]
-                let open = if io::stdin().is_terminal() && io::stdout().is_terminal() {
-                    mcbtodo_client::desk::Desk::interactive
-                } else {
-                    open
-                };
-                let desk = open(
+                let desk = shell::desk(
                     &paths,
-                    root,
+                    target,
                     workspace_cli::timezone(&paths, cli.timezone)?,
                     date,
                     cli.work_scope,
@@ -642,7 +636,7 @@ fn run(cli: Cli) -> Result<()> {
             let timezone = workspace_cli::timezone(&paths, cli.timezone)?;
             let start = date.unwrap_or_else(|| Utc::now().with_timezone(&timezone).date_naive());
             return daily::workspace::calendar(
-                workspace_cli::client(&paths, root, daemon, cli.work_scope)?,
+                workspace_cli::client(&paths, target, daemon, cli.work_scope)?,
                 timezone,
                 start,
                 through.unwrap_or(start),
@@ -650,7 +644,9 @@ fn run(cli: Cli) -> Result<()> {
             );
         }
         if cli.vault.is_some() {
-            mcbtodo_vault::require_markdown(&root)?;
+            mcbtodo_vault::require_markdown(
+                target.local_path().context("local workspace required")?,
+            )?;
         }
     }
     if matches!(
@@ -1156,6 +1152,27 @@ fn export_ical(entries: Vec<CalendarItem>, timezone: Tz, output: Option<&Path>) 
 #[cfg(test)]
 mod parser_tests {
     use super::{Cli, Parser};
+
+    #[cfg(unix)]
+    #[test]
+    fn remote_session_open_requires_both_address_and_ca() {
+        let args = [
+            "mcbtodo",
+            "session",
+            "open",
+            "00000000-0000-4000-8000-000000000001",
+            "--out",
+            "ticket",
+        ];
+        let parse =
+            |more: &[&str]| Cli::try_parse_from(args.into_iter().chain(more.iter().copied()));
+        assert!(parse(&[]).is_ok());
+        assert!(parse(&["--connect", "127.0.0.1:9000", "--ca", "ca.pem"]).is_ok());
+        assert!(parse(&["--connect", "[::1]:9000", "--ca", "ca.pem", "--management"]).is_ok());
+        assert!(parse(&["--connect", "127.0.0.1:9000"]).is_err());
+        assert!(parse(&["--ca", "ca.pem"]).is_err());
+        assert!(parse(&["--connect", "missing-port", "--ca", "ca.pem"]).is_err());
+    }
 
     #[test]
     fn full_cli_and_nested_help_fit_the_windows_stack_budget() {

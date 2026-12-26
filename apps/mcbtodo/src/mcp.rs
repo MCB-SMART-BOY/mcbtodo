@@ -28,7 +28,7 @@ const MIN_TOOL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[cfg(unix)]
 pub(crate) fn serve_workspace(
-    vault_path: &Path,
+    target: crate::workspace_cli::Target,
     timezone: Tz,
     paths: &WorkspacePaths,
     allow_plan_decisions: bool,
@@ -36,11 +36,9 @@ pub(crate) fn serve_workspace(
     allow_work_changes: bool,
     allow_scope_notes: bool,
 ) -> Result<()> {
-    let root = vault_path
-        .canonicalize()
-        .context("opening the MCP workspace")?;
+    let root = target.local_path().map(Path::to_owned).unwrap_or_default();
     let access = workspace::Access::connect(
-        &root,
+        target,
         paths,
         allow_plan_decisions,
         scope,

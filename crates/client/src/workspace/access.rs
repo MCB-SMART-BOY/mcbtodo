@@ -6,7 +6,7 @@ use mcbtodo_domain::workspace::{
     access::{Admin, Grant, Identity, Right, RosterEdit, SessionInfo, Subject, UserView as User},
     service::ScopeNotes,
 };
-use std::{collections::BTreeSet, io::Write, path::Path};
+use std::{collections::BTreeSet, io::Write, net::SocketAddr, path::Path};
 
 impl Workspace {
     pub fn whoami(&mut self) -> Result<Identity> {
@@ -148,6 +148,18 @@ impl Workspace {
     }
 
     pub fn issue_ticket(&mut self, user: Id, out: &Path, management: bool) -> Result<SessionInfo> {
+        self.issue_ticket_at(user, out, management, None)
+    }
+
+    /// Optionally bind the new ticket to a TLS address and trusted CA.
+    /// This selects the recipient's route, never the issuer's workspace.
+    pub fn issue_ticket_at(
+        &mut self,
+        user: Id,
+        out: &Path,
+        management: bool,
+        remote: Option<(SocketAddr, &Path)>,
+    ) -> Result<SessionInfo> {
         let info = self.whoami()?;
         ensure!(info.user.owner, "workspace owner required");
         let dir = out
@@ -155,12 +167,22 @@ impl Workspace {
             .filter(|d| !d.as_os_str().is_empty())
             .unwrap_or(Path::new("."))
             .canonicalize()?;
-        ensure!(
-            !dir.starts_with(self.root.canonicalize()?),
-            "keep session files outside the workspace"
-        );
+        if self.route.online().is_some_and(|s| s.client.is_remote()) {
+            ensure!(
+                remote.is_some(),
+                "remote issuance requires --connect and --ca"
+            );
+        } else {
+            ensure!(
+                !dir.starts_with(self.root.canonicalize()?),
+                "keep session files outside the workspace"
+            );
+        }
         let id = Id::new_v4();
-        let (bytes, verifier) = Access::issue(&info.cursor, id, info.scope);
+        let (bytes, verifier) = match remote {
+            Some((address, ca)) => Access::issue_remote(&info.cursor, id, info.scope, address, ca)?,
+            None => Access::issue(&info.cursor, id, info.scope),
+        };
         let mut file = tempfile::NamedTempFile::new_in(&dir)?;
         file.write_all(&bytes)?;
         file.as_file().sync_all()?;

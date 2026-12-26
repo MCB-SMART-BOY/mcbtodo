@@ -63,6 +63,12 @@ impl Failure {
         }
     }
 
+    /// Preserve the decision and retry key without exposing host diagnostics.
+    pub fn redacted(mut self) -> Self {
+        self.detail = self.code.to_string();
+        self
+    }
+
     /// Only for failures while reading/authenticating the incoming request.
     pub fn admission(error: ProtocolError) -> Self {
         let code = match error {

@@ -16,8 +16,9 @@ pub use mcbtodo_platform::{
     },
 };
 
-/// Connect to a running service for an explicit absolute path or the
-/// current device selection. This requires read access to the manifest.
+/// Connect to a running service. A remote ticket requires `requested = None`
+/// and bypasses device selection. Local access uses an explicit absolute
+/// path or the current device selection and requires a readable manifest.
 /// On macOS and Windows this requires a live attached desktop in this process.
 /// Check that the path still identifies the same root after the handshake.
 /// The returned client pins that root and the service's epoch for later IPC.
@@ -27,6 +28,12 @@ pub fn connect(
     requested: Option<&Path>,
     credentials: Credentials,
 ) -> Result<Client, ClientError> {
+    if credentials.is_remote() {
+        if requested.is_some() {
+            return Err(ClientError::InvalidRequest);
+        }
+        return Client::connect(Endpoint::remote(), credentials);
+    }
     if !paths.home_dir().is_absolute() || requested.is_some_and(|p| !p.is_absolute()) {
         return Err(ClientError::InvalidRequest);
     }

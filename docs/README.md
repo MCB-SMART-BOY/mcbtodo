@@ -54,7 +54,7 @@ Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows
 |---|---|
 | 已定的格式、归属、成员、文档、拆分和协作 | [Vault 与 Scope 标准 A–F](vault-standard.md) |
 | 在新库建 Scope、共享文档、批量完成、重试和撤回 | [单根操作手册](workspace-root.md) · [提交与恢复实测](workspace-commit.md) |
-| 谁能操作某个范围，怎样复验退组和重试 | [授权规则](scope-authorization.md) · [Scope 验收与六机演练](scope-testing.md) |
+| 谁能操作某个范围，怎样复验退组和重试 | [授权规则](scope-authorization.md) · [Scope 验收](scope-testing.md) · [十机发布团队](scope-testing.md#十机发布团队) |
 | 数据库表、提交、crate 分工、Meros 边界及一次性转换 | [工程架构与验收条件](vault-architecture.md) |
 | 既有存储选择的证据与缺口 | [Markdown 提交](vault-commit.md) → [SQLite 与追加日志实验](vault-authority.md) |
 | 目前怎样读库、备份、转换 | [存储手册](storage-and-sync.md) · [Markdown 布局及演练](vault-markdown.md) · [迁移操作](migration.md) |

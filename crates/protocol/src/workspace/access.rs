@@ -1,8 +1,9 @@
+use super::remote::Server;
 use super::{Cursor, Id, Path, ProtocolError};
 use mcbtodo_domain::workspace::access::Caller;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::{io::Read, net::SocketAddr};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,9 +14,24 @@ struct Ticket {
     epoch: Id,
     scope: Id,
 }
+// The transport binding is private client configuration. Never accept it
+// from an IPC frame or serialize it into a request.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Stored {
+    Remote {
+        ticket: Ticket,
+        connect: SocketAddr,
+        ca: String,
+    },
+    Local(Ticket),
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Access {
+    #[serde(skip)]
+    pub(super) server: Option<Server>,
     input: String,
     ticket: Option<Box<Ticket>>,
     owner: Option<String>,
@@ -68,6 +84,7 @@ fn private(path: &Path) -> Result<Vec<u8>, ProtocolError> {
 impl Access {
     pub fn local(input: &str) -> Self {
         Self {
+            server: None,
             input: input.into(),
             ticket: None,
             owner: None,
@@ -84,13 +101,30 @@ impl Access {
     pub fn from_file(path: &Path, input: &str) -> Result<Self, ProtocolError> {
         let bytes = private(path)
             .map_err(|e| ProtocolError::Workspace(format!("opening MCB_SESSION: {e}")))?;
-        let ticket: Ticket = serde_json::from_slice(&bytes)
+        let stored: Stored = serde_json::from_slice(&bytes)
             .map_err(|_| ProtocolError::Workspace("invalid MCB_SESSION".into()))?;
+        let (ticket, server) = match stored {
+            Stored::Local(ticket) => (ticket, None),
+            Stored::Remote {
+                ticket,
+                connect,
+                ca,
+            } => (ticket, Some(Server::new(connect, &ca)?)),
+        };
         Ok(Self {
+            server,
             ticket: Some(Box::new(ticket)),
             ..Self::local(input)
         })
     }
+    pub fn is_remote(&self) -> bool {
+        self.server.is_some()
+    }
+
+    pub(super) fn target(&self) -> Option<(Id, Id)> {
+        self.ticket.as_ref().map(|t| (t.root, t.epoch))
+    }
+
     pub fn input(&self) -> &str {
         &self.input
     }
@@ -106,19 +140,53 @@ impl Access {
     pub fn session_id(&self) -> Option<Id> {
         self.ticket.as_ref().map(|t| t.id)
     }
-    pub fn issue(cursor: &Cursor, id: Id, scope: Id) -> (Vec<u8>, String) {
-        let ticket = Ticket {
+    fn ticket(cursor: &Cursor, id: Id, scope: Id) -> Ticket {
+        Ticket {
             id,
             scope,
             secret: secret(),
             epoch: cursor.epoch,
             root: cursor.root,
-        };
+        }
+    }
+
+    pub fn issue(cursor: &Cursor, id: Id, scope: Id) -> (Vec<u8>, String) {
+        let ticket = Self::ticket(cursor, id, scope);
         (
             serde_json::to_vec(&ticket).expect("serializable session"),
             hash(&ticket.secret),
         )
     }
+    /// Bind a session to one TLS service. The recipient needs neither the
+    /// issuer's filesystem path nor access to the issuer's local socket.
+    pub fn issue_remote(
+        cursor: &Cursor,
+        id: Id,
+        scope: Id,
+        connect: SocketAddr,
+        ca: &Path,
+    ) -> Result<(Vec<u8>, String), ProtocolError> {
+        let mut pem = String::new();
+        std::fs::File::open(ca)?
+            .take(4097)
+            .read_to_string(&mut pem)?;
+        Server::new(connect, &pem)?;
+        let ticket = Self::ticket(cursor, id, scope);
+        let verifier = hash(&ticket.secret);
+        let bytes = serde_json::to_vec(&Stored::Remote {
+            ticket,
+            connect,
+            ca: pem,
+        })
+        .expect("serializable session");
+        if bytes.len() > 4096 {
+            return Err(ProtocolError::Workspace(
+                "CA too large for private session file".into(),
+            ));
+        }
+        Ok((bytes, verifier))
+    }
+
     #[cfg(any(windows, target_os = "macos", test))]
     pub(super) fn for_pipe(&self, key: &str) -> Self {
         let mut access = self.clone();
@@ -126,6 +194,11 @@ impl Access {
         access
     }
     pub(super) fn wire(&self, socket: &Path) -> Result<Self, ProtocolError> {
+        if self.is_remote() {
+            return Err(ProtocolError::Workspace(
+                "remote session requires TLS".into(),
+            ));
+        }
         let mut access = self.clone();
         if self.ticket.is_none() {
             let key = match private(&socket.with_extension("owner")) {
@@ -143,12 +216,12 @@ impl Access {
     }
     pub(super) fn authenticate(
         self,
-        key: &str,
+        key: Option<&str>,
         identity: (Id, Id),
     ) -> Result<Caller, ProtocolError> {
         let session = match (self.ticket, self.owner) {
             (Some(t), None) if (t.root, t.epoch) == identity => Some((t.id, hash(&t.secret))),
-            (None, Some(k)) if !key.is_empty() && key == k => None,
+            (None, Some(k)) if !k.is_empty() && key == Some(k.as_str()) => None,
             _ => {
                 return Err(ProtocolError::Workspace(
                     "invalid session or workspace credential".into(),
@@ -171,15 +244,25 @@ mod tests {
         let root = Id::new_v4();
         let epoch = Id::new_v4();
         let local = Access::local("owner");
-        assert!(local.clone().authenticate("key", (root, epoch)).is_err());
+        assert!(
+            local
+                .clone()
+                .authenticate(Some("key"), (root, epoch))
+                .is_err()
+        );
         let owner = Access {
             owner: Some("key".into()),
             ..local.clone()
         };
-        assert!(owner.clone().authenticate("other", (root, epoch)).is_err());
         assert!(
             owner
-                .authenticate("key", (root, epoch))
+                .clone()
+                .authenticate(Some("other"), (root, epoch))
+                .is_err()
+        );
+        assert!(
+            owner
+                .authenticate(Some("key"), (root, epoch))
                 .unwrap()
                 .session
                 .is_none()
@@ -200,13 +283,13 @@ mod tests {
         assert!(
             ticket
                 .clone()
-                .authenticate("key", (root, Id::new_v4()))
+                .authenticate(Some("key"), (root, Id::new_v4()))
                 .is_err()
         );
         assert_eq!(
             ticket
                 .clone()
-                .authenticate("key", (root, epoch))
+                .authenticate(Some("key"), (root, epoch))
                 .unwrap()
                 .session,
             Some((id, hash(&token)))
@@ -215,7 +298,7 @@ mod tests {
             owner: Some("key".into()),
             ..ticket
         };
-        assert!(mixed.authenticate("key", (root, epoch)).is_err());
+        assert!(mixed.authenticate(Some("key"), (root, epoch)).is_err());
     }
     #[cfg(unix)]
     #[test]

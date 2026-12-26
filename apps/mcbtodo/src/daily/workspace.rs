@@ -15,14 +15,11 @@ use mcbtodo_domain::{
     },
 };
 use mcbtodo_platform::WorkspacePaths;
-use std::{
-    io::{self, Write},
-    path::PathBuf,
-};
+use std::io::{self, Write};
 
 pub(crate) fn execute(
     paths: &WorkspacePaths,
-    root: PathBuf,
+    target: crate::workspace_cli::Target,
     zone: Option<Tz>,
     scope: Option<Id>,
     action: Action,
@@ -47,7 +44,7 @@ pub(crate) fn execute(
         prepare,
         preview: false,
         confirm: None,
-        client: crate::workspace_cli::client(paths, root, false, scope)?,
+        client: crate::workspace_cli::client(paths, target, false, scope)?,
         zone: timezone(paths, zone)?,
     };
     let (query, date, options) = match action {

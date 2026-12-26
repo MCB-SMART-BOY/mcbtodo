@@ -1,5 +1,7 @@
-//! Serve one pinned root through the existing user endpoint. Only the Meros
-//! owner touches SQLite. A stalled reader or writer occupies one I/O slot.
+//! One pinned root and Meros owner for both the local socket and optional TLS.
+//! Each listener has its own I/O slots, so remote traffic cannot fill local slots.
+mod tls;
+
 use crate::endpoint::Endpoint;
 use anyhow::{Context, Result};
 use mcbtodo_application::workspace::{Workspace, serve};
@@ -14,6 +16,7 @@ use mcbtodo_protocol::{
 use rustix::net::{Shutdown, shutdown};
 use std::{
     io,
+    net::TcpListener,
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
     sync::{
@@ -29,11 +32,12 @@ use std::{
 const CLIENTS: usize = 4;
 const TRANSFER: Duration = Duration::from_secs(10);
 
-pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
+pub fn run(paths: &WorkspacePaths, root: &Path, options: &crate::Serve) -> Result<()> {
     let root = root.canonicalize().context("resolving workspace root")?;
     paths.prepare_state()?;
     let key = secret();
     let mut workspace = None;
+    let mut remote = None;
     // The owner credential is atomically replaced at every bind. Its inode
     // identifies this resident, even after a crash and a restart of the same
     // root. Keep the shutdown lock until the listener and socket are gone.
@@ -44,9 +48,10 @@ pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
         &paths.daemon_lock_path(),
         || {
             workspace = Some(Workspace::open(&root)?);
+            remote = tls::Listener::bind(options)?;
             let path = paths.socket_path().with_extension("owner");
             paths.write_state_file(&path, key.as_bytes())?;
-            if attached {
+            if options.attached {
                 lifetime = Some(Arc::new(mcbtodo_platform::private_file::read_private_file(
                     &path,
                 )?));
@@ -65,6 +70,10 @@ pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(leases) = lifetime.clone() {
         let wake = listener.try_clone()?;
+        let wake_remote = remote
+            .as_ref()
+            .map(|tls| tls.socket.try_clone())
+            .transpose()?;
         let stopping = Arc::clone(&cancel);
         thread::Builder::new()
             .name("mcbtodo-session".into())
@@ -80,7 +89,11 @@ pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
                         }
                     }
                 }
-                drop(Stop(&wake, &stopping));
+                drop(Stop {
+                    local: &wake,
+                    remote: wake_remote.as_ref(),
+                    cancel: &stopping,
+                });
             })?;
     }
     let dispatch = |caller, command| -> Result<_> {
@@ -98,7 +111,15 @@ pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
             .wait()??;
         decision(reply, uncertain, id)
     };
-    let run = serve_clients(listener, &root, identity, &key, &cancel, dispatch);
+    let run = serve_clients(
+        listener,
+        remote.as_ref(),
+        &root,
+        identity,
+        &key,
+        &cancel,
+        dispatch,
+    );
     owner.shutdown()?;
     run
 }
@@ -123,37 +144,41 @@ fn decision(
 
 fn serve_clients(
     listener: &UnixListener,
+    remote: Option<&tls::Listener>,
     root: &Path,
     identity: (mcbtodo_domain::Id, mcbtodo_domain::Id),
     key: &str,
     cancel: &AtomicBool,
     dispatch: impl Fn(Caller, Command) -> Result<Result<Reply, Failure>> + Sync,
 ) -> Result<()> {
+    let stop = || Stop {
+        local: listener,
+        remote: remote.map(|tls| &tls.socket),
+        cancel,
+    };
     thread::scope(|scope| -> Result<()> {
-        let _startup = Stop(listener, cancel);
+        let _startup = stop();
         let mut workers = Vec::new();
         for _ in 0..CLIENTS {
             let worker = thread::Builder::new().name("mcbtodo-ipc".into());
-            workers.push(worker.spawn_scoped(scope, || -> Result<()> {
-                let _stop = Stop(listener, cancel);
-                while !cancel.load(Ordering::Acquire) {
-                    let socket = match listener.accept() {
-                        Ok((socket, _)) => socket,
-                        Err(_) if cancel.load(Ordering::Acquire) => break,
-                        Err(e)
-                            if matches!(
-                                e.kind(),
-                                io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted
-                            ) =>
-                        {
-                            continue;
-                        }
-                        Err(e) => return Err(e).context("accepting workspace connection"),
-                    };
-                    exchange(socket, root, identity, key, &dispatch, cancel)?;
-                }
-                Ok(())
+            workers.push(worker.spawn_scoped(scope, || {
+                accept_clients(
+                    stop(),
+                    || listener.accept(),
+                    |socket| local_exchange(socket, root, identity, key, &dispatch, cancel),
+                )
             })?);
+            if let Some(tls) = remote {
+                let dispatch = &dispatch;
+                let worker = thread::Builder::new().name("mcbtodo-tls".into());
+                workers.push(worker.spawn_scoped(scope, move || {
+                    accept_clients(
+                        stop(),
+                        || tls.socket.accept(),
+                        |socket| tls.exchange(socket, identity, dispatch, cancel),
+                    )
+                })?);
+            }
         }
         for worker in workers {
             worker
@@ -166,15 +191,53 @@ fn serve_clients(
 
 // One fatal owner or listener failure wakes every blocking accept, including
 // when a sibling panics or the I/O pool cannot be fully started.
-struct Stop<'a>(&'a UnixListener, &'a AtomicBool);
+struct Stop<'a> {
+    local: &'a UnixListener,
+    remote: Option<&'a TcpListener>,
+    cancel: &'a AtomicBool,
+}
 impl Drop for Stop<'_> {
     fn drop(&mut self) {
-        self.1.store(true, Ordering::Release);
-        let _ = shutdown(self.0, Shutdown::Both);
+        self.cancel.store(true, Ordering::Release);
+        let _ = shutdown(self.local, Shutdown::Both);
+        if let Some(remote) = self.remote {
+            let _ = shutdown(remote, Shutdown::Both);
+        }
     }
 }
 
-fn exchange(
+fn accept_clients<S, A>(
+    stop: Stop<'_>,
+    accept: impl Fn() -> io::Result<(S, A)>,
+    exchange: impl Fn(S) -> Result<()>,
+) -> Result<()> {
+    while !stop.cancel.load(Ordering::Acquire) {
+        let socket = match accept() {
+            Ok((socket, _)) => socket,
+            Err(_) if stop.cancel.load(Ordering::Acquire) => break,
+            // Linux can surface a pending connection's network error in accept.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::NetworkDown
+                        | io::ErrorKind::NetworkUnreachable
+                        | io::ErrorKind::HostUnreachable
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(e).context("accepting workspace connection"),
+        };
+        exchange(socket)?;
+    }
+    Ok(())
+}
+
+fn local_exchange(
     socket: UnixStream,
     root: &Path,
     identity: (mcbtodo_domain::Id, mcbtodo_domain::Id),
@@ -190,14 +253,31 @@ fn exchange(
     if stream.peer() != LocalPeer::SameUser {
         return Ok(());
     }
-    let result = match read_authorized(&mut stream, root, identity, key) {
+    let request = read_authorized(&mut stream, root, identity, key);
+    respond(
+        &mut stream,
+        request,
+        dispatch,
+        UnixSocketConnection::set_deadline,
+        std::convert::identity,
+    )
+}
+
+fn respond<S: io::Write>(
+    stream: &mut S,
+    request: Result<(Caller, Command), ProtocolError>,
+    dispatch: &impl Fn(Caller, Command) -> Result<Result<Reply, Failure>>,
+    set_deadline: impl FnOnce(&mut S, Instant),
+    map_failure: impl FnOnce(Failure) -> Failure,
+) -> Result<()> {
+    let result = match request {
         Ok((caller, command)) => dispatch(caller, command)?,
         Err(ProtocolError::Io(_)) => return Ok(()),
         Err(error) => Err(Failure::admission(error)),
     };
-    stream.set_deadline(Instant::now() + TRANSFER);
-    if let Err(e) = write_result(&mut stream, result) {
-        eprintln!("mcbtodo serve: sending workspace result: {e}");
+    set_deadline(stream, Instant::now() + TRANSFER);
+    if write_result(stream, result.map_err(map_failure)).is_err() {
+        eprintln!("mcbtodo serve: could not send workspace result");
     }
     Ok(())
 }
@@ -214,6 +294,7 @@ fn uncertain_write_closes_the_whole_service_and_returns_no_rejection_frame() -> 
     let root = tmp.path().join("root");
     let socket = tmp.path().join("daemon.sock");
     let listener = UnixListener::bind(&socket)?;
+    let tls = tls::Listener::for_handshake_tests()?;
     let key = secret();
     let file = tempfile::NamedTempFile::new_in(tmp.path())?;
     std::fs::write(file.path(), &key)?;
@@ -232,12 +313,14 @@ fn uncertain_write_closes_the_whole_service_and_returns_no_rejection_frame() -> 
         }],
     });
     let owner = serve(ws, 64)?;
-    // A second client is mid-frame. It must be woken on owner failure.
+    // A stalled local frame and remote TLS handshake must both wake on owner failure.
     let _idle = UnixStream::connect(&socket)?;
+    let _idle_tls = std::net::TcpStream::connect(tls.socket.local_addr()?)?;
     thread::scope(|scope| -> Result<()> {
         let client = scope.spawn(|| request(&socket, &root, apply.clone()));
         let failed = serve_clients(
             &listener,
+            Some(&tls),
             &root,
             (base.root, base.epoch),
             &key,

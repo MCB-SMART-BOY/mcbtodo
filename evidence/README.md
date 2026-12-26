@@ -6,6 +6,7 @@
 
 ## 使用场景
 
+- 跨账号与跨设备授权可看[十机 Scope 协作](scope-cluster/report.md)。
 - 规划一天可看[个人日程](daily-planning-case3/report.md)、[研究项目](research-project-case2/report.md)及[联合候选记录](research-project-case2/joint-candidate.md)。
 - 图与文档可看[原生依赖](native-workitem-dependencies/report.md)、[搜索及编辑](workitem-edit-search/report.md)、[保存视图](workitem-saved-views/report.md)、[批量移动和中断恢复](workitem-batch-move-recovery/report.md)。
 - 换库前可看[预演](workitem-migration-preview/report.md)、[正式迁移](workitem-migration-apply/report.md)、[离线交换](phase8-logical-sync/report.md)、[Linux 安装](phase8-linux-install/report.md)。
