@@ -393,7 +393,9 @@ fn main() -> Result<()> {
                 Scenario::Resident => journeys::resident(&bin),
                 Scenario::Sdk => journeys::sdk(root, &bin),
                 Scenario::Shell => journeys::shell::run(&bin),
-                Scenario::Agents { acp, brief } => journeys::native::agents::run(&bin, &acp, &brief),
+                Scenario::Agents { acp, brief } => {
+                    journeys::native::agents::run(&bin, &acp, &brief)
+                }
                 Scenario::Native => journeys::native::run(&bin),
                 Scenario::Daily => journeys::daily(&bin),
                 Scenario::Tui => journeys::tui(&bin),

@@ -78,6 +78,9 @@ pub(crate) fn run(bin: &Path, acp: &Path, brief: &Path) -> Result<()> {
     );
     tty.step("散步\r", "标题 > 散步")?;
     tty.step("/exit\r", "未发草稿")?;
+    // The restored draft must remain editable. Clear it explicitly so closing
+    // the window does not require discarding unsaved work.
+    tty.step("\x15", "输入消息或 / 命令")?;
     tty.step("\x1b", "今日工作台")?;
     tty.quit()?;
     ensure!(before == ws.cli(&["workspace", "head"])?);
