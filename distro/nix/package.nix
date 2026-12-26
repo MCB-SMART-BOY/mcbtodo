@@ -57,6 +57,11 @@ platform.buildRustPackage {
   # The nixpkgs Cargo hook selects system SQLite even with rusqlite's bundled feature.
   nativeBuildInputs = [ pkg-config patchelf ];
   buildInputs = [ sqlite ];
+  # cargoSetupHook requests a system AWS-LC during preConfigure. Build the
+  # locked aws-lc-sys sources here, keeping system SQLite and other hooks.
+  preBuild = ''
+    export AWS_LC_SYS_USE_SYSTEM=0
+  '';
   cargoBuildFlags = [
     "--locked"
     "--package=mcbtodo"
