@@ -162,7 +162,7 @@ fn workspace_ipc_six_excludes_personal_only_clients_on_both_frame_paths() {
     let mut frame = Vec::new();
     wire::write(&mut frame, &Request::Status).unwrap();
     let envelope: serde_json::Value = serde_json::from_slice(&frame[4..]).unwrap();
-    assert_eq!(envelope["protocol_version"], 7);
+    assert_eq!(envelope["protocol_version"], 8);
 
     // An IPC 5 client cannot interpret a team as a grant subject.
     let old = br#"{"protocol_version":5,"body":{"command":"status"}}"#;

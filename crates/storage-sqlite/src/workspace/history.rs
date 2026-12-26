@@ -194,9 +194,9 @@ pub(super) fn initialize(db: &Connection, root: Scope) -> Result<()> {
         rows::write(db, change)?;
     }
     db.execute(
-        "INSERT INTO root_managers(scope,member) VALUES(?1,?2)",
+        "INSERT INTO roster(scope,user,local) VALUES(?1,?2,1)",
         params![
-            access::Managers::scope_id(id).as_bytes(),
+            access::manager_scope(id).as_bytes(),
             receipt.created[1].as_bytes()
         ],
     )?;
@@ -480,7 +480,8 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
             epoch = receipt.cursor.epoch;
             epochs.insert(epoch);
         }
-        if let [Change::Restored { from }] = changes.as_slice() {
+        if let [Change::Restored { from, local }] = changes.as_slice() {
+            facts.recovery_user(*local)?;
             let to = receipt.cursor.epoch;
             ensure!(
                 next > 0
@@ -515,11 +516,7 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
         let mut ordinal = 0;
         for change in &changes {
             match change {
-                Change::User(_)
-                | Change::Transfer(_)
-                | Change::Roster(_)
-                | Change::Session(_)
-                | Change::Grant(_)
+                Change::User(_) | Change::Roster(_) | Change::Session(_) | Change::Grant(_)
                     if next > 0 =>
                 {
                     // A later close or revocation must not conceal a broken
@@ -530,6 +527,11 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
                             == Some(facts.access_effect(change, receipt.actor.as_ref())?),
                         "invalid access receipt"
                     );
+                }
+                Change::Membership { member, .. }
+                    if member.scope == access::manager_scope(head.root) =>
+                {
+                    anyhow::bail!("reserved management roster")
                 }
                 Change::Event(e) => {
                     ensure!(

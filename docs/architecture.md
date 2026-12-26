@@ -6,7 +6,7 @@
 
 ## 一个核心程序，多个进程
 
-P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。本分支的[Scope 鉴权](scope-authorization.md)使用工作区 IPC 7 连接现有服务，Worker 私有协议保持 v2。服务和宿主命令共用对外契约。仅改变核心实现不要求客户端跟随发版。P4 将 CLI、Shell、TUI、MCP、交互式 Agent 和桌面接入同一 SDK。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。
+P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。本分支的[Scope 鉴权](scope-authorization.md)使用工作区 IPC 8 连接现有服务，Worker 私有协议保持 v2。服务和宿主命令共用对外契约。仅改变核心实现不要求客户端跟随发版。P4 将 CLI、Shell、TUI、MCP、交互式 Agent 和桌面接入同一 SDK。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。
 
 核心只构建一个可执行程序 [mcbtodo](../apps/mcbtodo/src/main.rs)。Linux 上 `mcbtodo serve` 运行[工作区服务](../apps/mcbtodo-daemon/src/lib.rs)，`mcbtodo service install` 安装用户单元。`mcbtodo mcp serve` 继续使用独立的标准输入输出协议。单根、Markdown 和一次性离线命令仍按原有规则选定根与写入者。GUI 使用独立的 `mcbtodo-desktop`，没有把图形依赖链接进核心。
 

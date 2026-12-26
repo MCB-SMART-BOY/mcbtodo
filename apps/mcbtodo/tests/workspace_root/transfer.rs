@@ -268,3 +268,74 @@ fn cli_snapshot_and_history_keep_public_session_details_only() -> Result<()> {
     assert_eq!(snapshot["cursor"], page["head"]);
     Ok(())
 }
+
+#[test]
+fn manager_roster_cli_shares_replaces_and_restores_with_a_selected_local_member() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    json(home, &["workspace", "init", "lab"])?;
+    let show = json(home, &["workspace", "show"])?;
+    let local = show["local_user"].as_str().unwrap();
+    let team = show["manager_scope"].as_str().unwrap();
+    let open = |name: &str| -> Result<(String, String)> {
+        let user = json(home, &["user", "add", name])?["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let ticket = json(
+            home,
+            &["session", "open", &user, "--out", &format!("{name}.ticket")],
+        )?;
+        Ok((user, ticket["id"].as_str().unwrap().to_owned()))
+    };
+    let (a, t1) = open("alice")?;
+    let (b, t2) = open("bob")?;
+    json(home, &["team", "add", team, &a, "--session", &t1])?;
+    let members = json(home, &["team", "list", team])?;
+    assert_eq!(members.as_array().unwrap().len(), 2);
+    json(home, &["team", "remove", team, &a])?;
+    refused(mcb(home).args(["team", "add", team, &a, "--session", &t1]))?;
+    refused(mcb(home).args(["team", "remove", team, local]))?;
+    let fresh = json(home, &["session", "open", &a, "--out", "fresh.ticket"])?;
+    json(
+        home,
+        &[
+            "team",
+            "add",
+            team,
+            &a,
+            "--session",
+            fresh["id"].as_str().unwrap(),
+        ],
+    )?;
+    json(
+        home,
+        &[
+            "session",
+            "open",
+            &a,
+            "--management",
+            "--out",
+            "extra.ticket",
+        ],
+    )?;
+    json(
+        home,
+        &["team", "replace", team, local, &b, "--session", &t2],
+    )?;
+    refused(mcb(home).arg("whoami"))?;
+    json(home, &["backup", "save"])?;
+    refused(mcb(home).args(["restore", "save", "new"]))?;
+    json(home, &["restore", "save", "new", "--manager", &a])?;
+    let restored = json(home, &["--vault", "new", "workspace", "show"])?;
+    assert_eq!(restored["local_user"], a);
+    assert_eq!(restored["manager_scope"], team);
+    assert!(
+        restored["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["closed"] == true)
+    );
+    Ok(())
+}

@@ -887,8 +887,8 @@ fn transfer_requires_a_root_ticket_and_fences_local_authority_on_restart() -> Re
         Ok(serde_json::from_slice(&r.stdout)?)
     };
     let snapshot = read(dir, &["show"])?;
-    let from = snapshot["managers"]["member"].as_str().unwrap();
-    let managers = snapshot["managers"]["scope"].as_str().unwrap();
+    let from = snapshot["local_user"].as_str().unwrap();
+    let managers = snapshot["manager_scope"].as_str().unwrap();
     assert!(snapshot["users"][0].get("owner").is_none());
     assert_eq!(json(&["team", "list", managers])?, json!([from]));
     let user = json(&["user", "add", "next"])?;
@@ -913,7 +913,7 @@ fn transfer_requires_a_root_ticket_and_fences_local_authority_on_restart() -> Re
     let result = handoff(&ticket)?;
     assert!(result.status.success(), "{result:?}");
     let r: Value = serde_json::from_slice(&result.stdout)?;
-    assert_eq!(r["effect"]["transferred"]["to"], to);
+    assert_eq!(r["effect"]["roster"]["add"], to);
     assert!(!run(&["whoami"])?.status.success());
     assert!(!run(&["user", "add", "another"])?.status.success());
     Ok(())

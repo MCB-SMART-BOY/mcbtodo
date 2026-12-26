@@ -288,7 +288,8 @@ pub struct Proposal {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot<S = Session> {
-    pub managers: Option<access::Managers>,
+    pub manager_scope: Option<Id>,
+    pub local_user: Option<Id>,
     pub users: Vec<User>,
     pub sessions: Vec<S>,
     pub grants: Vec<Grant>,
@@ -309,8 +310,9 @@ pub enum Change<S = Session> {
     /// might have been revoked after this backup was made.
     Restored {
         from: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        local: Option<Id>,
     },
-    Transfer(access::Transfer),
     User(User),
     Session(S),
     Grant(Grant),
@@ -333,7 +335,8 @@ pub enum Change<S = Session> {
 /// Rebuildable, keyed current facts. Raw resource content stays outside this index.
 #[derive(Default, Clone)]
 pub struct Facts {
-    managers: Option<access::Managers>,
+    manager_scope: Option<Id>,
+    local_user: Option<Id>,
     users: BTreeMap<Id, User>,
     grants: BTreeMap<Id, Grant>,
     sessions: BTreeMap<Id, Session>,
@@ -408,7 +411,7 @@ impl Facts {
     }
 
     fn contains(&self, id: Id) -> bool {
-        self.managers.as_ref().is_some_and(|m| m.scope == id)
+        self.manager_scope == Some(id)
             || self.users.contains_key(&id)
             || self.grants.contains_key(&id)
             || self.sessions.contains_key(&id)
@@ -428,21 +431,8 @@ impl Facts {
 
     fn replace(&mut self, change: &Change) -> Option<WorkItem> {
         match change {
-            Change::Transfer(t) => {
-                if let Some(m) = &mut self.managers {
-                    for s in self.sessions.values_mut() {
-                        if Some(s.id) == m.session || (s.user == t.to && s.id != t.session) {
-                            s.closed = true;
-                        }
-                    }
-                    m.member = t.to;
-                    m.session = Some(t.session);
-                }
-            }
-            Change::Restored { .. } => {
-                if let Some(m) = &mut self.managers {
-                    m.session = None;
-                }
+            Change::Restored { local, .. } => {
+                self.local_user = local.or_else(|| self.recovery_user(None).ok());
                 for session in self.sessions.values_mut() {
                     session.closed = true;
                 }
@@ -454,10 +444,12 @@ impl Facts {
                 if self.users.is_empty()
                     && let Some(root) = self.scopes.values().find(|s| s.home.is_none())
                 {
-                    self.managers = Some(access::Managers {
-                        scope: access::Managers::scope_id(root.id),
-                        member: row.id,
-                        session: None,
+                    let scope = access::manager_scope(root.id);
+                    self.manager_scope = Some(scope);
+                    self.local_user = Some(row.id);
+                    self.members.insert(Member {
+                        scope,
+                        item: row.id,
                     });
                 }
                 self.users.insert(row.id, row.clone());
@@ -492,6 +484,18 @@ impl Facts {
                 self.retired.insert(row.id);
             }
             Change::Roster(edit) => {
+                if self.manager_scope == Some(edit.team) {
+                    if edit.remove == self.local_user {
+                        self.local_user = None;
+                    }
+                    for s in self.sessions.values_mut() {
+                        if Some(s.user) == edit.remove
+                            || (Some(s.user) == edit.add && Some(s.id) != edit.session)
+                        {
+                            s.closed = true;
+                        }
+                    }
+                }
                 // End this membership interval permanently, including when the
                 // same account later rejoins. Descendants follow their parent.
                 if let Some(user) = edit.remove {
@@ -533,7 +537,8 @@ impl Facts {
     fn snapshot_with<S>(&self, cursor: Cursor, session: impl Fn(&Session) -> S) -> Snapshot<S> {
         Snapshot {
             cursor,
-            managers: self.managers.clone(),
+            manager_scope: self.manager_scope,
+            local_user: self.local_user,
             users: self.users.values().cloned().collect(),
             sessions: self.sessions.values().map(session).collect(),
             grants: self.grants.values().cloned().collect(),
@@ -552,7 +557,7 @@ impl Facts {
         for &id in self
             .scopes
             .keys()
-            .chain(self.managers.iter().map(|m| &m.scope))
+            .chain(self.manager_scope.iter())
             .chain(self.users.keys())
             .chain(self.grants.keys())
             .chain(self.sessions.keys())
@@ -619,7 +624,10 @@ impl Facts {
         let mut collected = BTreeSet::new();
         for m in &self.members {
             if self.users.contains_key(&m.item) {
-                check(self.scopes.contains_key(&m.scope), "invalid team member")?;
+                check(
+                    self.scopes.contains_key(&m.scope) || self.manager_scope == Some(m.scope),
+                    "invalid team member",
+                )?;
                 continue;
             }
             self.validate_member(m.scope, m.item)?;
@@ -703,7 +711,11 @@ impl State {
     }
     /// Project directly from the facts so a verifier never enters a reply.
     pub fn public_snapshot(&self, head: Cursor) -> service::PublicSnapshot {
-        self.facts.snapshot_with(head, Session::info)
+        let mut snapshot = self.facts.snapshot_with(head, Session::info);
+        snapshot
+            .members
+            .retain(|m| Some(m.scope) != snapshot.manager_scope);
+        snapshot
     }
     pub fn resource(&self, id: Id) -> Option<&Resource> {
         self.facts.resources.get(&id)
@@ -726,7 +738,10 @@ impl State {
         self.facts.events.iter()
     }
     pub fn members(&self) -> impl Iterator<Item = &Member> {
-        self.facts.members.iter()
+        self.facts
+            .members
+            .iter()
+            .filter(|m| Some(m.scope) != self.facts.manager_scope)
     }
     pub fn relations(&self) -> impl Iterator<Item = &Relation> {
         self.facts.relations.values()
@@ -875,15 +890,16 @@ impl State {
 
     /// This operation has no wire Action. Only an offline, staged restore
     /// may cross the epoch boundary. History before it remains immutable.
-    pub fn restore_plan(&self, base: &Cursor) -> Plan {
+    pub fn restore_plan(&self, base: &Cursor, requested: Option<Id>) -> Valid<Plan> {
+        let local = Some(self.facts.recovery_user(requested)?);
         let from = base.epoch;
         let mut plan = Plan::new(base, Id::new_v4());
-        plan.changes.push(Change::Restored { from });
+        plan.changes.push(Change::Restored { from, local });
         plan.receipt.effect = Some(access::Effect::Restored { from });
         plan.receipt.cursor.epoch = Id::new_v4();
         plan.receipt.cursor.seq += 1;
         plan.receipt.commit = Some(Id::new_v4());
-        plan
+        Ok(plan)
     }
 
     pub fn plan(
@@ -923,11 +939,7 @@ impl State {
             [Action::Assign { .. } | Action::Run { .. }, ..] => {
                 let user = actor
                     .map(|a| a.user)
-                    .or_else(|| {
-                        self.owner()
-                            .filter(|_| self.manager_session().is_none())
-                            .map(|u| u.id)
-                    })
+                    .or_else(|| self.local_user().map(|u| u.id))
                     .filter(|id| self.user(*id).is_some())
                     .ok_or(Invalid("unknown recording user"))?;
                 self.plan_execution(&mut plan, &req.actions, user, at_micros)?;
@@ -1214,7 +1226,8 @@ impl State {
             return Ok(());
         }
         let mut next = Facts {
-            managers: self.facts.managers.clone(),
+            manager_scope: self.facts.manager_scope,
+            local_user: self.facts.local_user,
             users: self.facts.users.clone(),
             grants: self.facts.grants.clone(),
             sessions: self.facts.sessions.clone(),

@@ -81,16 +81,30 @@ pub(super) fn upgrade(source: &Path, destination: &Path) -> Result<()> {
 /// Select the archive by its own manifest, independently of the current HOME.
 /// A broken workspace archive must never trigger a Markdown restore attempt.
 pub(super) fn restore_or_verify(source: &Path, destination: Option<&Path>) -> Result<()> {
+    restore_with_manager(source, destination, None)
+}
+pub(super) fn restore_with_manager(
+    source: &Path,
+    destination: Option<&Path>,
+    manager: Option<uuid::Uuid>,
+) -> Result<()> {
     let sqlite = metadata_if_present(&source.join(BACKUP_MANIFEST))?.is_some();
     let markdown = metadata_if_present(&source.join(MANIFEST))?.is_some();
     ensure!(
         sqlite != markdown,
         "expected exactly one supported backup manifest"
     );
+    ensure!(
+        sqlite || manager.is_none(),
+        "--manager requires a SQLite backup"
+    );
     match (sqlite, destination) {
         (true, None) => emit(Workspace::verify_backup(source)?),
         (true, Some(root)) => {
-            let installed = Workspace::restore(source, root)?;
+            let installed = match manager {
+                Some(id) => Workspace::restore_as(source, root, id)?,
+                None => Workspace::restore(source, root)?,
+            };
             eprintln!(
                 "Restored a new SQLite epoch at {}. Retire the old writer before switching. All previous sessions and grants are inactive. Review access before issuing new ones.",
                 root.display()

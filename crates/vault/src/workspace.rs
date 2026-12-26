@@ -289,10 +289,10 @@ impl Workspace {
     // Called only inside the unpublished restore. Never expose a copy with
     // the old epoch or live bearer sessions, even for an empty workspace.
     #[cfg(unix)]
-    fn begin_restored_epoch(&mut self) -> Result<()> {
+    fn begin_restored_epoch(&mut self, manager: Option<Id>) -> Result<()> {
         self.check()?;
         let base = self.head().clone();
-        let mut plan = self.state.restore_plan(&base);
+        let mut plan = self.state.restore_plan(&base, manager)?;
         self.store.restore_epoch(&base, &mut plan)?;
         self.state.apply(plan);
         self.check()

@@ -11,7 +11,14 @@ pub(super) fn create(
     bail!("workspace backup is unavailable on this platform")
 }
 
-pub(super) fn restore_or_verify(_source: &Path, destination: Option<&Path>) -> Result<()> {
+pub(super) fn restore_or_verify(source: &Path, destination: Option<&Path>) -> Result<()> {
+    restore_with_manager(source, destination, None)
+}
+pub(super) fn restore_with_manager(
+    _source: &Path,
+    destination: Option<&Path>,
+    _manager: Option<uuid::Uuid>,
+) -> Result<()> {
     if destination.is_some() {
         bail!("workspace restore is unavailable on this platform")
     }

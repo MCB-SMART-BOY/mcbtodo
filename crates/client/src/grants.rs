@@ -256,7 +256,7 @@ impl Session {
                     || m.name.len() > 4096
                     || m.owner && !(m.can_execute && m.can_review)
             })
-            || members.iter().filter(|m| m.owner).count() != 1
+            || !members.iter().any(|m| m.owner)
             || !ids.contains(&self.context.user.0)
         {
             return Err(ClientError::InvalidResponse);

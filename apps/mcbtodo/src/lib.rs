@@ -290,6 +290,8 @@ enum Command {
         after_help = "For SQLite, DESTINATION is a new root directory. Retire the old writer before switching. Restore keeps the workspace identity, starts a new epoch, closes sessions and revokes grants. It prints the original snapshot and the restored head as JSON. For Markdown, DESTINATION is a new HOME directory."
     )]
     Restore {
+        #[arg(long)]
+        manager: Option<uuid::Uuid>,
         source: PathBuf,
         destination: PathBuf,
     },
@@ -677,10 +679,11 @@ fn run(cli: Cli) -> Result<()> {
                 backup::create(&WorkspacePaths::discover()?, cli.vault.as_deref(), &path)?;
             }
             Command::Restore {
+                manager,
                 source,
                 destination,
             } => {
-                backup::restore_or_verify(&source, Some(&destination))?;
+                backup::restore_with_manager(&source, Some(&destination), manager)?;
             }
             Command::Upgrade { source, new_root } => {
                 backup::upgrade(&source, &new_root)?;

@@ -491,7 +491,7 @@ impl Store {
 
     pub fn restore_epoch(&mut self, base: &Cursor, plan: &mut Plan) -> Result<()> {
         ensure!(
-            matches!(plan.changes(), [Change::Restored { from }] if *from == base.epoch),
+            matches!(plan.changes(), [Change::Restored { from,.. }] if *from == base.epoch),
             "expected an offline restore decision"
         );
         let hash = history::restore_hash(base, &self.seal, plan.receipt().cursor.epoch)?;

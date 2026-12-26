@@ -130,12 +130,15 @@ impl Workspace {
     /// Exercise the same database recovery and epoch transition on a private
     /// copy. Verify immutable bytes without duplicating the user's payload.
     pub fn verify_backup(source: &Path) -> Result<BackupInfo> {
-        Ok(restore(source, None)?.snapshot)
+        Ok(restore(source, None, None)?.snapshot)
     }
 
     /// Restore to a new path. Never reopen the backup itself through SQLite.
     pub fn restore(source: &Path, destination: &Path) -> Result<Restored> {
-        restore(source, Some(destination))
+        restore(source, Some(destination), None)
+    }
+    pub fn restore_as(source: &Path, destination: &Path, manager: Id) -> Result<Restored> {
+        restore(source, Some(destination), Some(manager))
     }
 }
 
@@ -146,7 +149,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn restore(source: &Path, destination: Option<&Path>) -> Result<Restored> {
+fn restore(source: &Path, destination: Option<&Path>, manager: Option<Id>) -> Result<Restored> {
     let archive = Directory::private(source)?;
     archive.expect(&[BACKUP_MANIFEST, DATABASE, "objects", "files", INVENTORY])?;
     let mut bytes = Vec::new();
@@ -220,7 +223,15 @@ fn restore(source: &Path, destination: Option<&Path>) -> Result<Restored> {
             &info.files,
         )?;
         File::open(control.join("objects/sha256"))?.sync_all()?;
-        ws.begin_restored_epoch()?;
+        // Trial verification never publishes a binding.
+        let selected = if destination.is_none() {
+            ws.state
+                .manager_scope()
+                .and_then(|team| ws.state.roster(team).next())
+        } else {
+            manager
+        };
+        ws.begin_restored_epoch(selected)?;
         let head = ws.head().clone();
         drop(ws);
         File::open(&control)?.sync_all()?;

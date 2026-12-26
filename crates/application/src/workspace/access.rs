@@ -40,7 +40,7 @@ impl Resident {
                 .filter(|s| !s.closed && s.verifier == verifier)
                 .context(FailureCode::Authentication)
                 .context("invalid or closed session")?;
-            if state.manager_session() != Some(id) {
+            if !state.is_manager(s.user) {
                 if scope.is_some_and(|k| k != s.scope) {
                     return Err(FailureCode::PermissionDenied).context("outside session scope");
                 }
@@ -51,16 +51,15 @@ impl Resident {
                 Some(id),
             )
         } else {
-            if state.manager_session().is_some() {
-                return Err(FailureCode::Authentication)
-                    .context("local management has been transferred");
-            }
-            (state.owner().context("missing workspace owner")?, None)
+            (
+                state
+                    .local_user()
+                    .context(FailureCode::Authentication)
+                    .context("no local manager binding")?,
+                None,
+            )
         };
         let manager = state.is_manager(user.id);
-        if manager && state.manager_session() != session {
-            return Err(FailureCode::Authentication).context("invalid manager credential");
-        }
         let home = scope.unwrap_or(self.workspace.head().root);
         state
             .scope(home)
@@ -147,7 +146,7 @@ impl Resident {
                 | Admin::Sessions
                 | Admin::Users
                 | Admin::Roster { .. }
-                | Admin::Transfer(_)
+                | Admin::OpenManagement { .. }
                 | Admin::EditRoster(_)
                 | Admin::AddUser { .. }
                 | Admin::Audit { .. },
@@ -178,11 +177,6 @@ impl Resident {
                 Right::Read
             }
         };
-        if matches!(&command, Command::Admin(Admin::Transfer(_)))
-            && home != self.workspace.head().root
-        {
-            return Err(FailureCode::PermissionDenied).context("select workspace root to transfer");
-        }
         let grant = if manager {
             if matches!(&command, Command::Admin(Admin::Grant { via: Some(_), .. })) {
                 return Err(FailureCode::PermissionDenied).context("manager issues direct grants");
@@ -325,13 +319,32 @@ impl Resident {
             Admin::Audit { after, limit } => {
                 return Ok(Reply::Audit(self.workspace.audit(after, limit)?));
             }
-            Admin::Open { id, user, verifier } => Change::Session(Session {
-                id,
-                user,
-                scope: a.scope,
-                verifier,
-                closed: false,
-            }),
+            Admin::Open { id, user, verifier } => {
+                ensure!(
+                    !state.is_manager(user),
+                    "use session open --management for a manager"
+                );
+                Change::Session(Session {
+                    id,
+                    user,
+                    verifier,
+                    scope: a.scope,
+                    closed: false,
+                })
+            }
+            Admin::OpenManagement { id, user, verifier } => {
+                ensure!(
+                    state.is_manager(user) && a.scope == self.workspace.head().root,
+                    "management tickets require a root manager and root scope"
+                );
+                Change::Session(Session {
+                    id,
+                    user,
+                    verifier,
+                    scope: a.scope,
+                    closed: false,
+                })
+            }
             Admin::Close { id } => {
                 let mut s = state.session(id).context("unknown session")?.clone();
                 if s.closed {
@@ -347,7 +360,7 @@ impl Resident {
                 );
                 return Ok(Reply::Roster(state.roster(team).collect()));
             }
-            Admin::Transfer(t) => Change::Transfer(t),
+
             Admin::EditRoster(edit) => Change::Roster(edit),
             Admin::Grant {
                 subject,
@@ -379,7 +392,7 @@ impl Resident {
             }],
         })?;
         Ok(match change {
-            Change::Transfer(_) | Change::Roster(_) => Reply::Receipt(receipt),
+            Change::Roster(_) => Reply::Receipt(receipt),
             Change::User(u) => Reply::User(self.workspace.current()?.view_user(&u)),
             Change::Session(s) => Reply::Session(s.info()),
             Change::Grant(g) => Reply::Grant(g),

@@ -5,7 +5,69 @@ use serde::Deserialize;
 use std::{fs::File, os::unix::fs::FileExt};
 
 // SHA-256 of the released sqlite_schema.sql entries in lexical order, joined by LF.
-use mcbtodo_platform::workspace::manifest::TEAM_SOURCE;
+use mcbtodo_platform::workspace::manifest::{SINGLE_SOURCE, TEAM_SOURCE};
+const SINGLE_DDL: &str = "5c375139a07affd41ad31828709d460e0fef419b2f0a269ed336b6a835548dd0";
+
+// These two spellings exist only while verifying the former singleton
+// format. Authenticate the original receipt and bytes before translating.
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct Handoff {
+    from: Id,
+    to: Id,
+    session: Id,
+}
+#[derive(Serialize, Deserialize)]
+struct LegacyChange {
+    transfer: Handoff,
+}
+#[derive(Serialize, Deserialize)]
+struct LegacyEffect {
+    transferred: Handoff,
+}
+#[derive(Serialize, Deserialize)]
+struct HandoffReceipt {
+    effect: LegacyEffect,
+    #[serde(flatten)]
+    body: Receipt,
+}
+
+fn convert_handoff(
+    result: &[u8],
+    payload: &[u8],
+    hash: &str,
+    prev: &str,
+    root: Id,
+) -> Result<(Receipt, access::RosterEdit)> {
+    let mut old: HandoffReceipt = serde_json::from_slice(result)?;
+    let row: [LegacyChange; 1] = serde_json::from_slice(payload)?;
+    ensure!(
+        serde_json::to_vec(&row)? == payload
+            && row[0].transfer == old.effect.transferred
+            && serde_json::to_vec(&old)? == result,
+        "inconsistent source handoff"
+    );
+    let expected = std::mem::take(&mut old.body.cursor.digest);
+    let actual = digest(&serde_json::to_vec(&(
+        "workspace.commit",
+        SINGLE_SOURCE,
+        prev,
+        hash,
+        &old,
+        digest(payload),
+    ))?);
+    ensure!(actual == expected, "invalid source handoff digest");
+    old.body.cursor.digest = actual;
+    let t = old.effect.transferred;
+    let edit = access::RosterEdit {
+        team: access::manager_scope(root),
+        remove: Some(t.from),
+        add: Some(t.to),
+        session: Some(t.session),
+    };
+    old.body.effect = Some(access::Effect::Roster(edit));
+    Ok((old.body, edit))
+}
+
 const TEAM_DDL: &str = "2f4f911da210d613e7bdadcea2cc9b06baf359265eea7ece7c6f0128383f916c";
 const PERSONAL_DDL: &str = "2090153f25d5ac9e12140e7f96265378dc253d3c48562ceea03ab8e0c5cd059a";
 const SOURCE_DDL: &str = "364fc84eb0d298accf3f600dc813a996b595edffefcb8322c20dc279acf20058";
@@ -64,17 +126,21 @@ fn convert(bytes: &[u8], source: &str, genesis: bool) -> Result<Vec<Change>> {
                     name: s.name,
                     project: s.project.then(Project::default),
                 }),
-                Input::Other(Change::User(_) | Change::Transfer(_)) => {
+                Input::Other(Change::User(_)) if source != SINGLE_SOURCE => {
                     anyhow::bail!("unexpected access change")
                 }
                 Input::Other(
                     Change::Scope(_) | Change::RemovedItem(_) | Change::Restored { .. },
                 ) if source == UPGRADE_SOURCE => anyhow::bail!("unexpected change in source"),
-                Input::Other(Change::Roster(_)) if source != TEAM_SOURCE => {
+                Input::Other(Change::Roster(e))
+                    if e.session.is_some()
+                        || (source != TEAM_SOURCE && source != SINGLE_SOURCE) =>
+                {
                     anyhow::bail!("unexpected roster")
                 }
                 Input::Other(Change::Grant(ref g))
-                    if matches!(g.subject, access::Subject::Team(_))
+                    if source != SINGLE_SOURCE
+                        && matches!(g.subject, access::Subject::Team(_))
                         && (source != TEAM_SOURCE
                             || g.rights.contains(&access::Right::Delegate)) =>
                 {
@@ -99,6 +165,7 @@ fn rebind(
     owner: &OwnerLock,
 ) -> Result<(u64, String, String)> {
     let mut prior_seal = String::new();
+    let mut bound = None;
     let mut read = db.prepare(
         "SELECT r.request_hash,r.result,c.parent_hash,c.digest,d.payload
          FROM receipts r LEFT JOIN commits c ON c.commit_id=r.commit_id
@@ -118,7 +185,23 @@ fn rebind(
                 r.get::<_, Option<Vec<u8>>>(4)?,
             ))
         })?;
-        let mut receipt: Receipt = serde_json::from_slice(&result)?;
+        let (mut receipt, handoff) = if source == SINGLE_SOURCE
+            && bytes
+                .as_deref()
+                .is_some_and(|b| b.starts_with(br#"[{"transfer":"#))
+        {
+            let (r, e) = convert_handoff(
+                &result,
+                bytes.as_deref().context("missing transfer")?,
+                &hash,
+                &prev,
+                old.root,
+            )?;
+            bound = e.session;
+            (r, Some(e))
+        } else {
+            (serde_json::from_slice::<Receipt>(&result)?, None)
+        };
         let mut new_hash = None;
         if source == UPGRADE_SOURCE {
             ensure!(receipt.cursor.epoch == old.epoch, "unexpected source epoch");
@@ -128,8 +211,21 @@ fn rebind(
                 before.as_ref() == Some(&prev) && after.as_ref() == Some(&receipt.cursor.digest),
                 "source commit mismatch at {pos}"
             );
-            let changes = convert(&bytes, source, pos == 1)?;
-            if let [Change::Restored { from }] = changes.as_slice() {
+            let changes = if let Some(edit) = handoff {
+                vec![Change::Roster(edit)]
+            } else {
+                let converted = convert(&bytes, source, pos == 1)?;
+                ensure!(
+                    !converted.iter().any(
+                        |c| matches!(c,Change::Roster(e) if e.team==access::manager_scope(old.root))
+                    ),
+                    "unexpected reserved roster"
+                );
+                converted
+            };
+            if let [Change::Restored { from, local }] = changes.as_slice() {
+                ensure!(local.is_none(), "unexpected recovery binding");
+                bound = None;
                 let mut base = receipt.cursor.clone();
                 base.seq = base.seq.checked_sub(1).context("restore at genesis")?;
                 base.epoch = *from;
@@ -141,7 +237,9 @@ fn rebind(
                 base.digest = parent.clone();
                 new_hash = Some(restore_hash(&base, &digest, receipt.cursor.epoch)?);
             }
-            bind_commit(source, &prev, &hash, &mut receipt, &bytes)?;
+            if handoff.is_none() {
+                bind_commit(source, &prev, &hash, &mut receipt, &bytes)?;
+            }
             prev.clone_from(&receipt.cursor.digest);
             changes
         } else {
@@ -152,7 +250,7 @@ fn rebind(
             Vec::new()
         };
         ensure!(
-            serde_json::to_vec(&receipt)? == result,
+            handoff.is_some() || serde_json::to_vec(&receipt)? == result,
             "source digest mismatch at {pos}"
         );
         prior_seal = seal;
@@ -188,6 +286,16 @@ fn rebind(
     if let Some(ref mut guard) = confirmed {
         guard.recover(control, owner, u64::try_from(n)?, &prior_seal, &seal)?;
     }
+    if source == SINGLE_SOURCE {
+        let (scope, ticket) = db.query_row("SELECT scope,session FROM root_managers", [], |r| {
+            Ok((r.get::<_, [u8; 16]>(0)?, r.get::<_, Option<[u8; 16]>>(1)?))
+        })?;
+        ensure!(
+            scope == *access::manager_scope(old.root).as_bytes()
+                && ticket.map(Id::from_bytes) == bound,
+            "source manager binding mismatch"
+        );
+    }
     Ok((u64::try_from(n)?, parent, digest))
 }
 
@@ -218,7 +326,8 @@ impl Store {
         source: &str,
     ) -> Result<Cursor> {
         let personal = source != UPGRADE_SOURCE;
-        let team = source == TEAM_SOURCE;
+        let single = source == SINGLE_SOURCE;
+        let team = source == TEAM_SOURCE || single;
         owner.check(control)?;
         ensure!(
             !control.join("manifest.toml").try_exists()?
@@ -259,7 +368,9 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure!(
             digest(schema(&tx)?.join("\n").as_bytes())
-                == if team {
+                == if single {
+                    SINGLE_DDL
+                } else if team {
                     TEAM_DDL
                 } else if personal {
                     PERSONAL_DDL
@@ -283,35 +394,47 @@ impl Store {
             tx.execute_batch(scopes)?;
             tx.execute_batch("INSERT INTO scopes(id,name,project) SELECT id,name,project FROM original; DROP TABLE original;")?;
         }
-        tx.execute_batch(
-            "CREATE TEMP TABLE personal_grants AS SELECT * FROM grants; DROP TABLE grants; CREATE TEMP TABLE prior_users AS SELECT * FROM users; DROP TABLE users;",
-        )?;
-        for prefix in [
-            "CREATE TABLE users(",
-            "CREATE TABLE root_managers(",
-            "CREATE UNIQUE INDEX single_manager ",
-            "CREATE TABLE roster(",
-            "CREATE TABLE grants(",
-        ] {
-            if team && prefix == "CREATE TABLE roster(" {
-                continue;
-            }
-            let table = rows::SCHEMA
+        let create = |prefix: &str| -> Result<()> {
+            let ddl = rows::SCHEMA
                 .split(';')
                 .map(str::trim)
                 .find(|s| s.starts_with(prefix))
                 .context("missing access DDL")?;
-            tx.execute_batch(table)?;
-        }
-        tx.execute_batch("INSERT INTO users SELECT id,name FROM prior_users;")?;
-        ensure!(tx.execute("INSERT INTO root_managers(scope,member) SELECT ?1,id FROM prior_users WHERE owner=1",[access::Managers::scope_id(old.root).as_bytes()])?==1,"missing manager");
-        tx.execute_batch("DROP TABLE prior_users")?;
+            tx.execute_batch(ddl)?;
+            Ok(())
+        };
         if team {
             tx.execute_batch(
-                "INSERT INTO grants SELECT * FROM personal_grants; DROP TABLE personal_grants;",
+                "CREATE TEMP TABLE old_roster AS SELECT scope,user FROM roster; DROP TABLE roster;",
             )?;
+        }
+        create("CREATE TABLE roster(")?;
+        create("CREATE UNIQUE INDEX local_binding ")?;
+        if team {
+            tx.execute_batch("INSERT INTO roster(scope,user) SELECT scope,user FROM old_roster; DROP TABLE old_roster;")?;
+        }
+        if single {
+            tx.execute_batch("INSERT INTO roster(scope,user,local) SELECT scope,member,session IS NULL FROM root_managers; DROP TABLE root_managers;")?;
         } else {
-            tx.execute_batch("INSERT INTO grants(id,issuer,user,scope,rights,parent,revoked) SELECT id,issuer,user,scope,rights,parent,revoked FROM personal_grants; DROP TABLE personal_grants;")?;
+            tx.execute_batch(
+                "CREATE TEMP TABLE old_grants AS SELECT * FROM grants; DROP TABLE grants;
+                CREATE TEMP TABLE prior_users AS SELECT * FROM users; DROP TABLE users;",
+            )?;
+            create("CREATE TABLE users(")?;
+            create("CREATE TABLE grants(")?;
+            tx.execute_batch("INSERT INTO users SELECT id,name FROM prior_users;")?;
+            let inserted=tx.execute("INSERT INTO roster(scope,user,local) SELECT ?1,id,1 FROM prior_users WHERE owner=1",
+                [access::manager_scope(old.root).as_bytes()])?;
+            ensure!(inserted == 1, "missing manager");
+            if team {
+                tx.execute_batch("INSERT INTO grants SELECT * FROM old_grants;")?;
+            } else {
+                tx.execute_batch(
+                    "INSERT INTO grants(id,issuer,user,scope,rights,parent,revoked)
+                    SELECT id,issuer,user,scope,rights,parent,revoked FROM old_grants;",
+                )?;
+            }
+            tx.execute_batch("DROP TABLE old_grants; DROP TABLE prior_users;")?;
         }
         tx.execute(
             "UPDATE vault SET contract=?1, head_hash=?2, seal=?3",

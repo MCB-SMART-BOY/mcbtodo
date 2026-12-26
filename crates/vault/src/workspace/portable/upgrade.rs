@@ -3,7 +3,7 @@
 use super::*;
 use mcbtodo_platform::workspace::{
     SetupFailure,
-    manifest::{PERSONAL_SOURCE, TEAM_SOURCE},
+    manifest::{PERSONAL_SOURCE, SINGLE_SOURCE, TEAM_SOURCE},
 };
 use mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE;
 
@@ -22,7 +22,9 @@ impl Workspace {
         let old = source.join(WORKSPACE_DIR);
         let lock = OwnerLock::acquire(&old).context("locking the upgrade source")?;
         let (id, text) = manifest_text(&old)?;
-        let format = if text == manifest_for(id, TEAM_SOURCE) {
+        let format = if text == manifest_for(id, SINGLE_SOURCE) {
+            SINGLE_SOURCE
+        } else if text == manifest_for(id, TEAM_SOURCE) {
             TEAM_SOURCE
         } else {
             PERSONAL_SOURCE
@@ -80,7 +82,7 @@ impl Workspace {
                 })?;
             File::open(control.join("objects/sha256"))?.sync_all()?;
             let revisions = ws.revisions.len();
-            ws.begin_restored_epoch()?;
+            ws.begin_restored_epoch(None)?;
             let head = ws.head().clone();
             drop(ws);
             let working = Directory::workspace(&source)?;

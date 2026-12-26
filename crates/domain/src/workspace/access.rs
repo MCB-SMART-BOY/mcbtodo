@@ -18,24 +18,9 @@ pub struct UserView {
     pub name: String,
     pub owner: bool,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Managers {
-    /// Private singleton roster. Never a collection or ordinary team.
-    pub scope: Id,
-    pub member: Id,
-    pub session: Option<Id>,
-}
-impl Managers {
-    pub fn scope_id(root: Id) -> Id {
-        Id::new_v5(&root, b"mcbtodo/root-managers")
-    }
-}
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Transfer {
-    pub from: Id,
-    pub to: Id,
-    pub session: Id,
+/// Reserved subject scope, outside the content tree.
+pub fn manager_scope(root: Id) -> Id {
+    Id::new_v5(&root, b"mcbtodo/root-managers")
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Session {
@@ -107,6 +92,9 @@ pub struct RosterEdit {
     pub team: Id,
     pub remove: Option<Id>,
     pub add: Option<Id>,
+    /// Select the sole preexisting root ticket to retain on admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<Id>,
 }
 
 impl RosterEdit {
@@ -153,7 +141,7 @@ pub enum Effect {
     Restored {
         from: Id,
     },
-    Transferred(Transfer),
+
     UserAdded(Id),
     Roster(RosterEdit),
     SessionOpened(Id),
@@ -240,7 +228,11 @@ pub enum Admin {
     Roster {
         team: Id,
     },
-    Transfer(Transfer),
+    OpenManagement {
+        id: Id,
+        user: Id,
+        verifier: String,
+    },
     EditRoster(RosterEdit),
     AddUser {
         name: String,
@@ -345,17 +337,18 @@ impl Facts {
         }
     }
     pub(super) fn validate_access(&self) -> Valid<()> {
-        check(
-            match &self.managers {
-                None => self.users.is_empty(),
-                Some(m) => {
-                    self.users.contains_key(&m.member)
-                        && m.session
-                            .is_none_or(|id| self.valid_manager_session(id, m.member))
-                }
-            },
-            "expected one owner",
-        )?;
+        if !self.users.is_empty() {
+            check(
+                self.local_user.is_none_or(|u| self.is_manager(u)) && self.has_path(None, None),
+                "missing management path",
+            )?;
+            check(
+                self.sessions.values().all(|s| {
+                    s.closed || !self.is_manager(s.user) || self.valid_manager_session(s.id, s.user)
+                }),
+                "invalid manager ticket",
+            )?;
+        }
         for u in self.users.values() {
             label(&u.name)?;
         }
@@ -377,41 +370,81 @@ impl Facts {
                     .is_some_and(|scope| scope.home.is_none())
         })
     }
+    pub fn recovery_user(&self, requested: Option<Id>) -> Valid<Id> {
+        if let Some(id) = requested.or(self.local_user) {
+            check(self.is_manager(id), "recovery user must be a root manager")?;
+            return Ok(id);
+        }
+        let mut managers = self
+            .members
+            .iter()
+            .filter(|m| Some(m.scope) == self.manager_scope);
+        let user = managers.next().ok_or(Invalid("no root manager"))?.item;
+        check(
+            managers.next().is_none(),
+            "multiple managers without local binding: choose --manager USER",
+        )?;
+        Ok(user)
+    }
+    fn is_manager(&self, user: Id) -> bool {
+        self.manager_scope
+            .is_some_and(|scope| self.members.contains(&super::Member { scope, item: user }))
+    }
+
+    // Check the post-decision set of usable credentials, not just member count.
+    fn has_path(&self, removed: Option<Id>, closed: Option<Id>) -> bool {
+        self.local_user
+            .is_some_and(|u| Some(u) != removed && self.is_manager(u))
+            || self.sessions.values().any(|s| {
+                !s.closed
+                    && Some(s.user) != removed
+                    && Some(s.id) != closed
+                    && self.is_manager(s.user)
+                    && self.valid_manager_session(s.id, s.user)
+            })
+    }
+
     fn check_manager_actor(&self, actor: Option<&Attribution>) -> Valid<()> {
         check(
             actor.is_some_and(|a| {
                 a.grant.is_none()
-                    && self
-                        .managers
-                        .as_ref()
-                        .is_some_and(|m| m.member == a.user && m.session == a.session)
+                    && self.is_manager(a.user)
+                    && match a.session {
+                        None => self.local_user == Some(a.user),
+                        Some(id) => self.valid_manager_session(id, a.user),
+                    }
             }),
             "authenticated root manager required",
         )
     }
-
     /// Derive the same receipt under the pre-decision state for planning
     /// and recovery. In particular, a team issuer must hold the parent now.
     pub fn access_effect(&self, c: &Change, actor: Option<&Attribution>) -> Valid<Effect> {
         self.check_change(c)?;
         Ok(match c {
-            Change::Transfer(t) => {
-                self.check_manager_actor(actor)?;
-                check(
-                    actor.is_some_and(|a| {
-                        self.scopes.get(&a.scope).is_some_and(|s| s.home.is_none())
-                    }),
-                    "root scope required",
-                )?;
-                Effect::Transferred(*t)
-            }
             Change::Roster(edit) => {
                 self.check_manager_actor(actor)?;
+                if Some(edit.team) == self.manager_scope {
+                    check(
+                        actor.is_some_and(|a| {
+                            self.scopes.get(&a.scope).is_some_and(|s| s.home.is_none())
+                        }),
+                        "select root to manage its roster",
+                    )?;
+                }
                 Effect::Roster(*edit)
             }
             Change::User(u) => Effect::UserAdded(u.id),
-            Change::Session(s) if s.closed => Effect::SessionClosed(s.id),
-            Change::Session(s) => Effect::SessionOpened(s.id),
+            Change::Session(s) => {
+                if self.is_manager(s.user) {
+                    self.check_manager_actor(actor)?;
+                }
+                if s.closed {
+                    Effect::SessionClosed(s.id)
+                } else {
+                    Effect::SessionOpened(s.id)
+                }
+            }
             Change::Grant(g) if g.revoked => Effect::Revoked(g.id),
             Change::Grant(g) => {
                 if g.parent
@@ -437,20 +470,29 @@ impl Facts {
     }
     fn check_change(&self, c: &Change) -> Valid<()> {
         match c {
-            Change::Transfer(t) => check(
-                t.from != t.to
-                    && self.managers.as_ref().is_some_and(|m| m.member == t.from)
-                    && self.valid_manager_session(t.session, t.to),
-                "transfer requires the current manager and a live root session of another user",
-            ),
-            Change::Roster(edit) => check(
-                edit.remove != edit.add
-                    && self.scopes.contains_key(&edit.team)
-                    && edit.changes().all(|(m, present)| {
-                        self.users.contains_key(&m.item) && self.members.contains(&m) != present
-                    }),
-                "invalid or unchanged subject membership",
-            ),
+            Change::Roster(edit) => {
+                let managers = self.manager_scope == Some(edit.team);
+                check(
+                    edit.remove != edit.add
+                        && (managers || self.scopes.contains_key(&edit.team))
+                        && edit.changes().all(|(m, present)| {
+                            self.users.contains_key(&m.item) && self.members.contains(&m) != present
+                        }),
+                    "invalid or unchanged subject membership",
+                )?;
+                if managers && let Some(user) = edit.add {
+                    return check(
+                        edit.session
+                            .is_some_and(|id| self.valid_manager_session(id, user)),
+                        "select the incoming manager's live root ticket with --session",
+                    );
+                }
+                check(edit.session.is_none(), "unexpected ticket for roster edit")?;
+                check(
+                    !managers || self.has_path(edit.remove, None),
+                    "cannot remove last management path",
+                )
+            }
             Change::User(u) => {
                 label(&u.name)?;
                 check(
@@ -461,19 +503,21 @@ impl Facts {
                 )
             }
             Change::Session(s) if s.closed => check(
-                self.managers
-                    .as_ref()
-                    .is_none_or(|m| m.session != Some(s.id))
+                (!self.is_manager(s.user) || self.has_path(None, Some(s.id)))
                     && self.sessions.get(&s.id)
                         == Some(&Session {
                             closed: false,
                             ..s.clone()
                         }),
-                "invalid session close",
+                "invalid session close or last management path",
             ),
             Change::Session(s) => {
                 check(
-                    self.managers.as_ref().is_none_or(|m| m.member != s.user)
+                    (!self.is_manager(s.user)
+                        || self
+                            .scopes
+                            .get(&s.scope)
+                            .is_some_and(|scope| scope.home.is_none()))
                         && self.available(s.id),
                     "session id unavailable",
                 )?;
@@ -490,8 +534,7 @@ impl Facts {
             Change::Grant(g) => {
                 check(
                     g.subject != Subject::User(g.issuer)
-                        && (g.parent.is_some()
-                            || self.managers.as_ref().is_some_and(|m| m.member == g.issuer)),
+                        && (g.parent.is_some() || self.is_manager(g.issuer)),
                     "invalid issuer or self delegation",
                 )?;
                 check(self.available(g.id), "grant id unavailable")?;
@@ -503,13 +546,10 @@ impl Facts {
 }
 impl State {
     pub fn manager_scope(&self) -> Option<Id> {
-        self.facts.managers.as_ref().map(|m| m.scope)
+        self.facts.manager_scope
     }
-    pub fn owner(&self) -> Option<&User> {
-        self.user(self.facts.managers.as_ref()?.member)
-    }
-    pub fn manager_session(&self) -> Option<Id> {
-        self.facts.managers.as_ref()?.session
+    pub fn local_user(&self) -> Option<&User> {
+        self.user(self.facts.local_user?)
     }
     pub fn view_user(&self, u: &User) -> UserView {
         UserView {
@@ -519,8 +559,7 @@ impl State {
         }
     }
     pub fn is_manager(&self, user: Id) -> bool {
-        self.manager_scope()
-            .is_some_and(|scope| self.in_roster(user, scope))
+        self.facts.is_manager(user)
     }
     pub fn users(&self) -> impl Iterator<Item = &User> {
         self.facts.users.values()
@@ -579,21 +618,9 @@ impl State {
             .take_while(move |m| m.scope == team)
             .filter(|m| self.facts.users.contains_key(&m.item))
             .map(|m| m.item)
-            .chain(
-                self.facts
-                    .managers
-                    .iter()
-                    .filter(move |m| m.scope == team)
-                    .map(|m| m.member),
-            )
     }
-
     fn in_roster(&self, user: Id, team: Id) -> bool {
-        self.facts
-            .managers
-            .as_ref()
-            .is_some_and(|m| m.scope == team && m.member == user)
-            || self.teams.get(&user).is_some_and(|t| t.contains(&team))
+        self.teams.get(&user).is_some_and(|t| t.contains(&team))
     }
 
     pub fn holds(&self, user: Id, g: &Grant) -> bool {

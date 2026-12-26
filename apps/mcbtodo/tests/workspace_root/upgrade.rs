@@ -28,7 +28,7 @@ fn released(home: &Path, corrupt: &str) -> Result<()> {
     db.execute_batch(
         "PRAGMA foreign_keys=OFF; BEGIN;
         DROP TABLE roster;
-        DROP TABLE root_managers;
+
         DROP TABLE users;
         CREATE TABLE users(
     id BLOB PRIMARY KEY CHECK(length(id)=16),

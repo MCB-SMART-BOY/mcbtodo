@@ -952,6 +952,7 @@ fn subject_scopes_follow_direct_roster_and_keep_independent_paths_after_reopen()
             team,
             remove: (!present).then_some(user),
             add: present.then_some(user),
+            session: None,
         }))
     };
     let share = |rights| {
@@ -1017,6 +1018,7 @@ fn subject_scopes_follow_direct_roster_and_keep_independent_paths_after_reopen()
         team,
         remove: Some(student),
         add: Some(other),
+        session: None,
     }));
     let before = app.workspace.head().seq;
     let Reply::Receipt(r) = app.handle(swap.clone())? else {
@@ -1080,7 +1082,14 @@ fn team_work_records_the_real_actor_and_cannot_lend_rights_to_a_personal_delegat
     else {
         unreachable!()
     };
-    let edit = |remove, add| Command::Admin(Admin::EditRoster(RosterEdit { team, remove, add }));
+    let edit = |remove, add| {
+        Command::Admin(Admin::EditRoster(RosterEdit {
+            team,
+            remove,
+            add,
+            session: None,
+        }))
+    };
     app.handle(edit(None, Some(student)))?;
     for via in [parent, shared.id] {
         assert!(
@@ -1113,10 +1122,10 @@ fn team_work_records_the_real_actor_and_cannot_lend_rights_to_a_personal_delegat
 #[test]
 fn management_transfer_preserves_authority_history_and_exclusively_binds_one_ticket() -> Result<()>
 {
-    use mcbtodo_domain::workspace::access::{Effect, Subject, Transfer};
+    use mcbtodo_domain::workspace::access::{Effect, RosterEdit, Subject};
     let (dir, mut app) = setup(16)?;
     let root = app.workspace.head().root;
-    let from = app.workspace.current()?.owner().unwrap().id;
+    let from = app.workspace.current()?.local_user().unwrap().id;
     let (to, session) = user(&mut app, "successor")?;
     let spare = Id::new_v4();
     app.handle(Command::Admin(Admin::Open {
@@ -1142,20 +1151,25 @@ fn management_transfer_preserves_authority_history_and_exclusively_binds_one_tic
     else {
         unreachable!()
     };
-    let transfer = Transfer { from, to, session };
-    let handoff = |t| Command::Admin(Admin::Transfer(t));
+    let transfer = RosterEdit {
+        team: app.workspace.current()?.manager_scope().unwrap(),
+        remove: Some(from),
+        add: Some(to),
+        session: Some(session),
+    };
+    let handoff = |t| Command::Admin(Admin::EditRoster(t));
     let before = app.workspace.head().clone();
     assert!(app.handle_as(named(session), handoff(transfer)).is_err());
     assert!(
-        app.handle(handoff(Transfer {
-            to: peer.id,
+        app.handle(handoff(RosterEdit {
+            add: Some(peer.id),
             ..transfer
         }))
         .is_err()
     );
     assert!(
-        app.handle(handoff(Transfer {
-            from: peer.id,
+        app.handle(handoff(RosterEdit {
+            remove: Some(peer.id),
             ..transfer
         }))
         .is_err()
@@ -1164,7 +1178,7 @@ fn management_transfer_preserves_authority_history_and_exclusively_binds_one_tic
     let Reply::Receipt(r) = app.handle(handoff(transfer))? else {
         unreachable!()
     };
-    assert_eq!(r.effect, Some(Effect::Transferred(transfer)));
+    assert_eq!(r.effect, Some(Effect::Roster(transfer)));
     assert_eq!(r.actor.unwrap().user, from);
     assert_eq!(r.cursor.seq, before.seq + 1);
     assert!(app.handle(Command::Whoami).is_err());
@@ -1230,10 +1244,11 @@ fn management_transfer_preserves_authority_history_and_exclusively_binds_one_tic
     assert!(!app.workspace.current()?.active(&child));
     let Reply::Receipt(r) = app.handle_as(
         named(session),
-        handoff(Transfer {
-            from: to,
-            to: from,
-            session: back,
+        handoff(RosterEdit {
+            team: transfer.team,
+            remove: Some(to),
+            add: Some(from),
+            session: Some(back),
         }),
     )?
     else {
@@ -1255,8 +1270,8 @@ fn management_transfer_preserves_authority_history_and_exclusively_binds_one_tic
         unreachable!()
     };
     assert_eq!(
-        s.managers.unwrap().scope,
-        mcbtodo_domain::workspace::access::Managers::scope_id(root)
+        s.manager_scope.unwrap(),
+        mcbtodo_domain::workspace::access::manager_scope(root)
     );
     Ok(())
 }
@@ -1284,7 +1299,14 @@ fn rejoining_cannot_revive_old_delegations_or_their_descendants() -> Result<()> 
         session: Some((mobile, "2".repeat(64))),
         input: "shell".into(),
     };
-    let edit = |remove, add| Command::Admin(Admin::EditRoster(RosterEdit { team, remove, add }));
+    let edit = |remove, add| {
+        Command::Admin(Admin::EditRoster(RosterEdit {
+            team,
+            remove,
+            add,
+            session: None,
+        }))
+    };
     app.handle(edit(None, Some(a)))?;
     let give = |subject, via| {
         Command::Admin(Admin::Grant {
@@ -1334,5 +1356,169 @@ fn rejoining_cannot_revive_old_delegations_or_their_descendants() -> Result<()> 
     assert!(state.grant(fresh.id).unwrap().revoked);
     assert!(state.active(&second));
     assert!(!state.active(&leaf));
+    Ok(())
+}
+
+#[test]
+fn co_managers_keep_independent_paths_and_organizational_grants() -> Result<()> {
+    use mcbtodo_domain::workspace::access::{RosterEdit, Subject};
+    let (dir, mut app) = setup(16)?;
+    let state = app.workspace.current()?;
+    let local = state.local_user().unwrap().id;
+    let team = state.manager_scope().unwrap();
+    let (alice, pc) = user(&mut app, "Alice")?;
+    let Reply::User(bob) = app.handle(Command::Admin(Admin::AddUser { name: "Bob".into() }))?
+    else {
+        unreachable!()
+    };
+    let bob = bob.id;
+    let mobile = Id::new_v4();
+    let bob_call = || Caller {
+        session: Some((mobile, "2".repeat(64))),
+        input: "shell".into(),
+    };
+    app.handle(Command::Admin(Admin::Open {
+        id: mobile,
+        user: bob,
+        verifier: "2".repeat(64),
+    }))?;
+    let edit = |remove, add, session| {
+        Command::Admin(Admin::EditRoster(RosterEdit {
+            team,
+            remove,
+            add,
+            session,
+        }))
+    };
+    let join = |who, ticket| edit(None, Some(who), Some(ticket));
+    let leave = |who| edit(Some(who), None, None);
+    let close = |id| Command::Admin(Admin::Close { id });
+    assert!(app.handle(leave(local)).is_err());
+    assert!(app.handle(join(alice, mobile)).is_err());
+    assert!(app.handle(edit(None, Some(alice), None)).is_err());
+    app.handle(join(alice, pc))?;
+    let Reply::Users(users) = app.handle_as(named(pc), Command::Admin(Admin::Users))? else {
+        unreachable!()
+    };
+    assert_eq!(users.iter().filter(|u| u.owner).count(), 2);
+    assert!(app.handle(join(alice, pc)).is_err());
+    app.handle_as(named(pc), join(bob, mobile))?;
+    let Reply::Grant(grant) = app.handle_as(
+        named(pc),
+        Command::Admin(Admin::Grant {
+            subject: Subject::User(local),
+            rights: [Right::Read].into(),
+            via: None,
+        }),
+    )?
+    else {
+        unreachable!()
+    };
+    // Bob can act as a peer. The local credential belongs only to its original user.
+    app.handle_as(bob_call(), leave(local))?;
+    assert!(app.handle(Command::Whoami).is_err());
+    app.handle_as(bob_call(), close(pc))?;
+    let before = app.workspace.head().clone();
+    assert!(app.handle_as(named(pc), leave(bob)).is_err());
+    // Alice is listed but has no usable ticket.
+    assert!(app.handle_as(bob_call(), leave(bob)).is_err());
+    assert!(app.handle_as(bob_call(), close(mobile)).is_err());
+    assert_eq!(&before, app.workspace.head());
+    let new_pc = Id::new_v4();
+    let alice_call = || Caller {
+        session: Some((new_pc, "3".repeat(64))),
+        input: "cli".into(),
+    };
+    assert!(
+        app.handle_as(
+            bob_call(),
+            Command::Admin(Admin::Open {
+                id: new_pc,
+                user: alice,
+                verifier: "3".repeat(64)
+            })
+        )
+        .is_err()
+    );
+    app.handle_as(
+        bob_call(),
+        Command::Admin(Admin::OpenManagement {
+            id: new_pc,
+            user: alice,
+            verifier: "3".repeat(64),
+        }),
+    )?;
+    drop(app);
+    let mut app = Resident::new(Workspace::open(dir.path())?, 16)?;
+    assert!(app.handle(Command::Whoami).is_err());
+    let Reply::Identity(i) = app.handle_as(alice_call(), Command::Whoami)? else {
+        unreachable!()
+    };
+    assert_eq!(i.user.id, alice);
+    assert!(i.user.owner);
+    app.handle_as(bob_call(), leave(alice))?;
+    assert!(app.handle_as(alice_call(), leave(bob)).is_err());
+    assert!(app.handle_as(bob_call(), join(alice, new_pc)).is_err());
+    drop(app);
+    let mut app = Resident::new(Workspace::open(dir.path())?, 16)?;
+    let state = app.workspace.current()?;
+    assert!(state.active(&grant));
+    assert_eq!(state.grant(grant.id).unwrap().issuer, alice);
+    assert_eq!(state.roster(team).collect::<Vec<_>>(), [bob]);
+    app.handle_as(bob_call(), Command::Admin(Admin::Revoke { id: grant.id }))?;
+    assert!(app.workspace.current()?.grant(grant.id).unwrap().revoked);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_without_local_binding_requires_an_explicit_manager_when_ambiguous() -> Result<()> {
+    use mcbtodo_domain::workspace::access::RosterEdit;
+    let (_dir, mut app) = setup(16)?;
+    let team = app.workspace.current()?.manager_scope().unwrap();
+    let local = app.workspace.current()?.local_user().unwrap().id;
+    let (alice, pc) = user(&mut app, "Alice")?;
+    let Reply::User(bob) = app.handle(Command::Admin(Admin::AddUser { name: "Bob".into() }))?
+    else {
+        unreachable!()
+    };
+    let mobile = Id::new_v4();
+    app.handle(Command::Admin(Admin::Open {
+        id: mobile,
+        user: bob.id,
+        verifier: "2".repeat(64),
+    }))?;
+    for (remove, add, session) in [(None, alice, pc), (Some(local), bob.id, mobile)] {
+        app.handle(Command::Admin(Admin::EditRoster(RosterEdit {
+            team,
+            remove,
+            add: Some(add),
+            session: Some(session),
+        })))?;
+    }
+    let temp = tempfile::tempdir()?;
+    let bundle = temp.path().join("backup");
+    let restored = temp.path().join("restored");
+    app.workspace.backup(&bundle)?;
+    Workspace::verify_backup(&bundle)?;
+    assert!(Workspace::restore(&bundle, &restored).is_err());
+    assert!(Workspace::restore_as(&bundle, &restored, local).is_err());
+    assert!(!restored.exists());
+    Workspace::restore_as(&bundle, &restored, bob.id)?;
+    let mut app = Resident::new(Workspace::open(&restored)?, 16)?;
+    let state = app.workspace.current()?;
+    assert_eq!(state.roster(team).count(), 2);
+    assert_eq!(state.local_user().unwrap().id, bob.id);
+    assert!(state.sessions().all(|s| s.closed));
+    assert!(app.handle_as(named(pc), Command::Whoami).is_err());
+    assert!(
+        app.handle(Command::Admin(Admin::EditRoster(RosterEdit {
+            team,
+            remove: Some(bob.id),
+            add: None,
+            session: None
+        })))
+        .is_err()
+    );
     Ok(())
 }

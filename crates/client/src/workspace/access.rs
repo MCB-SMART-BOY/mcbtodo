@@ -101,19 +101,10 @@ impl Workspace {
         Ok(users)
     }
 
-    /// Bind the protected manager roster to exactly one existing root ticket.
+    /// Compatibility shorthand for replacing a root roster member.
     pub fn transfer(&mut self, from: Id, to: Id, session: Id) -> Result<Receipt> {
-        use mcbtodo_domain::workspace::access::{Effect, Transfer};
-        let t = Transfer { from, to, session };
-        let Reply::Receipt(r) = self.call(Command::Admin(Admin::Transfer(t)))? else {
-            bail!("unexpected transfer response")
-        };
-        ensure!(
-            r.effect == Some(Effect::Transferred(t)),
-            "unexpected transfer receipt"
-        );
-        self.check_cursor(&r.cursor)?;
-        Ok(r)
+        let team = mcbtodo_domain::workspace::access::manager_scope(self.head()?.root);
+        self.edit_roster_with_ticket(team, Some(from), Some(to), Some(session))
     }
 
     pub fn edit_roster(
@@ -122,7 +113,22 @@ impl Workspace {
         remove: Option<Id>,
         add: Option<Id>,
     ) -> Result<Receipt> {
-        let edit = RosterEdit { team, remove, add };
+        self.edit_roster_with_ticket(team, remove, add, None)
+    }
+
+    pub fn edit_roster_with_ticket(
+        &mut self,
+        team: Id,
+        remove: Option<Id>,
+        add: Option<Id>,
+        session: Option<Id>,
+    ) -> Result<Receipt> {
+        let edit = RosterEdit {
+            team,
+            remove,
+            add,
+            session,
+        };
         let Reply::Receipt(receipt) = self.call(Command::Admin(Admin::EditRoster(edit)))? else {
             bail!("unexpected roster response")
         };
@@ -160,6 +166,10 @@ impl Workspace {
     }
 
     pub fn open_session(&mut self, user: Id, out: &Path) -> Result<SessionInfo> {
+        self.issue_ticket(user, out, false)
+    }
+
+    pub fn issue_ticket(&mut self, user: Id, out: &Path, management: bool) -> Result<SessionInfo> {
         let info = self.whoami()?;
         ensure!(info.user.owner, "workspace owner required");
         let dir = out
@@ -180,14 +190,17 @@ impl Workspace {
         // credential to verify or close. Never overwrite another session.
         file.persist_noclobber(dir.join(out.file_name().context("expected ticket file")?))?;
         std::fs::File::open(&dir)?.sync_all()?;
-        let Reply::Session(session) = self
-            .call(Command::Admin(Admin::Open { id, user, verifier }))
-            .with_context(|| {
-                format!(
-                    "check session {id} before discarding the ticket at {}",
-                    out.display()
-                )
-            })?
+        let open = if management {
+            Admin::OpenManagement { id, user, verifier }
+        } else {
+            Admin::Open { id, user, verifier }
+        };
+        let Reply::Session(session) = self.call(Command::Admin(open)).with_context(|| {
+            format!(
+                "check session {id} before discarding the ticket at {}",
+                out.display()
+            )
+        })?
         else {
             bail!(
                 "check session {id} before discarding the ticket at {}",

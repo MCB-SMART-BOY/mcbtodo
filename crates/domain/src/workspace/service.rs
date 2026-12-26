@@ -389,8 +389,8 @@ impl Batch {
             .into_iter()
             .map(|change| match change {
                 Change::Session(s) => Change::Session(s.info()),
-                Change::Restored { from } => Change::Restored { from },
-                Change::Transfer(t) => Change::Transfer(t),
+                Change::Restored { from, local } => Change::Restored { from, local },
+
                 Change::User(v) => Change::User(v),
                 Change::Grant(v) => Change::Grant(v),
                 Change::Proposal(v) => Change::Proposal(v),

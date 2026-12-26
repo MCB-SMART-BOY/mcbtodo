@@ -41,7 +41,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 ### 创建会话
 
 1. `Endpoint::new(socket, root)` 接受绝对路径。默认每次 IPC 交换预算为 30 秒，`with_timeout` 可指定大于零、不超过 300 秒的期限。超时不会自动重试。
-2. 需要指定身份时使用 `Credentials::from_file(ticket)`。文件应为私有普通文件。桌面或 CLI 主动选择继承设备环境时可以用 `Credentials::from_env()`。设置了 `MCB_SESSION` 时必须成功读取该票据，未设置时尝试本机管理凭据。[在线交接](scope-authorization.md)后须用指定票据重新连接。凭据不会写入 SDK 的错误消息。
+2. 需要指定身份时使用 `Credentials::from_file(ticket)`。文件应为私有普通文件。桌面或 CLI 主动选择继承设备环境时可以用 `Credentials::from_env()`。设置了 `MCB_SESSION` 时必须成功读取该票据，未设置时尝试本机管理凭据。[在线交接](scope-authorization.md)移除本机成员后，须用有效管理票据重新连接。管理者可以有多位。凭据不会写入 SDK 的错误消息。
 3. `Client::connect` 通过认证握手读取服务构建版本、工作区类型、能力和身份。后续请求固定根 ID 与世代。相同路径上换了工作区也不能沿用旧会话。需要同时核对设备清单时启用 `host` 并使用 `host::connect`。
 4. `client.session(None)` 选择当前身份的默认 Scope。`session.in_scope(id)` 在服务核对后返回新对象。具名会话不能跳出其 Scope。`session.identity()` 读取当前授权，`client.capabilities()` 属于初始握手快照。服务仍会在实际执行时重新核对权限。
 

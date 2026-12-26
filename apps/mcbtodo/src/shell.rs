@@ -30,7 +30,7 @@ pub(super) enum Commands {
         #[command(subcommand)]
         command: Sessions,
     },
-    /// Replace the sole root manager. Supply the recipient's live root session ID.
+    /// Replace one root manager. Supply the recipient's live root session ID.
     Transfer {
         from: Id,
         to: Id,
@@ -79,6 +79,9 @@ pub(super) enum Teams {
     Add {
         team: Id,
         user: Id,
+        /// Required only for admission to the management roster.
+        #[arg(long)]
+        session: Option<Id>,
     },
     Remove {
         team: Id,
@@ -89,6 +92,8 @@ pub(super) enum Teams {
         team: Id,
         from: Id,
         to: Id,
+        #[arg(long)]
+        session: Option<Id>,
     },
     /// Grant to the roster in the selected target Scope.
     Grant {
@@ -110,6 +115,9 @@ pub(super) enum Sessions {
         user: Id,
         #[arg(long)]
         out: PathBuf,
+        /// Issue an additional root credential to a current manager.
+        #[arg(long)]
+        management: bool,
     },
     Close {
         id: Id,
@@ -151,8 +159,13 @@ pub(super) fn run(
         Commands::Whoami => emit(client.whoami()?),
         Commands::Notes => emit(client.notes()?),
         Commands::Session {
-            command: Sessions::Open { user, out },
-        } => emit(client.open_session(user, &out)?),
+            command:
+                Sessions::Open {
+                    user,
+                    out,
+                    management,
+                },
+        } => emit(client.issue_ticket(user, &out, management)?),
         Commands::User {
             command: Users::Add { name },
         } => emit(client.add_user(name)?),
@@ -173,11 +186,18 @@ pub(super) fn run(
         Commands::Transfer { from, to, session } => emit(client.transfer(from, to, session)?),
         Commands::Team { command } => match command {
             Teams::List { team } => emit(client.roster(team)?),
-            Teams::Add { team, user } => emit(client.edit_roster(team, None, Some(user))?),
+            Teams::Add {
+                team,
+                user,
+                session,
+            } => emit(client.edit_roster_with_ticket(team, None, Some(user), session)?),
             Teams::Remove { team, user } => emit(client.edit_roster(team, Some(user), None)?),
-            Teams::Replace { team, from, to } => {
-                emit(client.edit_roster(team, Some(from), Some(to))?)
-            }
+            Teams::Replace {
+                team,
+                from,
+                to,
+                session,
+            } => emit(client.edit_roster_with_ticket(team, Some(from), Some(to), session)?),
             Teams::Grant { team, rights: spec } => emit(client.grant_team(team, rights(&spec)?)?),
         },
         Commands::Grants => emit(client.grants()?),

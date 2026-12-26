@@ -290,7 +290,7 @@ fn closed_sessions_and_revoked_grants_keep_their_original_attribution() -> Resul
         ("grants", "UPDATE grants SET rights='[\"read\"]'"),
         (
             "users",
-            "UPDATE users SET name='Shadow' WHERE id NOT IN (SELECT member FROM root_managers)",
+            "UPDATE users SET name='Shadow' WHERE id NOT IN (SELECT user FROM roster WHERE local=1)",
         ),
         (
             "digest",
@@ -365,7 +365,7 @@ fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result
     for phase in ["before", "after"] {
         let tmp = seeded()?;
         let mut r = open(tmp.path())?;
-        let owner = r.state.owner().unwrap().id;
+        let owner = r.state.local_user().unwrap().id;
         let [pat, lee] = [61, 62].map(Id::from_u128);
         for (id, name) in [(pat, "Pat"), (lee, "Lee")] {
             let user = User {
@@ -560,7 +560,7 @@ fn reject_tampering_including_missing_no_op() -> Result<()> {
             "decision chain",
         ),
         ("UPDATE work_items SET title='Forged'", "work"),
-        ("DELETE FROM root_managers", "root_managers"),
+        ("DELETE FROM roster", "roster"),
         ("CREATE INDEX unauthorized ON members(item)", "schema"),
     ] {
         let tmp = seeded()?;
@@ -883,7 +883,7 @@ fn recent_changes_begin_after_restore_even_when_reopened() -> Result<()> {
     let tmp = seeded()?;
     let mut r = open(tmp.path())?;
     let base = r.store.head().clone();
-    let mut plan = r.state.restore_plan(&base);
+    let mut plan = r.state.restore_plan(&base, None)?;
     r.store.restore_epoch(&base, &mut plan)?;
     r.state.apply(plan);
     assert!(r.store.recent_changes(32, CHANGE_PAGE_BYTES)?.is_empty());
@@ -1038,7 +1038,7 @@ fn mixed_creation_and_undo_recover_the_proposal_graph_and_retired_ids() -> Resul
 
 #[test]
 fn interrupted_handoff_always_recovers_one_manager_with_the_matching_credential() -> Result<()> {
-    use access::{Attribution, Session, Transfer, User};
+    use access::{Attribution, RosterEdit, Session, User};
     let to = Id::from_u128(88);
     let session = Id::from_u128(89);
     let access = |change| Action::Access {
@@ -1046,7 +1046,7 @@ fn interrupted_handoff_always_recovers_one_manager_with_the_matching_credential(
     };
     if let Some(path) = std::env::var_os(TARGET) {
         let mut r = open(Path::new(&path))?;
-        let from = r.state.owner().unwrap().id;
+        let from = r.state.local_user().unwrap().id;
         let actor = Attribution {
             user: from,
             session: None,
@@ -1054,9 +1054,15 @@ fn interrupted_handoff_always_recovers_one_manager_with_the_matching_credential(
             scope: r.store.head().root,
             input: "cli".into(),
         };
+        let team = r.state.manager_scope().unwrap();
         accept_as(
             &mut r,
-            access(Change::Transfer(Transfer { from, to, session })),
+            access(Change::Roster(RosterEdit {
+                team,
+                remove: Some(from),
+                add: Some(to),
+                session: Some(session),
+            })),
             REQUEST,
             Some(actor),
         )?;
@@ -1065,7 +1071,7 @@ fn interrupted_handoff_always_recovers_one_manager_with_the_matching_credential(
     for phase in ["before", "after", "written", "synced", "confirmed"] {
         let tmp = seeded()?;
         let mut r = open(tmp.path())?;
-        let from = r.state.owner().unwrap().id;
+        let from = r.state.local_user().unwrap().id;
         let scope = r.store.head().root;
         let managers = r.state.manager_scope().unwrap();
         accept(
@@ -1100,7 +1106,11 @@ fn interrupted_handoff_always_recovers_one_manager_with_the_matching_credential(
             r.state.roster(managers).collect::<Vec<_>>(),
             [if committed { to } else { from }]
         );
-        assert_eq!(r.state.manager_session(), committed.then_some(session));
+        assert_eq!(
+            r.state.local_user().map(|u| u.id),
+            (!committed).then_some(from)
+        );
+        assert!(!r.state.session(session).unwrap().closed);
     }
     Ok(())
 }

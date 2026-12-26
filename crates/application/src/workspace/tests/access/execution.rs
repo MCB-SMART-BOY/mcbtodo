@@ -208,7 +208,7 @@ fn independent_execution_batches_keep_real_times_snapshots_and_every_attempt() -
 fn roles_never_grant_access_or_rebind_me_to_the_viewer() -> Result<()> {
     let (_dir, mut app) = setup(16)?;
     let root = app.workspace.head().root;
-    let owner = app.workspace.current()?.owner().unwrap().id;
+    let owner = app.workspace.current()?.local_user().unwrap().id;
     let (user, ticket) = user(&mut app, "participant")?;
     grant(&mut app, user, &[Right::Read])?;
     let work = |app: &mut Resident, actions| {
@@ -494,7 +494,7 @@ fn roster(
 fn scope_members_exclude_ungranted_accounts_and_preserve_review_identity() -> Result<()> {
     let (dir, mut app) = setup(16)?;
     let root = app.workspace.head().root;
-    let owner = app.workspace.current()?.owner().unwrap().id;
+    let owner = app.workspace.current()?.local_user().unwrap().id;
     let (exec, et) = member_account(&mut app, "worker")?;
     let (reviewer, rt) = member_account(&mut app, "reviewer")?;
     let (observer, ot) = member_account(&mut app, "observer")?;
@@ -606,7 +606,7 @@ fn scope_members_exclude_ungranted_accounts_and_preserve_review_identity() -> Re
 #[test]
 fn text_roles_never_look_up_accounts_and_revocation_only_allows_owner_interruption() -> Result<()> {
     let (_dir, mut app) = setup(8)?;
-    let owner = app.workspace.current()?.owner().unwrap().id;
+    let owner = app.workspace.current()?.local_user().unwrap().id;
     let (u, t) = member_account(&mut app, "worker")?;
     let rights = grant(&mut app, u, &[Right::Read, Right::Write])?;
     let at = Utc::now() - Duration::minutes(1);
@@ -686,7 +686,7 @@ fn revoked_delegation_cannot_start_work_and_other_live_paths_still_count() -> Re
 #[test]
 fn stopping_binds_the_starter_or_recovery_owner_and_preserves_failed_history() -> Result<()> {
     let (dir, mut app) = setup(8)?;
-    let owner = app.workspace.current()?.owner().unwrap().id;
+    let owner = app.workspace.current()?.local_user().unwrap().id;
     let (worker, ticket) = member_account(&mut app, "worker")?;
     let (peer, other) = member_account(&mut app, "peer")?;
     let rights = grant(&mut app, worker, &[Right::Read, Right::Write])?;
