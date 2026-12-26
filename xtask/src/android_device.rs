@@ -368,6 +368,11 @@ impl Job {
         let url = format!(
             "https://github.com/{REPO}/releases/download/android-v{version}/mcbtodo-android-{version}.apk"
         );
+        self.fetch(&url, path, 536870912)?;
+        self.verify(apk, path)
+    }
+
+    fn fetch(&self, url: &str, path: &Path, max: u64) -> Result<()> {
         let file = fs::File::create_new(path)?;
         // The inherited umask on a hosted runner need not be private.
         use std::os::unix::fs::PermissionsExt;
@@ -387,13 +392,13 @@ impl Job {
                 "--proto-redir",
                 "=https",
                 "--max-filesize",
-                "536870912",
-                &url,
+                &max.to_string(),
+                url,
             ])
             .stdout(file)
             .status()?;
-        ensure!(status.success(), "download failed for {version}");
-        self.verify(apk, path)
+        ensure!(status.success(), "download failed");
+        Ok(())
     }
 
     fn adb(&self) -> Command {
@@ -488,6 +493,208 @@ impl Job {
         };
         phone.attach()?;
         Ok(phone)
+    }
+}
+
+// Desktop owns this fixed-output keyboard. The test runner may only compile these
+// exact three inputs, never install an externally supplied input method APK.
+const IME_COMMIT: &str = "c4bdd448c483a3e36245c6689fdd794ec21e3d34";
+const IME_PACKAGE: &str = "io.github.mcbsmartboy.mcbtodo.imefixture";
+const IME: &str = "io.github.mcbsmartboy.mcbtodo.imefixture/.TestIme";
+const IME_SOURCES: [(&str, &str); 3] = [
+    (
+        "AndroidManifest.xml",
+        "7e8d2d985ecedb7a46d2ebba103d541798188fe7de159ddeca95a557e9bb61be",
+    ),
+    (
+        "TestIme.java",
+        "fceab55e71723f1eb3a6dcc3477db61331138ff06e0f1062e89da0908be910da",
+    ),
+    (
+        "res/xml/method.xml",
+        "dd2d0f94c1568807f8cea070488700f3772ee2a57058e2587a381a1e4c05e440",
+    ),
+];
+
+struct Fixture {
+    apk: PathBuf,
+    sha: String,
+}
+
+fn check_fixture_manifest(badging: &str, manifest: &str) -> Result<()> {
+    ensure!(
+        badging.starts_with(&format!(
+            "package: name='{IME_PACKAGE}' versionCode='1' versionName='1-test'"
+        )) && !badging.contains("uses-permission")
+            && !badging.contains("launchable-activity")
+            && manifest.contains("android.permission.BIND_INPUT_METHOD")
+            && manifest.contains("android.view.InputMethod")
+            && manifest.contains("TestIme")
+            && !manifest.contains("uses-permission"),
+        "unexpected input method package or permissions"
+    );
+    Ok(())
+}
+
+impl Job {
+    fn prepare_ime(&self) -> Result<Fixture> {
+        let src = self.stage.join("ime-source");
+        fs::DirBuilder::new().mode(0o700).create(&src)?;
+        fs::create_dir_all(src.join("res/xml"))?;
+        for (path, _) in IME_SOURCES {
+            let url = format!(
+                "https://raw.githubusercontent.com/MCB-SMART-BOY/mcbtodo-desktop/{IME_COMMIT}/android/tests/ime-fixture/{path}"
+            );
+            self.fetch(&url, &src.join(path), 65536)?;
+        }
+        self.build_ime()
+    }
+
+    fn build_ime(&self) -> Result<Fixture> {
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+        let src = self.stage.join("ime-source");
+        private(&src)?;
+        for (name, sha) in IME_SOURCES {
+            let path = src.join(name);
+            let meta = private(&path)?;
+            ensure!(
+                meta.is_file()
+                    && meta.nlink() == 1
+                    && meta.len() <= 65536
+                    && crate::engineering::digest(&path)? == sha,
+                "fixture source mismatch: {name}"
+            );
+        }
+        // Link only the checked resource file. An additional resource in the directory
+        // cannot be silently picked up by a recursive aapt2 compile.
+        let work = tempfile::Builder::new()
+            .prefix("test-ime-")
+            .tempdir_in(&self.stage)?;
+        let dir = work.path();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        let tools = self.sdk.join("build-tools/37.0.0");
+        let jar = self.sdk.join("platforms/android-37.0/android.jar");
+        let run = |exe: PathBuf| {
+            let mut cmd = self.tool(exe);
+            cmd.current_dir(dir);
+            cmd
+        };
+        let android = |name: &str| run(tools.join(name));
+        let java = |name: &str| run(self.java.join("bin").join(name));
+        fs::create_dir(dir.join("classes"))?;
+        fs::create_dir(dir.join("compiled"))?;
+        output(
+            android("aapt2")
+                .arg("compile")
+                .arg(src.join("res/xml/method.xml"))
+                .args(["-o", "compiled"]),
+        )?;
+        output(
+            android("aapt2")
+                .args(["link", "-I"])
+                .arg(&jar)
+                .arg("--manifest")
+                .arg(src.join("AndroidManifest.xml"))
+                .args([
+                    "--version-code",
+                    "1",
+                    "--version-name",
+                    "1-test",
+                    "-o",
+                    "base.apk",
+                    "compiled/xml_method.xml.flat",
+                ]),
+        )?;
+        output(
+            java("javac")
+                .args(["-encoding", "UTF-8", "--release", "17", "-classpath"])
+                .arg(&jar)
+                .args(["-d", "classes"])
+                .arg(src.join("TestIme.java")),
+        )?;
+        output(java("jar").args(["cf", "classes.jar", "-C", "classes", "."]))?;
+        output(android("d8").arg("--lib").arg(&jar).args([
+            "--min-api",
+            "26",
+            "--release",
+            "--output",
+            ".",
+            "classes.jar",
+        ]))?;
+        output(java("jar").args(["uf0", "base.apk", "classes.dex"]))?;
+        output(android("zipalign").args(["-P", "16", "4", "base.apk", "aligned.apk"]))?;
+        let badging = output(android("aapt2").args(["dump", "badging", "aligned.apk"]))?;
+        let manifest = output(android("aapt2").args([
+            "dump",
+            "xmltree",
+            "--file",
+            "AndroidManifest.xml",
+            "aligned.apk",
+        ]))?;
+        check_fixture_manifest(&badging, &manifest)?;
+
+        // Credentials are generated for this test only, confined to the private build
+        // directory, and removed before any emulator is started.
+        let mut random = [0u8; 32];
+        fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+        fs::write(dir.join("pass"), hex::encode(random))?;
+        output(java("keytool").args([
+            "-genkeypair",
+            "-keystore",
+            "fixture.p12",
+            "-storetype",
+            "PKCS12",
+            "-storepass:file",
+            "pass",
+            "-alias",
+            "fixture",
+            "-keyalg",
+            "RSA",
+            "-keysize",
+            "2048",
+            "-validity",
+            "1",
+            "-dname",
+            "CN=Disposable mcbtodo input test",
+        ]))?;
+        let apk = self.stage.join("ime-test.apk");
+        output(
+            android("apksigner")
+                .args([
+                    "sign",
+                    "--ks",
+                    "fixture.p12",
+                    "--ks-key-alias",
+                    "fixture",
+                    "--ks-pass",
+                    "file:pass",
+                    "--v4-signing-enabled",
+                    "false",
+                    "--out",
+                ])
+                .arg(&apk)
+                .arg("aligned.apk"),
+        )?;
+        let cert = output(
+            android("apksigner")
+                .args(["verify", "--verbose", "--print-certs"])
+                .arg(&apk),
+        )?;
+        ensure!(
+            cert.contains("Number of signers: 1")
+                && cert.contains("CN=Disposable mcbtodo input test")
+                && !cert.contains(SIGNER),
+            "expected a separate test signer"
+        );
+        output(android("zipalign").args(["-c", "4"]).arg(&apk))?;
+        fs::set_permissions(&apk, fs::Permissions::from_mode(0o600))?;
+        work.close()?;
+        let sha = crate::engineering::digest(&apk)?;
+        self.record(&format!(
+            "Verified Desktop {IME_COMMIT} IME sources, manifest and disposable test signature"
+        ))?;
+        Ok(Fixture { apk, sha })
     }
 }
 
@@ -1039,10 +1246,81 @@ impl Phone<'_> {
         self.job.record("PASS: same workspace, new generation, one migration record, two restored rows after cold start")
     }
 
-    fn button(&self, kind: Button) -> Result<(usize, usize)> {
+    fn ime_probe(&self, fixture: &Fixture, marker: &str) -> Result<()> {
+        self.offline()?;
         self.foreground(GPUI)?;
-        let raw = bytes(self.adb().args(["exec-out", "screencap"]))?;
-        locate_button(&raw, kind)
+        ensure!(
+            private(&fixture.apk)?.is_file()
+                && crate::engineering::digest(&fixture.apk)? == fixture.sha,
+            "staged test keyboard changed"
+        );
+        let previous = self.shell(&["settings", "get", "secure", "default_input_method"])?;
+        ensure!(safe_ime(&previous), "unexpected previous input method");
+        let report = output(
+            self.adb()
+                .args(["install", "--no-incremental"])
+                .arg(&fixture.apk),
+        )?;
+        ensure!(
+            report.lines().any(|line| line == "Success"),
+            "installing test keyboard failed"
+        );
+        self.shell(&["ime", "enable", IME])?;
+        let outcome = self.type_chinese();
+        // Always restore the prior system keyboard before testing persistence, including
+        // on a failed assertion. Never attempt cleanup after a transport change.
+        self.guard()?;
+        let reset = self.shell(&["ime", "set", &previous]);
+        let disable = self.shell(&["ime", "disable", IME]);
+        reset?;
+        disable?;
+        ensure!(
+            self.shell(&["settings", "get", "secure", "default_input_method"])? == previous,
+            "failed to restore the default keyboard"
+        );
+        self.job
+            .record("Restored the default keyboard and disabled the temporary IME")?;
+        outcome?;
+        self.cold_launch(UPGRADE)?;
+        self.work_list("ime-cold-all", marker, true)?;
+        self.check_chinese("ime-cold", TextStage::List)?;
+        self.job.record("PASS: composed, committed and retained 安卓排程验证 with a visible emoji after cold start")
+    }
+
+    fn type_chinese(&self) -> Result<()> {
+        self.shell(&["ime", "set", IME])?;
+        retry(15, || {
+            let current = self.shell(&["settings", "get", "secure", "default_input_method"])?;
+            ensure!(
+                current == IME || current == format!("{IME_PACKAGE}/{IME_PACKAGE}.TestIme"),
+                "test IME is not active"
+            );
+            Ok(())
+        })?;
+        self.tap(self.button(Button::Add)?)?;
+        let row = retry(30, || keyboard_row(&self.raw_frame()?))?;
+        self.screenshot(GPUI, "ime-ready")?;
+        self.tap((445, row))?; // 预编辑+
+        self.check_chinese("ime-composing", TextStage::Composing)?;
+        self.tap((620, keyboard_row(&self.raw_frame()?)?))?; // 确认+
+        self.check_chinese("ime-committed", TextStage::Committed)?;
+        self.tap(retry(20, || self.button(Button::Create))?)?;
+        self.check_chinese("ime-created", TextStage::Detail)
+    }
+
+    fn check_chinese(&self, name: &str, stage: TextStage) -> Result<()> {
+        self.read_frame_in(name, Display::Portrait, "chi_sim", |tsv| {
+            chinese_title(&self.raw_frame()?, tsv, stage)
+        })
+    }
+
+    fn raw_frame(&self) -> Result<Vec<u8>> {
+        self.foreground(GPUI)?;
+        bytes(self.adb().args(["exec-out", "screencap"]))
+    }
+
+    fn button(&self, kind: Button) -> Result<Point> {
+        locate_button(&self.raw_frame()?, kind)
     }
 
     fn read_screen<T>(&self, name: &str, check: impl Fn(&str) -> Result<T>) -> Result<T> {
@@ -1055,6 +1333,16 @@ impl Phone<'_> {
         display: Display,
         check: impl Fn(&str) -> Result<T>,
     ) -> Result<T> {
+        self.read_frame_in(name, display, "eng", check)
+    }
+
+    fn read_frame_in<T>(
+        &self,
+        name: &str,
+        display: Display,
+        language: &str,
+        check: impl Fn(&str) -> Result<T>,
+    ) -> Result<T> {
         retry(30, || {
             let path = self.capture(GPUI, name, display)?;
             // Try sparse text first, then a uniform block for tightly packed list rows.
@@ -1063,7 +1351,7 @@ impl Phone<'_> {
                     self.job
                         .tool("/usr/bin/tesseract")
                         .arg(&path)
-                        .args(["stdout", "--psm", mode, "-l", "eng", "tsv"]),
+                        .args(["stdout", "--psm", mode, "-l", language, "tsv"]),
                 )?;
                 let result = check(&tsv);
                 if result.is_ok() || mode == "6" {
@@ -1139,6 +1427,9 @@ pub(crate) fn run(args: Args) -> Result<()> {
     job.record(&format!("Repository {REPO}, asset {}", args.asset_id))?;
     job.verify(&update, &candidate)?;
     job.download(&old, &historical)?;
+    let fixture = (old.version == "0.2.0")
+        .then(|| job.prepare_ime())
+        .transpose()?;
     let mut phone = job.start()?;
     phone.configure()?;
     phone.install(&old, &historical, false)?;
@@ -1158,6 +1449,9 @@ pub(crate) fn run(args: Args) -> Result<()> {
     }
     phone.offline()?;
     job.record("PASS: both offline items present after two cold launches")?;
+    if let Some(fixture) = fixture {
+        phone.ime_probe(&fixture, &marker)?;
+    }
     if restore_route(&old) {
         phone.restore_backup(&old, &update, &workspace, &marker)?;
     }
@@ -1478,9 +1772,7 @@ enum Button {
     Create,
 }
 
-// GPUI draws a single surface without accessible child views. Search only the two
-// known control regions. Reject ambiguous bands and thin borders instead of blind taps.
-fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
+fn portrait_pixels(raw: &[u8]) -> Result<&[u8]> {
     const SIZE: usize = WIDTH * HEIGHT * 4;
     let header = raw
         .len()
@@ -1492,6 +1784,13 @@ fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
         field(0) == WIDTH as u32 && field(4) == HEIGHT as u32 && matches!(field(8), 1 | 2),
         "unexpected screencap format"
     );
+    Ok(&raw[header..])
+}
+
+// GPUI draws a single surface without accessible child views. Search only the two
+// known control regions. Reject ambiguous bands and thin borders instead of blind taps.
+fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
+    let raw = portrait_pixels(raw)?;
     let (xs, ys, minimum) = match kind {
         Button::Add => (620..690, 90..255, 30),
         Button::Create => (513..656, 380..920, 65),
@@ -1503,7 +1802,7 @@ fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
             && xs
                 .clone()
                 .filter(|x| {
-                    let i = header + (y * WIDTH + x) * 4;
+                    let i = (y * WIDTH + x) * 4;
                     let (r, g, b) = (raw[i], raw[i + 1], raw[i + 2]);
                     r < 150 && b > 140 && b.saturating_sub(r.max(g)) > 65
                 })
@@ -1524,6 +1823,111 @@ fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
     ))
 }
 
+fn safe_ime(previous: &str) -> bool {
+    previous.split_once('/').is_some_and(|(package, service)| {
+        !package.is_empty()
+            && !service.is_empty()
+            && package != IME_PACKAGE
+            && [package, service].iter().all(|part| {
+                part.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._".contains(&b))
+            })
+    })
+}
+
+#[derive(Clone, Copy)]
+enum TextStage {
+    Composing,
+    Committed,
+    Detail,
+    List,
+}
+
+// OCR may transcribe 🙂 as a character. Verify the visible glyph separately from
+// the fixed Chinese string. Exclude the keyboard's own caption from title searches.
+fn yellow_glyph(
+    rgba: &[u8],
+    xs: std::ops::Range<usize>,
+    ys: std::ops::Range<usize>,
+) -> Result<Point> {
+    let (mut left, mut right, mut top, mut bottom, mut count) = (WIDTH, 0, HEIGHT, 0, 0);
+    for y in ys {
+        for x in xs.clone() {
+            let i = (y * WIDTH + x) * 4;
+            if rgba[i] > 195 && rgba[i + 1] > 135 && rgba[i + 2] < 120 {
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x);
+                bottom = bottom.max(y);
+                count += 1;
+            }
+        }
+    }
+    ensure!(
+        (160..=1400).contains(&count)
+            && (14..=44).contains(&(right - left))
+            && (14..=44).contains(&(bottom - top)),
+        "expected a single yellow emoji in the title region"
+    );
+    Ok(((left + right) / 2, (top + bottom) / 2))
+}
+
+fn keyboard_row(raw: &[u8]) -> Result<usize> {
+    let (_, caption) = yellow_glyph(portrait_pixels(raw)?, 550..655, 980..1280)?;
+    Ok(caption + 62)
+}
+
+fn chinese_title(raw: &[u8], tsv: &str, stage: TextStage) -> Result<()> {
+    let rgba = portrait_pixels(raw)?;
+    let (start, xs, ys) = match stage {
+        TextStage::Composing | TextStage::Committed => (70, 220..290, 350..760),
+        TextStage::Detail => (20, 215..290, 180..460),
+        TextStage::List => (205, 320..410, 170..475),
+    };
+    let (emoji_x, line) = yellow_glyph(rgba, xs, ys)?;
+    let mut text = String::new();
+    for (x, y, word) in words(tsv) {
+        if (start..emoji_x - 12).contains(&x) && y.abs_diff(line) < 30 {
+            text.extend(
+                word.chars()
+                    .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)),
+            );
+        }
+    }
+    ensure!(
+        text.starts_with("安卓排程验证") && text.chars().count() <= 7,
+        "expected one Chinese title next to the emoji"
+    );
+    if matches!(stage, TextStage::Composing | TextStage::Committed) {
+        let underline = (line + 8..line + 25).any(|y| {
+            (86..262)
+                .filter(|x| {
+                    let i = (y * WIDTH + x) * 4;
+                    rgba[i..i + 3].iter().all(|value| *value < 130)
+                })
+                .count()
+                >= 150
+        });
+        ensure!(
+            underline == matches!(stage, TextStage::Composing),
+            "unexpected Chinese composition underline"
+        );
+    }
+    Ok(())
+}
+
+fn words(tsv: &str) -> impl Iterator<Item = (usize, usize, &str)> {
+    tsv.lines().filter_map(|line| {
+        let mut fields = line.splitn(12, '\t');
+        if fields.next()? != "5" {
+            return None;
+        }
+        let x = fields.nth(5)?.parse().ok()?;
+        let y = fields.next()?.parse().ok()?;
+        Some((x, y, fields.nth(3)?))
+    })
+}
+
 fn title_rows(
     tsv: &str,
     title: &str,
@@ -1537,15 +1941,8 @@ fn title_rows(
             .to_ascii_lowercase()
     };
     let expected = normalize(title);
-    tsv.lines()
-        .filter_map(|line| {
-            let mut fields = line.splitn(12, '\t');
-            if fields.next()? != "5" {
-                return None;
-            }
-            let x = fields.nth(5)?.parse().ok()?;
-            let y = fields.next()?.parse().ok()?;
-            let word = fields.nth(3)?;
+    words(tsv)
+        .filter_map(|(x, y, word)| {
             (xs.contains(&x) && ys.contains(&y) && normalize(word) == expected).then_some(y)
         })
         .collect()
@@ -1931,6 +2328,80 @@ mod tests {
         ] {
             assert!(review(&wrong, expected).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_reviewed_fixture_and_restorable_keyboard_are_allowed() -> Result<()> {
+        assert_eq!(hex::decode(IME_COMMIT)?.len(), 20);
+        assert_eq!(
+            IME_SOURCES.map(|(name, _)| name),
+            ["AndroidManifest.xml", "TestIme.java", "res/xml/method.xml"]
+        );
+        for (_, hash) in IME_SOURCES {
+            assert_eq!(hex::decode(hash)?.len(), 32);
+        }
+        let badge = format!("package: name='{IME_PACKAGE}' versionCode='1' versionName='1-test'");
+        let manifest = "android.permission.BIND_INPUT_METHOD android.view.InputMethod .TestIme";
+        check_fixture_manifest(&badge, manifest)?;
+        assert!(check_fixture_manifest(&badge.replace(IME_PACKAGE, PACKAGE), manifest).is_err());
+        assert!(
+            check_fixture_manifest(
+                &badge,
+                &format!("{manifest} uses-permission android.permission.INTERNET")
+            )
+            .is_err()
+        );
+        assert!(check_fixture_manifest(&badge, &manifest.replace("TestIme", "Other")).is_err());
+        assert!(safe_ime("com.android.inputmethod.latin/.LatinIME"));
+        for invalid in [
+            "null",
+            IME,
+            "/x",
+            "pkg/",
+            "p/a/b",
+            "p/a x",
+            "p/a;exit",
+            "p/$(other)",
+        ] {
+            assert!(!safe_ime(invalid));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn keyboard_caption_cannot_substitute_for_a_composed_or_committed_title() -> Result<()> {
+        let mut raw = vec![0u8; 16 + WIDTH * HEIGHT * 4];
+        for (i, v) in [WIDTH as u32, HEIGHT as u32, 1].iter().enumerate() {
+            raw[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        raw[16..].fill(255);
+        let paint = |raw: &mut [u8],
+                     xs: std::ops::Range<usize>,
+                     ys: std::ops::Range<usize>,
+                     color: [u8; 4]| {
+            for y in ys {
+                for x in xs.clone() {
+                    let i = 16 + 4 * (WIDTH * y + x);
+                    raw[i..i + 4].copy_from_slice(&color);
+                }
+            }
+        };
+        let yellow = [255, 209, 56, 255];
+        paint(&mut raw, 582..606, 1167..1191, yellow);
+        assert_eq!(keyboard_row(&raw)?, 1240);
+        let title = "5\t1\t1\t1\t1\t1\t86\t543\t149\t24\t91\t安卓排程验证\n";
+        let caption = title.replace("543", "1166");
+        assert!(chinese_title(&raw, title, TextStage::Committed).is_err());
+        paint(&mut raw, 239..264, 543..568, yellow);
+        chinese_title(&raw, title, TextStage::Committed)?;
+        assert!(chinese_title(&raw, &caption, TextStage::Committed).is_err());
+        assert!(chinese_title(&raw, title, TextStage::Composing).is_err());
+        paint(&mut raw, 84..268, 569..571, [35, 41, 48, 255]);
+        chinese_title(&raw, title, TextStage::Composing)?;
+        assert!(chinese_title(&raw, title, TextStage::Committed).is_err());
+        assert!(chinese_title(&raw, &title.repeat(2), TextStage::Composing).is_err());
+        assert!(chinese_title(&raw, title, TextStage::List).is_err());
         Ok(())
     }
 
