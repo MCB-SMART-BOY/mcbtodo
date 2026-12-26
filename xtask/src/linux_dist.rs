@@ -965,6 +965,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         verify_core(&upgraded, "aarch64", &head, "2.3.5", "0.7.2")?;
         upgraded["workspace_ipc"] = json!(WORKSPACE_IPC + 1);
         assert!(verify_core(&upgraded, "aarch64", &head, "2.3.5", "0.7.2").is_err());
+        let mut old_core = core.clone();
+        old_core["workspace_contract"] = json!("segments-v2.plan-set-v1");
+        assert!(verify_core(&old_core, "aarch64", &head, version, "0.7.2").is_err());
+        old_core
+            .as_object_mut()
+            .unwrap()
+            .remove("workspace_contract");
+        assert!(verify_core(&old_core, "aarch64", &head, version, "0.7.2").is_err());
+        let mut old_desktop = desktop.clone();
+        old_desktop
+            .as_object_mut()
+            .unwrap()
+            .remove("workspace_contract");
+        assert!(verify(&old_desktop).is_err());
         let mut pinned = desktop.clone();
         pinned["core"] = json!(version);
         assert!(verify(&pinned).is_err());
@@ -979,6 +993,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
             ("commit", &"b".repeat(40)),
             ("tag", "v1.2.4"),
             ("workspace_ipc", "3"),
+            ("workspace_contract", "segments-v2.plan-set-v1"),
         ] {
             let original = desktop[key].take();
             desktop[key] = json!(bad);

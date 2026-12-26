@@ -279,6 +279,14 @@ fn verify_the_actual_contract_and_artifact_identity_separately() -> Result<()> {
         let mut info = json!({"program":"mcbtodo", "version":version, "workspace_contract":mcbtodo_client::WORKSPACE_CONTRACT, "workspace_ipc":mcbtodo_client::WORKSPACE_IPC});
         validate_contract(&info, version)?;
         assert!(validate_contract(&info, "1.0.0").is_err());
+        let mut preview = info.clone();
+        preview["workspace_contract"] = json!("segments-v2.plan-set-v1");
+        assert!(validate_contract(&preview, version).is_err());
+        preview
+            .as_object_mut()
+            .unwrap()
+            .remove("workspace_contract");
+        assert!(validate_contract(&preview, version).is_err());
         info["workspace_ipc"] = json!(mcbtodo_client::WORKSPACE_IPC + 1);
         assert!(validate_contract(&info, version).is_err());
         info.as_object_mut().unwrap().remove("workspace_ipc");
