@@ -47,7 +47,8 @@ impl Desk {
                 );
                 ensure!(rights.contains(&Right::Read), "授权必须包括查看工作");
                 ensure!(
-                    !observed.grants.iter().any(|g| g.user == user
+                    !observed.grants.iter().any(|g| g.subject
+                        == mcbtodo_domain::workspace::access::Subject::User(user)
                         && g.issuer == self.user_id()
                         && rights.is_subset(&g.rights)),
                     "已有直接授权覆盖这些权限"
@@ -205,7 +206,7 @@ mod member_windows {
         observed.users.iter().any(|u| u.id == user && !u.owner)
             && observed.grants.iter().any(|g| {
                 g.scope == observed.scope
-                    && g.user == user
+                    && observed.covers_user(g, user)
                     && !g.revoked
                     && g.rights.contains(&Right::Read)
             })
@@ -699,7 +700,7 @@ mod member_windows {
             let reviewed_rights: BTreeSet<_> = observed
                 .grants
                 .iter()
-                .filter(|g| g.user == user)
+                .filter(|g| observed.covers_user(g, user))
                 .flat_map(|g| g.rights.iter().copied())
                 .collect();
             ensure!(
@@ -898,13 +899,14 @@ mod member_windows {
             };
             let user = member.id;
             let mut observed = ScopeAccess {
+                rosters: Default::default(),
                 cursor: cursor.clone(),
                 scope,
                 users: vec![owner.clone(), member.clone()],
                 grants: vec![Grant {
                     id: Id::from_u128(7),
                     issuer: owner.id,
-                    user,
+                    subject: mcbtodo_domain::workspace::access::Subject::User(user),
                     scope,
                     rights: [Right::Read].into(),
                     parent: None,
@@ -1209,6 +1211,7 @@ mod member_windows {
             let scope = Id::from_u128(2);
             let caller = Id::from_u128(3);
             let mut list = ScopeAccess {
+                rosters: Default::default(),
                 cursor: Cursor {
                     root: scope,
                     epoch: Id::from_u128(4),
@@ -1224,7 +1227,7 @@ mod member_windows {
                 grants: vec![Grant {
                     id: Id::from_u128(5),
                     issuer: caller,
-                    user,
+                    subject: mcbtodo_domain::workspace::access::Subject::User(user),
                     scope,
                     rights: [Right::Read].into(),
                     parent: None,

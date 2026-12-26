@@ -509,10 +509,19 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
         let mut ordinal = 0;
         for change in &changes {
             match change {
-                Change::User(_) | Change::Session(_) | Change::Grant(_) if next > 0 => {
+                Change::User(_) | Change::Roster(_) | Change::Session(_) | Change::Grant(_)
+                    if next > 0 =>
+                {
                     // A later close or revocation must not conceal a broken
                     // grant lineage or an illegal transition at issuance.
                     ensure!(changes.len() == 1, "mixed access decision");
+                    if let Change::Roster(edit) = change {
+                        facts.check_roster_actor(receipt.actor.as_ref())?;
+                        ensure!(
+                            receipt.effect == Some(access::Effect::Roster(*edit)),
+                            "invalid roster receipt"
+                        );
+                    }
                     facts.check_change(change)?;
                 }
                 Change::Event(e) => {

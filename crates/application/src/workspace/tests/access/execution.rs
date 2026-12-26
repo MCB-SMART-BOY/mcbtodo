@@ -399,7 +399,7 @@ fn pending_review_move_requires_the_current_recorder_in_the_destination() -> Res
     let destination_grant = |rights: &[Right]| Command::Scoped {
         scope: other,
         operation: Box::new(Command::Admin(Admin::Grant {
-            user: member,
+            subject: mcbtodo_domain::workspace::access::Subject::User(member),
             rights: rights.iter().copied().collect(),
             via: None,
         })),
@@ -647,7 +647,7 @@ fn revoked_delegation_cannot_start_work_and_other_live_paths_still_count() -> Re
     app.handle_as(
         member_login(lt),
         Command::Admin(Admin::Grant {
-            user: worker,
+            subject: mcbtodo_domain::workspace::access::Subject::User(worker),
             rights: [Right::Read, Right::Write].into(),
             via: Some(rights),
         }),

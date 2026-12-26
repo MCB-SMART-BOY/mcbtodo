@@ -214,7 +214,7 @@ fn closed_sessions_and_revoked_grants_keep_their_original_attribution() -> Resul
     let mut grant = Grant {
         id: Id::new_v4(),
         issuer: owner.id,
-        user: user.id,
+        subject: access::Subject::User(user.id),
         scope: base.root,
         rights: [Right::Read, Right::Write].into(),
         parent: None,
@@ -377,7 +377,7 @@ fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result
             let grant = Grant {
                 id,
                 issuer,
-                user,
+                subject: access::Subject::User(user),
                 parent,
                 scope: r.store.head().root,
                 rights: [Right::Read, Right::Delegate].into(),

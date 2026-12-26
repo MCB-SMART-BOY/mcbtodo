@@ -23,7 +23,7 @@ pub use chrono::{DateTime, NaiveDate as Date, Utc};
 pub use chrono_tz::Tz as TimeZone;
 pub use daily::{DailyAction, DailyReview, PreparedDaily};
 pub use error::ClientError;
-pub use grants::{AccessSnapshot, AccessUser, Grant, GrantOutcome, GrantReview};
+pub use grants::{AccessSnapshot, AccessUser, Grant, GrantOutcome, GrantReview, GrantSubject};
 pub use outcome::{Pending, Receipt, SubmitOutcome};
 pub use plans::{PlanOutcome, PlanReview, PlanRow};
 pub use session::{

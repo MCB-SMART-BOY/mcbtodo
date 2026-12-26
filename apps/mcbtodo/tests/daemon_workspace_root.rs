@@ -1069,7 +1069,7 @@ fn member_directory_and_native_recording_follow_live_home_scope_access() -> Resu
         name: "not a reader".into(),
     }))?;
     let Reply::Grant(grant) = ws.handle(Command::Admin(Admin::Grant {
-        user: worker.id,
+        subject: mcbtodo_domain::workspace::access::Subject::User(worker.id),
         rights: [Right::Read, Right::Write].into(),
         via: None,
     }))?

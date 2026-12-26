@@ -185,7 +185,7 @@ fn session_history_cannot_follow_moves_or_revocation() -> Result<()> {
     };
     assert!(service.handle_as(caller(), on(day)).is_err());
     let Reply::Grant(grant) = service.handle(Command::Admin(Admin::Grant {
-        user: user.id,
+        subject: mcbtodo_domain::workspace::access::Subject::User(user.id),
         rights: Right::ALL.into_iter().collect(),
         via: None,
     }))?

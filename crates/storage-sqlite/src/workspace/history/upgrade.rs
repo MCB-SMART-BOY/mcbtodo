@@ -1,11 +1,12 @@
-//! Offline import of the released boolean-project contract. Only touch an
+//! Direct offline import of released workspace contracts. Only touch an
 //! unpublished private copy. Normal recovery never accepts the old format.
 use super::*;
 use serde::Deserialize;
 use std::{fs::File, os::unix::fs::FileExt};
 
 // SHA-256 of the released sqlite_schema.sql entries in lexical order, joined by LF.
-// The only DDL difference is the shape of the scopes table.
+use mcbtodo_platform::workspace::manifest::PERSONAL_SOURCE;
+const PERSONAL_DDL: &str = "2090153f25d5ac9e12140e7f96265378dc253d3c48562ceea03ab8e0c5cd059a";
 const SOURCE_DDL: &str = "364fc84eb0d298accf3f600dc813a996b595edffefcb8322c20dc279acf20058";
 
 #[derive(Deserialize, Serialize)]
@@ -57,7 +58,16 @@ fn convert(bytes: &[u8]) -> Result<Vec<Change>> {
 // Verify every old digest against the original bytes before re-encoding.
 // Retain request hashes (intents), UUIDs, events and ordering, including
 // decisions with no change payload and therefore no increment in sequence.
-fn rebind(db: &Connection, old: &Cursor, expected: &str) -> Result<(u64, String, String)> {
+fn rebind(
+    db: &Connection,
+    old: &Cursor,
+    expected: &str,
+    source: &str,
+    mut confirmed: Option<Confirmation>,
+    control: &Path,
+    owner: &OwnerLock,
+) -> Result<(u64, String, String)> {
+    let mut prior_seal = String::new();
     let mut read = db.prepare(
         "SELECT r.request_hash,r.result,c.parent_hash,c.digest,d.payload
          FROM receipts r LEFT JOIN commits c ON c.commit_id=r.commit_id
@@ -78,14 +88,50 @@ fn rebind(db: &Connection, old: &Cursor, expected: &str) -> Result<(u64, String,
             ))
         })?;
         let mut receipt: Receipt = serde_json::from_slice(&result)?;
-        ensure!(receipt.cursor.epoch == old.epoch, "unexpected source epoch");
+        let mut new_hash = None;
+        if source == UPGRADE_SOURCE {
+            ensure!(receipt.cursor.epoch == old.epoch, "unexpected source epoch");
+        }
         let changes = if let Some(bytes) = bytes {
             ensure!(
                 before.as_ref() == Some(&prev) && after.as_ref() == Some(&receipt.cursor.digest),
                 "source commit mismatch at {pos}"
             );
-            let changes = convert(&bytes)?;
-            bind_commit(UPGRADE_SOURCE, &prev, &hash, &mut receipt, &bytes)?;
+            let changes = if source == PERSONAL_SOURCE {
+                ensure!(
+                    bytes.len() <= CHANGE_BATCH_BYTES,
+                    "oversized source payload"
+                );
+                let changes: Vec<Change> = serde_json::from_slice(&bytes)?;
+                ensure!(
+                    serde_json::to_vec(&changes)? == bytes
+                        && !changes.iter().any(|c| matches!(
+                            c,
+                            Change::Roster(_)
+                                | Change::Grant(access::Grant {
+                                    subject: access::Subject::Team(_),
+                                    ..
+                                })
+                        )),
+                    "invalid personal source payload"
+                );
+                if let [Change::Restored { from }] = changes.as_slice() {
+                    let mut base = receipt.cursor.clone();
+                    base.seq = base.seq.checked_sub(1).context("restore at genesis")?;
+                    base.epoch = *from;
+                    base.digest = prev.clone();
+                    ensure!(
+                        hash == restore_hash(&base, &seal, receipt.cursor.epoch)?,
+                        "invalid source restore"
+                    );
+                    base.digest = parent.clone();
+                    new_hash = Some(restore_hash(&base, &digest, receipt.cursor.epoch)?);
+                }
+                changes
+            } else {
+                convert(&bytes)?
+            };
+            bind_commit(source, &prev, &hash, &mut receipt, &bytes)?;
             prev.clone_from(&receipt.cursor.digest);
             changes
         } else {
@@ -99,7 +145,9 @@ fn rebind(db: &Connection, old: &Cursor, expected: &str) -> Result<(u64, String,
             serde_json::to_vec(&receipt)? == result,
             "source digest mismatch at {pos}"
         );
-        seal = decision_seal(&seal, &hash, &result)?;
+        prior_seal = seal;
+        seal = decision_seal(&prior_seal, &hash, &result)?;
+        let hash = new_hash.unwrap_or(hash);
         receipt.cursor.digest.clone_from(&parent);
         let new = Decision::encode(&digest, &parent, &hash, &mut receipt, &changes)?;
         if let Some(id) = receipt.commit {
@@ -118,8 +166,8 @@ fn rebind(db: &Connection, old: &Cursor, expected: &str) -> Result<(u64, String,
                 "missing source changes"
             );
         }
-        db.prepare_cached("UPDATE receipts SET result=?1 WHERE position=?2")?
-            .execute(params![new.result, pos])?;
+        db.prepare_cached("UPDATE receipts SET result=?1,request_hash=?3 WHERE position=?2")?
+            .execute(params![new.result, pos, hash])?;
         digest = new.seal;
         parent = receipt.cursor.digest;
     }
@@ -127,6 +175,9 @@ fn rebind(db: &Connection, old: &Cursor, expected: &str) -> Result<(u64, String,
         prev == old.digest && seal == expected,
         "source head or decision mismatch"
     );
+    if let Some(ref mut guard) = confirmed {
+        guard.recover(control, owner, u64::try_from(n)?, &prior_seal, &seal)?;
+    }
     Ok((u64::try_from(n)?, parent, digest))
 }
 
@@ -150,17 +201,23 @@ impl Store {
     /// Only for a freshly staged database and WAL pair, never a published
     /// workspace. No manifest or confirmation may exist yet. Re-open through
     /// the ordinary reader to verify every typed row before publication.
-    pub fn upgrade_copy(control: &Path, owner: &OwnerLock, index: Option<&File>) -> Result<Cursor> {
+    pub fn upgrade_copy(
+        control: &Path,
+        owner: &OwnerLock,
+        index: Option<&File>,
+        personal: bool,
+    ) -> Result<Cursor> {
         owner.check(control)?;
         ensure!(
             !control.join("manifest.toml").try_exists()?
-                && !control.join("confirmed").try_exists()?,
+                && control.join("confirmed").try_exists()? == personal,
             "expected unpublished conversion directory"
         );
         ensure!(
             !control.join("workspace.sqlite3-shm").try_exists()?,
             "expected no staged WAL index"
         );
+        let guard = personal.then(|| Confirmation::read(control)).transpose()?;
         let (mut db, path, _) = connect(control, false)?;
         let (busy, frames): (i64, i64) =
             db.query_row("PRAGMA main.wal_checkpoint(NOOP)", [], |r| {
@@ -179,28 +236,51 @@ impl Store {
         // longer WAL. Accept unused space only if the original index agrees.
         ensure!(
             busy == 0
-                && frames > 0
-                && len >= 32
-                && (len - 32).is_multiple_of(page + 24)
-                && (index.is_some() || (len - 32) / (page + 24) == u64::try_from(frames)?),
+                && (personal && frames == 0 && len == 0
+                    || frames > 0
+                        && len >= 32
+                        && (len - 32).is_multiple_of(page + 24)
+                        && (index.is_some() || (len - 32) / (page + 24) == u64::try_from(frames)?)),
             "incomplete or ambiguous source WAL, preserve the original files"
         );
         db.pragma_update(None, "foreign_keys", false)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure!(
-            digest(schema(&tx)?.join("\n").as_bytes()) == SOURCE_DDL,
+            digest(schema(&tx)?.join("\n").as_bytes())
+                == if personal { PERSONAL_DDL } else { SOURCE_DDL },
             "unexpected upgrade source schema"
         );
-        let (old, seal) = inspect_head(&tx, UPGRADE_SOURCE)?;
-        let (position, hash, converted) = rebind(&tx, &old, &seal)?;
-        tx.execute_batch("CREATE TEMP TABLE original AS SELECT * FROM scopes; DROP TABLE scopes;")?;
-        let scopes = rows::SCHEMA
-            .split(';')
-            .map(str::trim)
-            .find(|s| s.starts_with("CREATE TABLE scopes("))
-            .context("missing scope DDL")?;
-        tx.execute_batch(scopes)?;
-        tx.execute_batch("INSERT INTO scopes(id,name,project) SELECT id,name,project FROM original; DROP TABLE original;")?;
+        let source = if personal {
+            PERSONAL_SOURCE
+        } else {
+            UPGRADE_SOURCE
+        };
+        let (old, seal) = inspect_head(&tx, source)?;
+        let (position, hash, converted) = rebind(&tx, &old, &seal, source, guard, control, owner)?;
+        if !personal {
+            tx.execute_batch(
+                "CREATE TEMP TABLE original AS SELECT * FROM scopes; DROP TABLE scopes;",
+            )?;
+            let scopes = rows::SCHEMA
+                .split(';')
+                .map(str::trim)
+                .find(|s| s.starts_with("CREATE TABLE scopes("))
+                .context("missing scope DDL")?;
+            tx.execute_batch(scopes)?;
+            tx.execute_batch("INSERT INTO scopes(id,name,project) SELECT id,name,project FROM original; DROP TABLE original;")?;
+        }
+        tx.execute_batch(
+            "CREATE TEMP TABLE personal_grants AS SELECT * FROM grants; DROP TABLE grants;",
+        )?;
+        for prefix in ["CREATE TABLE roster(", "CREATE TABLE grants("] {
+            let table = rows::SCHEMA
+                .split(';')
+                .map(str::trim)
+                .find(|s| s.starts_with(prefix))
+                .context("missing access DDL")?;
+            tx.execute_batch(table)?;
+        }
+        tx.execute_batch("INSERT INTO grants(id,issuer,user,scope,rights,parent,revoked) SELECT id,issuer,user,scope,rights,parent,revoked FROM personal_grants; DROP TABLE personal_grants;")?;
         tx.execute(
             "UPDATE vault SET contract=?1, head_hash=?2, seal=?3",
             params![contract(), hash, converted],
@@ -208,6 +288,9 @@ impl Store {
         tx.commit()?;
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         db.close().map_err(|(_, e)| e)?;
+        if personal {
+            fs::remove_file(control.join("confirmed"))?;
+        }
         Confirmation::install(control, owner, position, &converted)?;
         Ok(old)
     }

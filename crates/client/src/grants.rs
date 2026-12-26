@@ -24,12 +24,18 @@ impl AccessUser {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrantSubject {
+    User(UserId),
+    Team(ScopeId),
+}
+
 /// A single grant within one scope and delegation lineage.
 #[derive(Clone)]
 pub struct Grant {
     id: GrantId,
     issuer: UserId,
-    user: UserId,
+    subject: GrantSubject,
     scope: ScopeId,
     rights: Vec<Right>,
     via: Option<GrantId>,
@@ -40,7 +46,10 @@ impl Grant {
         Self {
             id: GrantId(g.id),
             issuer: UserId(g.issuer),
-            user: UserId(g.user),
+            subject: match g.subject {
+                access::Subject::User(id) => GrantSubject::User(UserId(id)),
+                access::Subject::Team(id) => GrantSubject::Team(ScopeId(id)),
+            },
             scope: ScopeId(g.scope),
             rights: g.rights.into_iter().map(Right::from_domain).collect(),
             via: g.parent.map(GrantId),
@@ -53,8 +62,8 @@ impl Grant {
     pub fn issuer(&self) -> UserId {
         self.issuer
     }
-    pub fn user(&self) -> UserId {
-        self.user
+    pub fn subject(&self) -> GrantSubject {
+        self.subject
     }
     pub fn scope(&self) -> ScopeId {
         self.scope
@@ -104,7 +113,7 @@ impl AccessSnapshot {
             }
         } else if !self.grants.iter().any(|g| {
             Some(g.id) == via
-                && g.user == ctx.user
+                && g.subject == GrantSubject::User(ctx.user)
                 && g.rights.contains(&Right::Delegate)
                 && rights.iter().all(|r| g.rights.contains(r))
         }) {
@@ -114,7 +123,7 @@ impl AccessSnapshot {
         Ok(GrantReview {
             cursor: self.cursor.clone(),
             issuer: ctx.user,
-            user,
+            subject: GrantSubject::User(user),
             rights: access::Right::ALL
                 .into_iter()
                 .map(Right::from_domain)
@@ -138,7 +147,7 @@ impl AccessSnapshot {
         Ok(GrantReview {
             cursor: self.cursor.clone(),
             issuer: g.issuer,
-            user: g.user,
+            subject: g.subject,
             rights: g.rights.clone(),
             via: g.via,
             revoking: Some(g.id),
@@ -152,7 +161,7 @@ impl AccessSnapshot {
 pub struct GrantReview {
     cursor: Cursor,
     issuer: UserId,
-    user: UserId,
+    subject: GrantSubject,
     rights: Vec<Right>,
     via: Option<GrantId>,
     revoking: Option<GrantId>,
@@ -164,8 +173,8 @@ impl GrantReview {
     pub fn issuer(&self) -> UserId {
         self.issuer
     }
-    pub fn user(&self) -> UserId {
-        self.user
+    pub fn subject(&self) -> GrantSubject {
+        self.subject
     }
     pub fn rights(&self) -> &[Right] {
         &self.rights
@@ -181,7 +190,10 @@ impl GrantReview {
         let operation = match self.revoking {
             Some(id) => Admin::Revoke { id: id.0 },
             None => Admin::Grant {
-                user: self.user.0,
+                subject: match self.subject {
+                    GrantSubject::User(user) => access::Subject::User(user.0),
+                    GrantSubject::Team(team) => access::Subject::Team(team.0),
+                },
                 rights: access::Right::ALL
                     .into_iter()
                     .filter(|r| self.rights.contains(&Right::from_domain(*r)))
@@ -199,7 +211,7 @@ impl GrantReview {
         !g.id.0.is_nil()
             && g.scope == self.cursor.scope()
             && g.issuer == self.issuer
-            && g.user == self.user
+            && g.subject == self.subject
             && g.rights == self.rights
             && g.via == self.via
             && self.revoking == g.revoked.then_some(g.id)
@@ -274,14 +286,24 @@ impl Session {
         let caller = self.context.user.0;
         let mut ids = BTreeSet::new();
         if s.scope != self.scope().0
-            || (named && !s.users.is_empty())
+            || (named && (!s.users.is_empty() || !s.rosters.is_empty()))
             || s.grants.iter().any(|g| {
                 g.scope != s.scope
                     || g.revoked
                     || g.id.is_nil()
                     || !ids.insert(g.id)
                     || !g.rights.contains(&access::Right::Read)
-                    || (named && g.user != caller && g.issuer != caller)
+                    || match g.subject {
+                        access::Subject::User(user) => {
+                            named && user != caller && g.issuer != caller
+                        }
+                        access::Subject::Team(team) => {
+                            team.is_nil()
+                                || (!named && !s.rosters.contains_key(&team))
+                                || g.parent.is_some()
+                                || g.rights.contains(&access::Right::Delegate)
+                        }
+                    }
             })
         {
             return Err(ClientError::InvalidResponse);
@@ -304,6 +326,35 @@ impl Session {
     ) -> Result<GrantReview, ClientError> {
         self.check(observed.cursor())?;
         observed.give(user, &rights.into_iter().collect::<Vec<_>>(), via)
+    }
+
+    /// Review one direct team grant against the same workspace cursor.
+    pub fn review_team_grant(
+        &self,
+        observed: &AccessSnapshot,
+        team: ScopeId,
+        rights: impl IntoIterator<Item = Right>,
+    ) -> Result<GrantReview, ClientError> {
+        self.check(observed.cursor())?;
+        if self.context.session.is_some() {
+            return Err(ClientError::PermissionDenied);
+        }
+        let rights: Vec<_> = rights.into_iter().collect();
+        if team.0.is_nil() || !rights.contains(&Right::Read) || rights.contains(&Right::Delegate) {
+            return Err(ClientError::InvalidRequest);
+        }
+        Ok(GrantReview {
+            cursor: observed.cursor.clone(),
+            issuer: self.context.user,
+            subject: GrantSubject::Team(team),
+            rights: access::Right::ALL
+                .into_iter()
+                .map(Right::from_domain)
+                .filter(|r| rights.contains(r))
+                .collect(),
+            via: None,
+            revoking: None,
+        })
     }
 
     pub fn review_revoke(
@@ -365,7 +416,7 @@ mod tests {
         let grant = |right| Grant {
             id: GrantId(Id::new_v4()),
             issuer: owner,
-            user: context.user,
+            subject: GrantSubject::User(context.user),
             scope: context.scope,
             rights: vec![Right::Read, right],
             via: None,
@@ -405,18 +456,17 @@ mod tests {
     #[test]
     fn acknowledgement_must_match_the_exact_reviewed_grant() {
         let mut access = snapshot();
+        let target = UserId(Id::new_v4());
         let mut issued = Grant {
             id: GrantId(Id::new_v4()),
             issuer: access.cursor.context.user,
-            user: UserId(Id::new_v4()),
+            subject: GrantSubject::User(target),
             scope: access.cursor.scope(),
             rights: vec![Right::Read],
             via: Some(access.grants()[0].id()),
             revoked: false,
         };
-        let grant = access
-            .give(issued.user, &issued.rights, issued.via)
-            .unwrap();
+        let grant = access.give(target, &issued.rights, issued.via).unwrap();
         assert!(grant.matches(&issued));
         access.grants.push(issued.clone());
         let revoke = access.revoke(issued.id).unwrap();

@@ -349,7 +349,7 @@ fn measure_workspace_authority() -> Result<()> {
     };
     let grant = |app: &mut Resident, user| -> Result<Id> {
         let Reply::Grant(g) = app.handle(Command::Admin(Admin::Grant {
-            user,
+            subject: mcbtodo_domain::workspace::access::Subject::User(user),
             rights: [Right::Read].into_iter().collect(),
             via: None,
         }))?

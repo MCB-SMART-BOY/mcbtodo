@@ -32,7 +32,7 @@ fn visible_grants_are_scoped_and_revocation_cascades() -> Result<()> {
     app.handle_as(
         named(ticket),
         Command::Admin(Admin::Grant {
-            user: writer,
+            subject: mcbtodo_domain::workspace::access::Subject::User(writer),
             rights: [Right::Read].into(),
             via: Some(parent),
         }),
@@ -70,7 +70,7 @@ fn reviewed_grants_still_require_the_current_version_and_issuer() -> Result<()> 
     let give = scoped(
         &base,
         Admin::Grant {
-            user: user_id,
+            subject: mcbtodo_domain::workspace::access::Subject::User(user_id),
             rights: [Right::Read, Right::Delegate].into(),
             via: None,
         },
@@ -120,7 +120,7 @@ fn user(app: &mut Resident, name: &str) -> Result<(Id, Id)> {
 }
 fn grant(app: &mut Resident, user: Id, rights: &[Right]) -> Result<Id> {
     let Reply::Grant(g) = app.handle(Command::Admin(Admin::Grant {
-        user,
+        subject: mcbtodo_domain::workspace::access::Subject::User(user),
         rights: rights.iter().copied().collect(),
         via: None,
     }))?
@@ -601,7 +601,7 @@ fn project_dates_follow_session_visibility_and_refresh_only_the_directory() -> R
         verifier: "1".repeat(64),
     }))?;
     app.handle(scoped(Admin::Grant {
-        user,
+        subject: mcbtodo_domain::workspace::access::Subject::User(user),
         rights: [Right::Read, Right::Write].into(),
         via: None,
     }))?;
@@ -650,7 +650,7 @@ fn independent_grants_do_not_combine_and_revocation_keeps_other_paths() -> Resul
     let g2 = grant(&mut app, u, &[Read, Write])?;
     let give = |via| {
         Command::Admin(Admin::Grant {
-            user: peer.id,
+            subject: mcbtodo_domain::workspace::access::Subject::User(peer.id),
             rights: [Read, Write].into(),
             via: Some(via),
         })
@@ -899,5 +899,217 @@ fn environment_does_not_export_a_foreign_home_or_turn_membership_into_authority(
     assert!(view.resources.is_empty());
     app.handle(Command::Admin(Admin::Revoke { id: write }))?;
     assert!(app.handle_as(named(t), inventory()).is_err());
+    Ok(())
+}
+
+#[test]
+fn subject_scopes_follow_direct_roster_and_keep_independent_paths_after_reopen() -> Result<()> {
+    use mcbtodo_domain::workspace::access::{RosterEdit, Subject};
+    let (dir, mut app) = setup(16)?;
+    let root = app.workspace.head().root;
+    let (student, pc) = user(&mut app, "student")?;
+    let Reply::User(other) = app.handle(Command::Admin(Admin::AddUser {
+        name: "other".into(),
+    }))?
+    else {
+        unreachable!()
+    };
+    let other = other.id;
+    let mobile = Id::new_v4();
+    app.handle(Command::Admin(Admin::Open {
+        id: mobile,
+        user: other,
+        verifier: "2".repeat(64),
+    }))?;
+    let other_caller = || Caller {
+        session: Some((mobile, "2".repeat(64))),
+        input: "shell".into(),
+    };
+    let (team, nested) = (Id::new_v4(), Id::new_v4());
+    submit(
+        &mut app,
+        vec![
+            Action::Scope {
+                id: team,
+                home: root,
+                name: "lab".into(),
+                project: None,
+            },
+            Action::Scope {
+                id: nested,
+                home: team,
+                name: "nested".into(),
+                project: None,
+            },
+            Action::Collect {
+                scope: team,
+                item: nested,
+            },
+        ],
+    )?;
+    let join = |team, user, present: bool| {
+        Command::Admin(Admin::EditRoster(RosterEdit {
+            team,
+            remove: (!present).then_some(user),
+            add: present.then_some(user),
+        }))
+    };
+    let share = |rights| {
+        Command::Admin(Admin::Grant {
+            subject: Subject::Team(team),
+            rights,
+            via: None,
+        })
+    };
+    let rights = |app: &mut Resident, ticket| -> Result<_> {
+        let Reply::Identity(i) = app.handle_as(named(ticket), Command::Whoami)? else {
+            unreachable!()
+        };
+        Ok(i.rights)
+    };
+    assert!(app.handle_as(named(pc), join(team, student, true)).is_err());
+    assert!(
+        app.handle(share([Right::Read, Right::Delegate].into()))
+            .is_err()
+    );
+    assert!(app.handle(join(team, team, true)).is_err());
+    assert!(
+        submit(
+            &mut app,
+            vec![Action::Collect {
+                scope: team,
+                item: student
+            }]
+        )
+        .is_err()
+    );
+    let Reply::Grant(g) = app.handle(share([Right::Read, Right::Write].into()))? else {
+        unreachable!()
+    };
+    assert_eq!(g.subject, Subject::Team(team));
+    app.handle(join(nested, other, true))?;
+    app.handle(join(team, student, true))?;
+    assert!(
+        submit(
+            &mut app,
+            vec![Action::Remove {
+                scope: team,
+                item: student
+            }]
+        )
+        .is_err()
+    );
+    assert!(board(&mut app, pc, None).is_ok());
+    assert!(app.handle_as(other_caller(), Command::Head).is_err());
+    assert!(app.handle_as(named(pc), join(team, other, true)).is_err());
+    assert!(
+        app.handle_as(named(pc), Command::Admin(Admin::Roster { team }))
+            .is_err()
+    );
+    assert!(
+        app.handle_as(
+            named(pc),
+            Command::Scoped {
+                scope: team,
+                operation: Box::new(Command::Head)
+            }
+        )
+        .is_err()
+    );
+    grant(&mut app, student, &[Right::Read])?;
+    let swap = Command::Admin(Admin::EditRoster(RosterEdit {
+        team,
+        remove: Some(student),
+        add: Some(other),
+    }));
+    let before = app.workspace.head().seq;
+    let Reply::Receipt(r) = app.handle(swap.clone())? else {
+        unreachable!()
+    };
+    assert_eq!(r.cursor.seq, before + 1);
+    assert!(app.handle(swap).is_err());
+    assert_eq!(rights(&mut app, pc)?, [Right::Read].into());
+    assert!(app.handle_as(other_caller(), Command::Head).is_ok());
+    app.handle(join(team, student, true))?;
+    drop(app);
+    let mut app = Resident::new(Workspace::open(dir.path())?, 16)?;
+    assert!(rights(&mut app, pc)?.contains(&Right::Write));
+    assert!(app.handle_as(other_caller(), Command::Head).is_ok());
+    app.handle(join(team, student, false))?;
+    assert_eq!(rights(&mut app, pc)?, [Right::Read].into());
+    let Reply::Grants(gs) = app.handle_as(other_caller(), Command::Admin(Admin::Grants))? else {
+        unreachable!()
+    };
+    assert_eq!(gs, vec![g.clone()]);
+    let Reply::ScopeAccess(mine) =
+        app.handle_as(other_caller(), Command::Admin(Admin::ScopeAccess))?
+    else {
+        unreachable!()
+    };
+    assert!(mine.users.is_empty() && mine.rosters.is_empty());
+    let Reply::ScopeAccess(owner) = app.handle(Command::Admin(Admin::ScopeAccess))? else {
+        unreachable!()
+    };
+    assert!(owner.covers_user(&g, other));
+    assert!(!owner.covers_user(&g, student));
+    app.handle(Command::Admin(Admin::Revoke { id: g.id }))?;
+    assert!(app.handle_as(other_caller(), Command::Head).is_err());
+    drop(app);
+    let mut app = Resident::new(Workspace::open(dir.path())?, 16)?;
+    assert!(app.handle_as(other_caller(), Command::Head).is_err());
+    assert_eq!(rights(&mut app, pc)?, [Right::Read].into());
+    Ok(())
+}
+
+#[test]
+fn team_work_records_the_real_actor_and_cannot_lend_rights_to_a_personal_delegation() -> Result<()>
+{
+    use Right::*;
+    use mcbtodo_domain::workspace::access::RosterEdit;
+    let (_dir, mut app) = setup(8)?;
+    let team = app.workspace.head().root;
+    let (student, ticket) = user(&mut app, "researcher")?;
+    let Reply::User(agent) = app.handle(Command::Admin(Admin::AddUser {
+        name: "agent".into(),
+    }))?
+    else {
+        unreachable!()
+    };
+    let parent = grant(&mut app, student, &[Read, Delegate])?;
+    let Reply::Grant(shared) = app.handle(Command::Admin(Admin::Grant {
+        subject: mcbtodo_domain::workspace::access::Subject::Team(team),
+        via: None,
+        rights: [Read, Write].into(),
+    }))?
+    else {
+        unreachable!()
+    };
+    let edit = |remove, add| Command::Admin(Admin::EditRoster(RosterEdit { team, remove, add }));
+    app.handle(edit(None, Some(student)))?;
+    for via in [parent, shared.id] {
+        assert!(
+            app.handle_as(
+                named(ticket),
+                Command::Admin(Admin::Grant {
+                    subject: mcbtodo_domain::workspace::access::Subject::User(agent.id),
+                    rights: [Read, Write].into(),
+                    via: Some(via)
+                })
+            )
+            .is_err()
+        );
+    }
+    let work = |app: &Resident| Command::Work(request(app, vec![rename(A, "by researcher")]));
+    let Reply::Receipt(result) = app.handle_as(named(ticket), work(&app))? else {
+        unreachable!()
+    };
+    let actor = result.actor.unwrap();
+    assert_eq!(
+        (actor.user, actor.grant, actor.session),
+        (student, Some(shared.id), Some(ticket))
+    );
+    app.handle(edit(Some(student), None))?;
+    assert!(app.handle_as(named(ticket), work(&app)).is_err());
+    assert!(app.handle_as(named(ticket), Command::Head).is_ok());
     Ok(())
 }

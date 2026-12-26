@@ -138,6 +138,8 @@ impl Resident {
                 | Admin::Close { .. }
                 | Admin::Sessions
                 | Admin::Users
+                | Admin::Roster { .. }
+                | Admin::EditRoster(_)
                 | Admin::AddUser { .. }
                 | Admin::Audit { .. },
             ) => {
@@ -247,16 +249,27 @@ impl Resident {
                 } else {
                     vec![]
                 };
-                let grants = state
+                let grants: Vec<_> = state
                     .grants()
                     .filter(|g| {
                         g.scope == a.scope
-                            && (a.session.is_none() || g.user == a.user || g.issuer == a.user)
+                            && (a.session.is_none() || state.holds(a.user, g) || g.issuer == a.user)
                             && state.active(g)
                     })
                     .cloned()
                     .collect();
+                let mut rosters = std::collections::BTreeMap::new();
+                if a.session.is_none() {
+                    for g in &grants {
+                        if let Subject::Team(team) = g.subject {
+                            rosters
+                                .entry(team)
+                                .or_insert_with(|| state.roster(team).collect());
+                        }
+                    }
+                }
                 return Ok(Reply::ScopeAccess(Box::new(ScopeAccess {
+                    rosters,
                     cursor: self.workspace.head().clone(),
                     scope: a.scope,
                     users,
@@ -281,7 +294,7 @@ impl Resident {
                         .filter(|g| {
                             a.session.is_none()
                                 || (g.scope == a.scope
-                                    && (g.user == a.user || g.issuer == a.user)
+                                    && (state.holds(a.user, g) || g.issuer == a.user)
                                     && state.active(g))
                         })
                         .cloned()
@@ -306,10 +319,19 @@ impl Resident {
                 s.closed = true;
                 Change::Session(s)
             }
-            Admin::Grant { user, rights, via } => Change::Grant(Grant {
+            Admin::Roster { team } => {
+                state.scope(team).context("unknown team scope")?;
+                return Ok(Reply::Roster(state.roster(team).collect()));
+            }
+            Admin::EditRoster(edit) => Change::Roster(edit),
+            Admin::Grant {
+                subject,
+                rights,
+                via,
+            } => Change::Grant(Grant {
                 id: Id::new_v4(),
                 issuer: a.user,
-                user,
+                subject,
                 scope: a.scope,
                 rights,
                 parent: via,
@@ -324,7 +346,7 @@ impl Resident {
                 Change::Grant(g)
             }
         };
-        self.submit(&Request {
+        let receipt = self.submit(&Request {
             request_id: Id::new_v4(),
             base: self.workspace.head().clone(),
             actions: vec![Action::Access {
@@ -332,6 +354,7 @@ impl Resident {
             }],
         })?;
         Ok(match change {
+            Change::Roster(_) => Reply::Receipt(receipt),
             Change::User(u) => Reply::User(u),
             Change::Session(s) => Reply::Session(s.info()),
             Change::Grant(g) => Reply::Grant(g),

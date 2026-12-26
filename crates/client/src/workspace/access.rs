@@ -3,7 +3,7 @@ use super::{Access, Command, Id, Reply, Workspace};
 use anyhow::{Context, Result, bail, ensure};
 use mcbtodo_domain::workspace::{
     Receipt,
-    access::{Admin, Grant, Identity, Right, SessionInfo, User},
+    access::{Admin, Grant, Identity, Right, RosterEdit, SessionInfo, Subject, User},
     service::ScopeNotes,
 };
 use std::{collections::BTreeSet, io::Write, path::Path};
@@ -66,11 +66,61 @@ impl Workspace {
     }
 
     pub fn grant(&mut self, user: Id, rights: BTreeSet<Right>, via: Option<Id>) -> Result<Grant> {
-        let Reply::Grant(result) = self.call(Command::Admin(Admin::Grant { user, rights, via }))?
+        self.issue(Subject::User(user), rights, via)
+    }
+
+    fn issue(
+        &mut self,
+        subject: Subject,
+        rights: BTreeSet<Right>,
+        via: Option<Id>,
+    ) -> Result<Grant> {
+        let Reply::Grant(result) = self.call(Command::Admin(Admin::Grant {
+            subject,
+            rights: rights.clone(),
+            via,
+        }))?
         else {
             bail!("unexpected identity response")
         };
+        ensure!(
+            result.subject == subject
+                && result.rights == rights
+                && result.parent == via
+                && !result.revoked
+                && self.scope.is_none_or(|id| result.scope == id),
+            "unexpected grant response"
+        );
         Ok(result)
+    }
+
+    pub fn roster(&mut self, team: Id) -> Result<Vec<Id>> {
+        let Reply::Roster(users) = self.call(Command::Admin(Admin::Roster { team }))? else {
+            bail!("unexpected roster response")
+        };
+        Ok(users)
+    }
+
+    pub fn edit_roster(
+        &mut self,
+        team: Id,
+        remove: Option<Id>,
+        add: Option<Id>,
+    ) -> Result<Receipt> {
+        let edit = RosterEdit { team, remove, add };
+        let Reply::Receipt(receipt) = self.call(Command::Admin(Admin::EditRoster(edit)))? else {
+            bail!("unexpected roster response")
+        };
+        ensure!(
+            receipt.effect == Some(mcbtodo_domain::workspace::access::Effect::Roster(edit)),
+            "unexpected roster receipt"
+        );
+        self.check_cursor(&receipt.cursor)?;
+        Ok(receipt)
+    }
+
+    pub fn grant_team(&mut self, team: Id, rights: BTreeSet<Right>) -> Result<Grant> {
+        self.issue(Subject::Team(team), rights, None)
     }
 
     pub fn grants(&mut self) -> Result<Vec<Grant>> {

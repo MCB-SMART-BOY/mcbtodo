@@ -154,6 +154,7 @@ impl ExchangeError {
             | Command::Daily { preview: true, .. }
             | Command::Admin(
                 Admin::ScopeAccess
+                | Admin::Roster { .. }
                 | Admin::Users
                 | Admin::Sessions
                 | Admin::Grants

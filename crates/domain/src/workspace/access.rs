@@ -1,4 +1,5 @@
-//! Authority follows a User through one scope. A channel never grants rights.
+//! Authorization follows direct subject membership and a single live grant path.
+//! The authenticated actor and their exact target scope never change.
 use super::{Change, Cursor, Facts, Id, Invalid, State, Valid, check, label};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -71,11 +72,49 @@ impl std::fmt::Display for Right {
         })
     }
 }
+/// Compare and change direct membership in one decision. Replacing a holder
+/// has no intermediate state with either two holders or no holder.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RosterEdit {
+    pub team: Id,
+    pub remove: Option<Id>,
+    pub add: Option<Id>,
+}
+
+impl RosterEdit {
+    pub fn changes(self) -> impl Iterator<Item = (super::Member, bool)> {
+        self.remove
+            .into_iter()
+            .map(|id| (id, false))
+            .chain(self.add.map(|id| (id, true)))
+            .map(move |(item, present)| {
+                (
+                    super::Member {
+                        scope: self.team,
+                        item,
+                    },
+                    present,
+                )
+            })
+    }
+}
+
+/// A virtual immutable singleton, or the explicitly managed User members
+/// of a real scope. Collection, nesting and resource ownership are irrelevant.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Subject {
+    User(Id),
+    Team(Id),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Grant {
     pub id: Id,
     pub issuer: Id,
-    pub user: Id,
+    #[serde(flatten)]
+    pub subject: Subject,
     pub scope: Id,
     pub rights: BTreeSet<Right>,
     pub parent: Option<Id>,
@@ -88,6 +127,7 @@ pub enum Effect {
         from: Id,
     },
     UserAdded(Id),
+    Roster(RosterEdit),
     SessionOpened(Id),
     SessionClosed(Id),
     Granted(Id),
@@ -150,11 +190,29 @@ pub struct ScopeAccess {
     pub scope: Id,
     pub users: Vec<User>,
     pub grants: Vec<Grant>,
+    /// Owner-only direct membership, limited to teams with a visible grant.
+    pub rosters: std::collections::BTreeMap<Id, BTreeSet<Id>>,
+}
+
+impl ScopeAccess {
+    pub fn covers_user(&self, g: &Grant, user: Id) -> bool {
+        match g.subject {
+            Subject::User(id) => id == user,
+            Subject::Team(team) => self
+                .rosters
+                .get(&team)
+                .is_some_and(|ids| ids.contains(&user)),
+        }
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Admin {
     ScopeAccess,
+    Roster {
+        team: Id,
+    },
+    EditRoster(RosterEdit),
     AddUser {
         name: String,
     },
@@ -169,7 +227,7 @@ pub enum Admin {
         id: Id,
     },
     Grant {
-        user: Id,
+        subject: Subject,
         rights: BTreeSet<Right>,
         via: Option<Id>,
     },
@@ -217,8 +275,17 @@ impl Facts {
             check(!live || !g.revoked, "grant revoked")?;
             check(
                 seen.len() < 32
-                    && seen.insert(g.user)
-                    && self.users.get(&g.user).is_some_and(|u| !u.owner)
+                    && seen.insert(g.subject)
+                    && match g.subject {
+                        Subject::User(id) => self.users.get(&id).is_some_and(|u| !u.owner),
+                        // Membership can change without a new grant. Until delegated
+                        // issuance is bound to a membership interval, fail closed.
+                        Subject::Team(id) => {
+                            self.scopes.contains_key(&id)
+                                && g.parent.is_none()
+                                && !g.rights.contains(&Right::Delegate)
+                        }
+                    }
                     && self.scopes.contains_key(&g.scope)
                     && g.rights.contains(&Right::Read),
                 "invalid grant, missing read, delegation cycle or depth exceeded",
@@ -234,7 +301,7 @@ impl Facts {
                 .get(&parent)
                 .ok_or(Invalid("missing parent grant"))?;
             check(
-                g.issuer == p.user
+                p.subject == Subject::User(g.issuer)
                     && g.scope == p.scope
                     && p.rights.contains(&Right::Delegate)
                     && g.rights.is_subset(&p.rights),
@@ -259,8 +326,26 @@ impl Facts {
         }
         Ok(())
     }
+    pub fn check_roster_actor(&self, actor: Option<&Attribution>) -> Valid<()> {
+        check(
+            actor.is_some_and(|a| {
+                a.session.is_none() && self.users.get(&a.user).is_some_and(|u| u.owner)
+            }),
+            "roster edits require an authenticated owner",
+        )
+    }
+
     pub fn check_change(&self, c: &Change) -> Valid<()> {
         match c {
+            Change::Roster(edit) => check(
+                edit.remove != edit.add
+                    && self.scopes.contains_key(&edit.team)
+                    && edit.changes().all(|(m, present)| {
+                        self.users.get(&m.item).is_some_and(|u| !u.owner)
+                            && self.members.contains(&m) != present
+                    }),
+                "invalid or unchanged subject membership",
+            ),
             Change::User(u) => {
                 label(&u.name)?;
                 check(
@@ -292,6 +377,12 @@ impl Facts {
                 "invalid revocation",
             ),
             Change::Grant(g) => {
+                if matches!(g.subject, Subject::Team(_)) {
+                    check(
+                        !g.rights.contains(&Right::Delegate) && g.parent.is_none(),
+                        "team grants must be direct and cannot delegate",
+                    )?;
+                }
                 check(self.available(g.id), "grant id unavailable")?;
                 self.lineage(g, true)
             }
@@ -348,10 +439,38 @@ impl State {
     pub fn grant(&self, id: Id) -> Option<&Grant> {
         self.facts.grants.get(&id)
     }
+    pub fn roster(&self, team: Id) -> impl Iterator<Item = Id> + '_ {
+        self.facts
+            .members
+            .range(
+                super::Member {
+                    scope: team,
+                    item: Id::nil(),
+                }..,
+            )
+            .take_while(move |m| m.scope == team)
+            .filter(|m| self.facts.users.contains_key(&m.item))
+            .map(|m| m.item)
+    }
+
+    pub fn holds(&self, user: Id, g: &Grant) -> bool {
+        match g.subject {
+            Subject::User(id) => user == id,
+            Subject::Team(team) => self.teams.get(&user).is_some_and(|t| t.contains(&team)),
+        }
+    }
+
     pub fn available_grants(&self, user: Id, scope: Id) -> impl Iterator<Item = &Grant> {
-        self.by_subject
-            .get(&(user, scope))
-            .into_iter()
+        std::iter::once(Subject::User(user))
+            .chain(
+                self.teams
+                    .get(&user)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .map(Subject::Team),
+            )
+            .filter_map(move |subject| self.by_subject.get(&(subject, scope)))
             .flatten()
             .filter_map(|id| self.grant(*id))
             .filter(|g| self.active(g))

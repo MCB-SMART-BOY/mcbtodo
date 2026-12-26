@@ -53,7 +53,7 @@ fn exercise(
             };
             let user = user.id;
             owner.handle(Command::Admin(Admin::Grant {
-                user,
+                subject: mcbtodo_domain::workspace::access::Subject::User(user),
                 rights: [Right::Read, Right::Write].into(),
                 via: None,
             }))?;

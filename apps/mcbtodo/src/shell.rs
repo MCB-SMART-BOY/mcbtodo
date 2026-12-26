@@ -30,6 +30,11 @@ pub(super) enum Commands {
         #[command(subcommand)]
         command: Sessions,
     },
+    /// Manage the direct User members of an existing subject Scope.
+    Team {
+        #[command(subcommand)]
+        command: Teams,
+    },
     /// Issue one grant. Delegation requires one covering --via grant.
     Grant {
         user: Id,
@@ -57,6 +62,32 @@ pub(super) enum Commands {
         /// Stream JSON lines. Wait for approval before /allow ID or /deny ID. /stop interrupts the reply.
         #[arg(long)]
         events: bool,
+    },
+}
+#[derive(Subcommand)]
+pub(super) enum Teams {
+    List {
+        team: Id,
+    },
+    Add {
+        team: Id,
+        user: Id,
+    },
+    Remove {
+        team: Id,
+        user: Id,
+    },
+    /// Replace one member atomically, retaining the team grants.
+    Replace {
+        team: Id,
+        from: Id,
+        to: Id,
+    },
+    /// Grant to the roster in the selected target Scope. Excludes Delegate.
+    Grant {
+        team: Id,
+        #[arg(long)]
+        rights: String,
     },
 }
 #[derive(Subcommand)]
@@ -132,6 +163,15 @@ pub(super) fn run(
             rights: spec,
             via,
         } => emit(client.grant(user, rights(&spec)?, via)?),
+        Commands::Team { command } => match command {
+            Teams::List { team } => emit(client.roster(team)?),
+            Teams::Add { team, user } => emit(client.edit_roster(team, None, Some(user))?),
+            Teams::Remove { team, user } => emit(client.edit_roster(team, Some(user), None)?),
+            Teams::Replace { team, from, to } => {
+                emit(client.edit_roster(team, Some(from), Some(to))?)
+            }
+            Teams::Grant { team, rights: spec } => emit(client.grant_team(team, rights(&spec)?)?),
+        },
         Commands::Grants => emit(client.grants()?),
         Commands::Revoke { id } => emit(client.revoke(id)?),
         Commands::Audit { after, limit } => emit(client.audit(after, limit)?),

@@ -319,6 +319,8 @@ pub enum Change<S = Session> {
     Resource(Resource),
     Relation(Relation),
     RemovedRelation(Relation),
+    /// Protected User membership, never a consequence of Collect/Remove.
+    Roster(access::RosterEdit),
     Membership {
         member: Member,
         present: bool,
@@ -345,7 +347,8 @@ pub struct Facts {
 pub struct State {
     facts: Facts,
     // Only the matching subject's grants participate in an admission decision.
-    by_subject: BTreeMap<(Id, Id), BTreeSet<Id>>,
+    by_subject: BTreeMap<(access::Subject, Id), BTreeSet<Id>>,
+    teams: BTreeMap<Id, BTreeSet<Id>>,
     dag: Dag<Id>,
     // Only blocked items need a row. Exact counts are sufficient to decide
     // readiness. Enumerating the actual blockers is an explicit detail query.
@@ -461,6 +464,15 @@ impl Facts {
                 self.relations.remove(&row.id);
                 self.retired.insert(row.id);
             }
+            Change::Roster(edit) => {
+                for (m, present) in edit.changes() {
+                    if present {
+                        self.members.insert(m);
+                    } else {
+                        self.members.remove(&m);
+                    }
+                }
+            }
             Change::Membership { member, present } => {
                 if *present {
                     self.members.insert(*member);
@@ -562,6 +574,13 @@ impl Facts {
         }
         let mut collected = BTreeSet::new();
         for m in &self.members {
+            if let Some(user) = self.users.get(&m.item) {
+                check(
+                    !user.owner && self.scopes.contains_key(&m.scope),
+                    "invalid team member",
+                )?;
+                continue;
+            }
             self.validate_member(m.scope, m.item)?;
             if self.relations.contains_key(&m.item) {
                 collected.insert(m.item);
@@ -571,15 +590,22 @@ impl Facts {
         self.validate_access()?;
         let dag = Dag::build(dependencies)
             .map_err(|_| Invalid("work dependency missing, duplicated or cyclic"))?;
+        let mut teams = BTreeMap::<Id, BTreeSet<Id>>::new();
+        for m in &self.members {
+            if self.users.contains_key(&m.item) {
+                teams.entry(m.item).or_default().insert(m.scope);
+            }
+        }
         let mut by_subject = BTreeMap::<_, BTreeSet<_>>::new();
         for g in self.grants.values().filter(|g| !g.revoked) {
             by_subject
-                .entry((g.user, g.scope))
+                .entry((g.subject, g.scope))
                 .or_default()
                 .insert(g.id);
         }
         Ok(State {
             by_subject,
+            teams,
             facts: self,
             dag,
             blocked,
@@ -766,8 +792,20 @@ impl State {
         for change in &plan.changes {
             match change {
                 Change::Restored { .. } => self.by_subject.clear(),
+                Change::Roster(edit) => {
+                    for (m, present) in edit.changes() {
+                        if present {
+                            self.teams.entry(m.item).or_default().insert(m.scope);
+                        } else if let Some(teams) = self.teams.get_mut(&m.item) {
+                            teams.remove(&m.scope);
+                            if teams.is_empty() {
+                                self.teams.remove(&m.item);
+                            }
+                        }
+                    }
+                }
                 Change::Grant(g) => {
-                    let key = (g.user, g.scope);
+                    let key = (g.subject, g.scope);
                     if g.revoked {
                         if let Some(grants) = self.by_subject.get_mut(&key) {
                             grants.remove(&g.id);
@@ -838,6 +876,10 @@ impl State {
                 self.facts.check_change(change)?;
                 use access::Effect::*;
                 plan.receipt.effect = Some(match change.as_ref() {
+                    Change::Roster(edit) => {
+                        self.facts.check_roster_actor(actor)?;
+                        Roster(*edit)
+                    }
                     Change::User(u) => UserAdded(u.id),
                     Change::Session(s) if s.closed => SessionClosed(s.id),
                     Change::Session(s) => SessionOpened(s.id),
@@ -1331,7 +1373,7 @@ impl State {
         // A removed edge leaves no row for into_state to validate. Resolve
         // these endpoints after the batch so forward references still work.
         for action in actions {
-            if let Action::Remove { scope, item } = action {
+            if let Action::Remove { scope, item } | Action::Collect { scope, item } = action {
                 next.validate_member(*scope, *item)?;
             }
         }

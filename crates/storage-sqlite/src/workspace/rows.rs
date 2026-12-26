@@ -46,14 +46,22 @@ CREATE TABLE sessions(
     verifier BLOB UNIQUE NOT NULL CHECK(length(verifier)=32),
     closed INTEGER NOT NULL CHECK(closed IN (0,1))
 ) STRICT, WITHOUT ROWID;
+CREATE TABLE roster(
+    scope BLOB NOT NULL REFERENCES scopes(id),
+    user BLOB NOT NULL REFERENCES users(id),
+    PRIMARY KEY(scope,user)
+) STRICT, WITHOUT ROWID;
 CREATE TABLE grants(
     id BLOB PRIMARY KEY CHECK(length(id)=16),
     issuer BLOB NOT NULL REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED,
-    user BLOB NOT NULL REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED,
+    user BLOB REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED,
+    team BLOB REFERENCES scopes(id) DEFERRABLE INITIALLY DEFERRED,
     scope BLOB NOT NULL REFERENCES scopes(id) DEFERRABLE INITIALLY DEFERRED,
     rights TEXT NOT NULL CHECK(length(rights)>2),
     parent BLOB CHECK(parent IS NOT id),
     revoked INTEGER NOT NULL CHECK(revoked IN (0,1)),
+    CHECK((user IS NULL) != (team IS NULL)),
+    CHECK(team IS NULL OR parent IS NULL),
     UNIQUE(id,user,scope),
     FOREIGN KEY(parent,issuer,scope) REFERENCES grants(id,user,scope) DEFERRABLE INITIALLY DEFERRED
 ) STRICT, WITHOUT ROWID;
@@ -192,21 +200,41 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
             ])?;
             ensure!(changed == 1, "missing or changed session");
         }
+        Change::Roster(edit) => {
+            for (member, present) in edit.changes() {
+                let sql = if present {
+                    "INSERT INTO roster(scope,user) VALUES(?1,?2)"
+                } else {
+                    "DELETE FROM roster WHERE scope=?1 AND user=?2"
+                };
+                ensure!(
+                    db.prepare_cached(sql)?
+                        .execute(params![member.scope.as_bytes(), member.item.as_bytes()])?
+                        == 1,
+                    "missing roster entry"
+                );
+            }
+        }
         Change::Grant(g) => {
+            let (user, team) = match g.subject {
+                access::Subject::User(id) => (Some(id), None),
+                access::Subject::Team(id) => (None, Some(id)),
+            };
             let sql = if g.revoked {
-                "UPDATE grants SET revoked=1 WHERE id=?1 AND issuer=?2 AND user=?3
+                "UPDATE grants SET revoked=1 WHERE id=?1 AND issuer=?2 AND user IS ?3 AND team IS ?7
                  AND scope=?4 AND rights=?5 AND parent IS ?6 AND revoked=0"
             } else {
-                "INSERT INTO grants(id,issuer,user,scope,rights,parent,revoked)
-                 VALUES(?1,?2,?3,?4,?5,?6,0)"
+                "INSERT INTO grants(id,issuer,user,scope,rights,parent,revoked,team)
+                 VALUES(?1,?2,?3,?4,?5,?6,0,?7)"
             };
             let changed = db.prepare_cached(sql)?.execute(params![
                 g.id.as_bytes(),
                 g.issuer.as_bytes(),
-                g.user.as_bytes(),
+                user.as_ref().map(Id::as_bytes),
                 g.scope.as_bytes(),
                 serde_json::to_string(&g.rights)?,
-                g.parent.as_ref().map(Id::as_bytes)
+                g.parent.as_ref().map(Id::as_bytes),
+                team.as_ref().map(Id::as_bytes)
             ])?;
             ensure!(changed == 1, "missing or changed grant");
         }
@@ -444,12 +472,19 @@ pub(super) fn verify(
     matches_rows(
         db,
         "grants",
-        "SELECT id,issuer,user,scope,rights,parent,revoked FROM grants ORDER BY id",
+        "SELECT id,issuer,user,scope,rights,parent,revoked,team FROM grants ORDER BY id",
         &snapshot.grants,
         |row, g| {
             Ok(uuid(row, 0)? == g.id
                 && uuid(row, 1)? == g.issuer
-                && uuid(row, 2)? == g.user
+                && match g.subject {
+                    access::Subject::User(id) => {
+                        uuid(row, 2)? == id && row.get_ref(7)? == rusqlite::types::ValueRef::Null
+                    }
+                    access::Subject::Team(id) => {
+                        uuid(row, 7)? == id && row.get_ref(2)? == rusqlite::types::ValueRef::Null
+                    }
+                }
                 && uuid(row, 3)? == g.scope
                 && row.get_ref(4)?.as_str()? == serde_json::to_string(&g.rights)?
                 && row.get::<_, Option<[u8; 16]>>(5)?.map(Id::from_bytes) == g.parent
@@ -512,11 +547,19 @@ pub(super) fn verify(
                 && row.get::<_, Option<String>>(9)? == end)
         },
     )?;
+    let users: std::collections::BTreeSet<_> = snapshot.users.iter().map(|u| u.id).collect();
+    matches_rows(
+        db,
+        "roster",
+        "SELECT scope,user FROM roster ORDER BY scope,user",
+        snapshot.members.iter().filter(|m| users.contains(&m.item)),
+        |row, m| Ok(uuid(row, 0)? == m.scope && uuid(row, 1)? == m.item),
+    )?;
     matches_rows(
         db,
         "members",
         "SELECT scope,item FROM members ORDER BY scope,item",
-        &snapshot.members,
+        snapshot.members.iter().filter(|m| !users.contains(&m.item)),
         |row, m| Ok(uuid(row, 0)? == m.scope && uuid(row, 1)? == m.item),
     )?;
     matches_rows(
@@ -629,7 +672,7 @@ mod tests {
         let grant = Grant {
             id: Id::from_u128(6),
             issuer: owner,
-            user: pat,
+            subject: access::Subject::User(pat),
             scope: root.id,
             rights: [Right::Read, Right::Delegate].into(),
             parent: None,
@@ -640,7 +683,7 @@ mod tests {
             Change::Grant(Grant {
                 id: Id::from_u128(7),
                 issuer,
-                user: lee,
+                subject: access::Subject::User(lee),
                 scope,
                 rights: [Right::Read].into(),
                 parent: Some(grant.id),

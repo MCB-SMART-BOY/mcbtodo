@@ -1,7 +1,7 @@
 //! Offline, one-way import. Never open the released files through SQLite:
 //! even a reader could create a shared-memory index or checkpoint the WAL.
 use super::*;
-use mcbtodo_platform::workspace::SetupFailure;
+use mcbtodo_platform::workspace::{SetupFailure, manifest::PERSONAL_SOURCE};
 use mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE;
 
 #[derive(Debug, Serialize)]
@@ -19,14 +19,16 @@ impl Workspace {
         let old = source.join(WORKSPACE_DIR);
         let lock = OwnerLock::acquire(&old).context("locking the upgrade source")?;
         let (id, text) = manifest_text(&old)?;
+        let personal = text == manifest_for(id, PERSONAL_SOURCE);
         ensure!(
-            text == manifest_for(id, UPGRADE_SOURCE),
+            personal || text == manifest_for(id, UPGRADE_SOURCE),
             "not a supported upgrade source"
         );
         let input = Directory::private(&old)?;
         input.check_control()?;
         ensure!(
-            matches!(old.join("confirmed").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound),
+            personal
+                || matches!(old.join("confirmed").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound),
             "unexpected source confirmation"
         );
         stage(&source, Some(destination), |root| {
@@ -34,7 +36,14 @@ impl Workspace {
             private_dir(&control)?;
             let owner = OwnerLock::acquire(&control)?;
             let mut copied = Vec::new();
-            for name in [DATABASE, "workspace.sqlite3-wal"] {
+            let mut names = vec![DATABASE];
+            if personal {
+                names.push("confirmed");
+            }
+            if !personal || old.join("workspace.sqlite3-wal").try_exists()? {
+                names.push("workspace.sqlite3-wal");
+            }
+            for name in names {
                 let mut file = create(&control.join(name))?;
                 let original = input.file(name).context(SetupFailure::SourceUnavailable)?;
                 copied.push((name, Fingerprint::read(original, &mut file)?));
@@ -45,7 +54,7 @@ impl Workspace {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => None,
                 Err(e) => return Err(e.into()),
             };
-            let cursor = Store::upgrade_copy(&control, &owner, index.as_ref())?;
+            let cursor = Store::upgrade_copy(&control, &owner, index.as_ref(), personal)?;
             ensure!(
                 cursor.root == id,
                 "source manifest and database root differ"

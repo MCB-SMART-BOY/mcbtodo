@@ -179,6 +179,7 @@ pub enum Reply {
     Activity(Box<Activity>),
     User(User),
     Users(Vec<User>),
+    Roster(Vec<Id>),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
     Grant(Grant),
@@ -398,6 +399,7 @@ impl Batch {
                 Change::Resource(v) => Change::Resource(v),
                 Change::Relation(v) => Change::Relation(v),
                 Change::RemovedRelation(v) => Change::RemovedRelation(v),
+                Change::Roster(edit) => Change::Roster(edit),
                 Change::Membership { member, present } => Change::Membership { member, present },
                 Change::Event(v) => Change::Event(v),
             })

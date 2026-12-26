@@ -822,3 +822,54 @@ fn execution_actions_round_trip_through_the_native_cli() -> Result<()> {
     assert_eq!(work["execution"]["runs"].as_array().unwrap().len(), 1);
     Ok(())
 }
+
+#[test]
+fn team_grant_survives_a_roster_handoff_and_failed_replacement() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let home = dir.path();
+    read(home, &["init", "Lab"])?;
+    let team = read(home, &["scope", "Researchers"])?;
+    let target = read(home, &["scope", "FERRUM"])?;
+    let run = |args: &[&str]| -> Result<Value> {
+        let result = mcb(home).args(["--vault", "data"]).args(args).output()?;
+        assert!(result.status.success(), "{args:?}: {result:?}");
+        Ok(serde_json::from_slice(&result.stdout)?)
+    };
+    let a = run(&["user", "add", "a"])?;
+    let b = run(&["user", "add", "b"])?;
+    let a = a["id"].as_str().unwrap();
+    let b = b["id"].as_str().unwrap();
+    let team = id(&team);
+    let target = id(&target);
+    run(&["team", "add", team, a])?;
+    let g = run(&[
+        "--scope",
+        target,
+        "team",
+        "grant",
+        team,
+        "--rights",
+        "read,write",
+    ])?;
+    assert_eq!(g["team"], team);
+    assert_eq!(g["scope"], target);
+    let before = read(home, &["head"])?;
+    let args = ["team", "replace", team, a, b];
+    let receipt = run(&args)?;
+    assert_eq!(
+        receipt["cursor"]["seq"].as_u64(),
+        Some(before["seq"].as_u64().unwrap() + 1)
+    );
+    assert!(
+        !mcb(home)
+            .args(["--vault", "data"])
+            .args(args)
+            .output()?
+            .status
+            .success()
+    );
+    assert_eq!(read(home, &["head"])?, receipt["cursor"]);
+    assert_eq!(run(&["team", "list", team])?, json!([b]));
+    assert_eq!(run(&["grants"])?, json!([g]));
+    Ok(())
+}

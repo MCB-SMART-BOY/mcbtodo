@@ -27,6 +27,19 @@ fn released(home: &Path, corrupt: &str) -> Result<()> {
     let commit = id(&receipt["commit"]);
     db.execute_batch(
         "PRAGMA foreign_keys=OFF; BEGIN;
+        DROP TABLE roster;
+        DROP TABLE grants;
+        CREATE TABLE grants(
+    id BLOB PRIMARY KEY CHECK(length(id)=16),
+    issuer BLOB NOT NULL REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED,
+    user BLOB NOT NULL REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED,
+    scope BLOB NOT NULL REFERENCES scopes(id) DEFERRABLE INITIALLY DEFERRED,
+    rights TEXT NOT NULL CHECK(length(rights)>2),
+    parent BLOB CHECK(parent IS NOT id),
+    revoked INTEGER NOT NULL CHECK(revoked IN (0,1)),
+    UNIQUE(id,user,scope),
+    FOREIGN KEY(parent,issuer,scope) REFERENCES grants(id,user,scope) DEFERRABLE INITIALLY DEFERRED
+) STRICT, WITHOUT ROWID;
         DROP TABLE scopes;
         CREATE TABLE scopes(
     id BLOB PRIMARY KEY REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,

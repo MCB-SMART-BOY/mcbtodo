@@ -158,24 +158,23 @@ fn reject_obsolete_protocol_before_dispatching_a_valid_request() {
 }
 
 #[test]
-fn workspace_ipc_five_excludes_pre_execution_clients_on_both_frame_paths() {
+fn workspace_ipc_six_excludes_personal_only_clients_on_both_frame_paths() {
     let mut frame = Vec::new();
     wire::write(&mut frame, &Request::Status).unwrap();
     let envelope: serde_json::Value = serde_json::from_slice(&frame[4..]).unwrap();
-    assert_eq!(envelope["protocol_version"], 5);
+    assert_eq!(envelope["protocol_version"], 6);
 
-    // Even a common command would allow an older client to miss execution
-    // identities or new run states in a subsequent workbench projection.
-    let old = br#"{"protocol_version":4,"body":{"command":"status"}}"#;
+    // An IPC 5 client cannot interpret a team as a grant subject.
+    let old = br#"{"protocol_version":5,"body":{"command":"status"}}"#;
     let mut frame = (old.len() as u32).to_be_bytes().to_vec();
     frame.extend_from_slice(old);
     assert!(matches!(
         wire::read::<Request>(&mut frame.as_slice()),
-        Err(ProtocolError::UnsupportedVersion(4))
+        Err(ProtocolError::UnsupportedVersion(5))
     ));
     assert!(matches!(
         wire::read_reply(&mut frame.as_slice()),
-        Err(ProtocolError::UnsupportedVersion(4))
+        Err(ProtocolError::UnsupportedVersion(5))
     ));
 }
 
