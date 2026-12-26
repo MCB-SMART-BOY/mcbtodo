@@ -11,6 +11,8 @@ mod new_database;
 pub mod run_store;
 #[cfg(unix)]
 mod schema_version;
+#[cfg(any(unix, windows))]
+mod standalone;
 pub mod workspace_references;
 #[cfg(unix)]
 pub mod workspace_snapshot;

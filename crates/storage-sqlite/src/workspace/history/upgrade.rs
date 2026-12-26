@@ -8,7 +8,10 @@ use mcbtodo_platform::workspace::manifest::{
     ROSTER_SOURCE, SINGLE_SOURCE, TEAM_SOURCE, supports_backup_upgrade,
 };
 use serde::Deserialize;
-use std::{fs::File, os::unix::fs::FileExt};
+use std::{
+    fs::File,
+    io::{Read, Seek},
+};
 
 // SHA-256 of the released sqlite_schema.sql entries in lexical order, joined by LF.
 const CITATIONS_DDL: &str = "6607f75fd9c68e2c858aad345cc0614287a883e78c2ca967aa8cc878f04880c6";
@@ -507,9 +510,10 @@ fn rebind(
 // WalIndexHdr stores two 48-byte copies. Bytes 12..40 describe the committed
 // tail (including frame count, frame checksum and salt). The change counter
 // and header checksum are local to a connection and do not survive rebuilds.
-fn wal_tail(file: &File) -> Result<[u8; 28]> {
+fn wal_tail(mut file: &File) -> Result<[u8; 28]> {
     let mut header = [0; 96];
-    file.read_exact_at(&mut header, 0)?;
+    file.rewind()?;
+    file.read_exact(&mut header)?;
     ensure!(
         header[..48] == header[48..] && header[12] == 1,
         "unstable source WAL index"
@@ -582,7 +586,7 @@ impl Store {
         if backup.is_some() {
             let path = control.join("workspace.sqlite3");
             identity(&path)?;
-            crate::workspace_snapshot::check_standalone(&path)?;
+            crate::standalone::check_standalone(&path)?;
         }
         let (mut db, path, _) = connect(control, backup.is_some())?;
         let (busy, frames): (i64, i64) =

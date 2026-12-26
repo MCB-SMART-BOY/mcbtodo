@@ -3,7 +3,6 @@
 use std::{
     collections::BTreeSet,
     fs::File,
-    io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
@@ -12,13 +11,12 @@ use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::{EvidenceRef, Id, WorkItem, WorkItemStatus};
 use mcbtodo_platform::private_file::{check_private_file, metadata_if_present};
 use mcbtodo_workflow::schedule::{ScheduleSummary, Trigger};
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension,
-    backup::{Backup, StepResult},
-    config::DbConfig,
-};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, config::DbConfig};
 
-use crate::{focus, run_store, schema_version};
+use crate::{
+    focus, run_store, schema_version,
+    standalone::{capture_from, check_standalone, open},
+};
 
 /// Identifies the business store expected in a workspace snapshot.
 #[derive(Clone, Copy)]
@@ -61,18 +59,6 @@ pub fn capture_private(source: &Path, destination: &Path) -> Result<()> {
 fn capture(source: &Path, destination: &Path) -> Result<()> {
     let from = open(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     capture_from(&from, destination)
-}
-
-pub(crate) fn capture_from(from: &Connection, destination: &Path) -> Result<()> {
-    let mut to = open(destination, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    ensure!(
-        Backup::new(from, &mut to)?.step(-1)? == StepResult::Done,
-        "SQLite snapshot could not acquire its locks"
-    );
-    to.pragma_update(None, "journal_mode", "DELETE")?;
-    to.close().map_err(|(_, error)| error)?;
-    File::open(destination)?.sync_all()?;
-    Ok(())
 }
 
 /// Remove device grants from an existing, validated private workflow snapshot.
@@ -122,33 +108,6 @@ pub fn clear_script_authorizations(path: &Path) -> Result<usize> {
     Ok(removed)
 }
 
-pub(crate) fn check_standalone(path: &Path) -> Result<()> {
-    ensure!(
-        path.is_file(),
-        "expected database file at {}",
-        path.display()
-    );
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let mut sidecar = path.as_os_str().to_owned();
-        sidecar.push(suffix);
-        match std::fs::symlink_metadata(&sidecar) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-            Ok(_) => anyhow::bail!("unexpected SQLite sidecar {sidecar:?}"),
-        }
-    }
-    // SQLite may create WAL and shared-memory files even on read-only open.
-    // Its write and read versions at offsets 18 and 19 must both be 1.
-    let mut header = [0; 20];
-    File::open(path)?.read_exact(&mut header)?;
-    ensure!(
-        &header[..16] == b"SQLite format 3\0",
-        "invalid SQLite snapshot header"
-    );
-    ensure!(header[18..] == [1, 1], "SQLite snapshot is not standalone");
-    Ok(())
-}
-
 impl SnapshotKind {
     /// Inspect a private staged file whose directory has been checked for
     /// unexpected entries, including SQLite sidecars.
@@ -196,13 +155,6 @@ impl SnapshotKind {
         }
         Ok(db)
     }
-}
-
-fn open(path: &Path, access: OpenFlags) -> Result<Connection> {
-    let db = Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NOFOLLOW)
-        .with_context(|| format!("opening SQLite database {}", path.display()))?;
-    db.pragma_update(None, "trusted_schema", false)?;
-    Ok(db)
 }
 
 /// Validate the standalone store against the revisions verified by the backup host.

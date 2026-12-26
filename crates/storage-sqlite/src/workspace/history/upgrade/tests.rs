@@ -1,6 +1,6 @@
 use super::*;
+use crate::workspace::tests::empty_control;
 use mcbtodo_platform::workspace::manifest::LOCAL_RELATIONS_SOURCE;
-use std::os::unix::fs::PermissionsExt;
 
 // Bind the fixture's typed rows, decisions and confirmation to the exact
 // earlier contract. These test histories contain commits only, no restores.
@@ -55,9 +55,8 @@ fn private_citation_upgrade_preserves_collections_without_promoting_existing_gra
     use access::{Grant, Right, Subject};
 
     for attempt in ["workspace", "backup", "invalid grant"] {
-        let dir = tempfile::tempdir()?;
-        let control = dir.path().canonicalize()?;
-        fs::set_permissions(&control, fs::Permissions::from_mode(0o700))?;
+        let dir = empty_control()?;
+        let control = dir.path().to_path_buf();
         let owner = OwnerLock::acquire(&control)?;
         let [root, reader, edge, grant] = std::array::from_fn(|_| Id::new_v4());
         Store::create(&control, &owner, Facts::root(root, "private")?)?;
@@ -146,9 +145,8 @@ fn private_citation_upgrade_preserves_collections_without_promoting_existing_gra
 
 #[test]
 fn previous_workspace_requires_offline_conversion_and_keeps_its_manager() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let control = dir.path().canonicalize()?;
-    fs::set_permissions(&control, fs::Permissions::from_mode(0o700))?;
+    let dir = empty_control()?;
+    let control = dir.path().to_path_buf();
     let owner = OwnerLock::acquire(&control)?;
     let (original, _) = previous(&control, &owner)?;
     let db = Connection::open(control.join("workspace.sqlite3"))?;
@@ -177,9 +175,8 @@ fn previous_workspace_requires_offline_conversion_and_keeps_its_manager() -> Res
 #[test]
 fn previous_backup_needs_its_original_cursor_and_decision_seal() -> Result<()> {
     for attempt in ["valid", "wrong cursor", "wrong seal"] {
-        let dir = tempfile::tempdir()?;
-        let control = dir.path().canonicalize()?;
-        fs::set_permissions(&control, fs::Permissions::from_mode(0o700))?;
+        let dir = empty_control()?;
+        let control = dir.path().to_path_buf();
         let owner = OwnerLock::acquire(&control)?;
         let (mut original, mut seal) = previous(&control, &owner)?;
         fs::remove_file(control.join("confirmed"))?;
@@ -217,9 +214,8 @@ fn previous_backup_needs_its_original_cursor_and_decision_seal() -> Result<()> {
 
 #[test]
 fn conversion_rejects_a_missing_or_invalid_original_confirmation() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let control = dir.path().canonicalize()?;
-    fs::set_permissions(&control, fs::Permissions::from_mode(0o700))?;
+    let dir = empty_control()?;
+    let control = dir.path().to_path_buf();
     let owner = OwnerLock::acquire(&control)?;
     previous(&control, &owner)?;
     let convert = || Store::upgrade_copy(&control, &owner, None, LOCAL_RELATIONS_SOURCE);

@@ -80,18 +80,18 @@ fn open(path: &Path) -> Result<Recovered> {
     Store::open(path, OwnerLock::acquire(path)?)
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     _sandbox: tempfile::TempDir,
     control: PathBuf,
 }
 
 impl Fixture {
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.control
     }
 }
 
-fn empty_control() -> Result<Fixture> {
+pub(super) fn empty_control() -> Result<Fixture> {
     // macOS often points TMPDIR through /var -> /private/var. As in
     // Workspace::create, provide a physical path to SQLITE_OPEN_NOFOLLOW.
     let sandbox = tempfile::tempdir()?;

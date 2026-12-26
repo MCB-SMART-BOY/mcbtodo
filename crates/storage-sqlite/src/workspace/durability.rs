@@ -166,17 +166,19 @@ impl Store {
     }
 
     /// Capture via the resident connection so committed WAL frames are included.
-    #[cfg(unix)]
     pub fn snapshot(&self, destination: &Path) -> Result<()> {
         self.check()?;
-        OpenOptions::new()
+        #[cfg(windows)]
+        let _directory = mcbtodo_platform::private_file::private_directory(
+            destination.parent().context("missing snapshot directory")?,
+        )?;
+        private_options()
             .create_new(true)
-            .mode(0o600)
             .write(true)
             .open(destination)?;
-        crate::workspace_snapshot::capture_from(&self.db, destination)?;
+        crate::standalone::capture_from(&self.db, destination)?;
         self.check()?;
-        crate::workspace_snapshot::check_standalone(destination)?;
+        crate::standalone::check_standalone(destination)?;
         let db = Connection::open_with_flags(
             destination,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -192,7 +194,6 @@ impl Store {
 
     /// On an unpublished copy only. A live root must never regenerate a
     /// missing confirmation from a possibly rolled-back database.
-    #[cfg(unix)]
     pub fn install_snapshot(
         control: &Path,
         owner: &OwnerLock,
@@ -202,7 +203,7 @@ impl Store {
         owner.check(control)?;
         let path = control.join("workspace.sqlite3");
         identity(&path)?;
-        crate::workspace_snapshot::check_standalone(&path)?;
+        crate::standalone::check_standalone(&path)?;
         let db = Connection::open_with_flags(
             &path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -220,7 +221,7 @@ impl Store {
         let mode: String = db.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
         ensure!(mode == "wal", "cannot initialize recovered database");
         db.close().map_err(|(_, e)| e)?;
-        File::open(path)?.sync_all()?;
+        private_options().write(true).open(path)?.sync_all()?;
         Confirmation::install(control, owner, position, seal)?;
         Ok(())
     }
