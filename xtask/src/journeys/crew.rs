@@ -1,8 +1,10 @@
 //! Native CLI only. The offline fixture issues credentials into separate
 //! recipient homes. Once booted, peers coordinate through ordinary work,
 //! grant and roster changes on A (shipping) and B (evidence).
+mod transfer;
+
 use super::{
-    shell::{cli, denied},
+    shell::{bootstrap_grant, cli, denied},
     *,
 };
 use serde_json::json;
@@ -95,12 +97,17 @@ pub(crate) fn provision(bin: &Path, homes: &[PathBuf], ca_a: &Path, ca_b: &Path)
     let ship = text(&project["created"][0])?;
     let lab = text(&evidence["created"][0])?;
     a.cli(&["add", "Private", "--ids"])?;
-    let mut users = json!([null]);
-    let mut sessions = json!([null]);
-    for n in 1..=10 {
-        let user = cli(&a, &["user", "add", ROLES[n]])?;
-        let id = text(&user["id"])?;
-        let ip = if n == 10 {
+    let founder = cli(&a, &["whoami"])?["user"]["id"].take();
+    let initial = bootstrap_grant(&a)?;
+    let mut users = json!([founder]);
+    let mut sessions = json!([]);
+    for n in 0..=10 {
+        if n != 0 {
+            let user = cli(&a, &["user", "add", ROLES[n]])?;
+            users.as_array_mut().unwrap().push(user["id"].clone());
+        }
+        let id = text(&users[n])?;
+        let ip = if matches!(n, 0 | 10) {
             "127.0.0.1:4071".into()
         } else {
             format!("10.77.{n}.1:4071")
@@ -109,7 +116,6 @@ pub(crate) fn provision(bin: &Path, homes: &[PathBuf], ca_a: &Path, ca_b: &Path)
         if n == 10 {
             issue(&a, ship, id, &homes[n].join(BAD_CA), &ip, ca_b, false)?;
         }
-        users.as_array_mut().unwrap().push(json!(id));
         sessions.as_array_mut().unwrap().push(session);
     }
     group(
@@ -122,7 +128,19 @@ pub(crate) fn provision(bin: &Path, homes: &[PathBuf], ca_a: &Path, ca_b: &Path)
     )?;
     let roster = group(&a, ship, "Leads", &users, &[3, 6], "read,write,delegate")?;
     let home = text(&root["root"])?;
-    let managers = group(&a, home, "Deputies", &users, &[9], "manage")?;
+    let managers = group(&a, home, "Deputies", &users, &[9], "manage,delegate")?;
+    // The auditor verifies her own credential before either administrator
+    // gives up a path. Later only the deputy's delegation will cover her.
+    let interim = grant(&a, home, text(&users[7])?, "manage")?;
+    let successor = issue(
+        &a,
+        home,
+        text(&users[7])?,
+        &homes[7].join(MANAGEMENT),
+        "10.77.7.1:4071",
+        ca_a,
+        true,
+    )?;
     let management = issue(
         &a,
         home,
@@ -133,7 +151,7 @@ pub(crate) fn provision(bin: &Path, homes: &[PathBuf], ca_a: &Path, ca_b: &Path)
         true,
     )?;
     grant(&a, ship, text(&users[2])?, "read,decide")?;
-    for n in [5, 7, 9, 10] {
+    for n in [5, 7, 10] {
         grant(&a, ship, text(&users[n])?, "read,write")?;
     }
     let seminar = cli(&a, &["workspace", "scope", "Seminar"])?;
@@ -150,6 +168,34 @@ pub(crate) fn provision(bin: &Path, homes: &[PathBuf], ca_a: &Path, ca_b: &Path)
         false,
     )?;
     let seminar_grant = grant(&a, class, student, "read")?;
+    // The same duty roster grants writes on two independent scopes. A
+    // separate drafting right lets the retiring deputy request follow-up.
+    grant(&a, ship, text(&users[9])?, "read,draft")?;
+    let duty = group(&a, ship, "Duty", &users, &[9], "read,write")?;
+    let course = cli(
+        &a,
+        &[
+            "--scope",
+            class,
+            "team",
+            "grant",
+            text(&duty["team"])?,
+            "--rights",
+            "read,write",
+        ],
+    )?;
+    let mut class_sessions = json!({});
+    for n in [2, 9] {
+        class_sessions[n.to_string()] = issue(
+            &a,
+            class,
+            text(&users[n])?,
+            &homes[n].join(SEMINAR),
+            &format!("10.77.{n}.1:4071"),
+            ca_a,
+            false,
+        )?;
+    }
     let mut report_grant = Value::Null;
     let office = cli(&b, &["whoami"])?;
     let mut evidence_actors = json!({"5": {"user":office["user"]["id"],"session":null}});
@@ -190,7 +236,10 @@ pub(crate) fn provision(bin: &Path, homes: &[PathBuf], ca_a: &Path, ca_b: &Path)
     let meta = json!({"a":home,"b":b_root["root"],"scope":ship,"evidence":lab,
         "users":users,"sessions":sessions,"leads":roster["team"],"parent":roster["id"],
         "seminar_grant":seminar_grant,"evidence_actors":evidence_actors,
-        "managers":managers["team"],"management":management,"report_grant":report_grant});
+        "managers":managers["team"],"management":management,"report_grant":report_grant,
+        "initial":initial,"interim":interim,"successor":successor,"root_grant":managers["id"],
+        "duty":duty["team"],"ship_write":duty["id"],"course_write":course["id"],
+        "class":class,"class_sessions":class_sessions});
     for dir in homes {
         fs::write(dir.join("team.json"), meta.to_string())?;
     }
@@ -275,8 +324,8 @@ fn target(ws: &Workspace, name: &str) -> Workspace {
     ws.authenticated(ws.paths.home_dir().join(name))
 }
 
-fn serve(ws: &Workspace) -> Result<Daemon> {
-    ws.start_service(ws.command("mcbtodo").args([
+fn serve(ws: &Workspace, probe: &Workspace) -> Result<Daemon> {
+    probe.start_service(ws.command("mcbtodo").args([
         "serve",
         "--listen",
         PORT,
@@ -287,6 +336,19 @@ fn serve(ws: &Workspace) -> Result<Daemon> {
     ]))
 }
 
+// After handover the server OS account may start the process, but
+// readiness has to be checked by a principal with actual read access.
+fn restart(ws: &Workspace, probe: &Workspace, service: &mut Daemon) -> Result<()> {
+    let head = cli(probe, &["workspace", "head"])?;
+    service.stop()?;
+    if ws.paths.socket_path().try_exists()? {
+        fs::remove_file(ws.paths.socket_path())?;
+    }
+    *service = serve(ws, probe)?;
+    ensure!(cli(probe, &["workspace", "head"])? == head);
+    Ok(())
+}
+
 fn edits() -> Value {
     let mut rows = vec![
         json!({"action":"create","key":"build","title":"Build","requires":[]}),
@@ -294,7 +356,8 @@ fn edits() -> Value {
     ];
     let mut needs = json!(["@build", "@check"]);
     for title in [
-        "Verify", "Pack", "Release", "Review", "Archive", "Publish", "Inspect", "Signoff", "Finish",
+        "Verify", "Pack", "Release", "Review", "Archive", "Publish", "Inspect", "Signoff",
+        "Cutover", "Finish",
     ] {
         let key = title.to_lowercase();
         rows.push(json!({"action":"create","key":key,"title":title,"requires":needs}));
@@ -489,7 +552,7 @@ fn backup(a: &Workspace, b: &Workspace, m: &Value) -> Result<()> {
             .any(|r| {
                 matches!(
                     r["item"]["title"].as_str(),
-                    Some("Publish" | "Inspect" | "Signoff" | "Finish")
+                    Some("Publish" | "Inspect" | "Signoff" | "Cutover" | "Finish")
                 )
             })
             .then_some(()))
@@ -517,38 +580,6 @@ fn packager(a: &Workspace, b: &Workspace, m: &Value) -> Result<()> {
     Ok(())
 }
 
-fn deputy(local: &Workspace, a: &Workspace, m: &Value) -> Result<()> {
-    let admin = target(local, MANAGEMENT);
-    denied(a, &["audit"], "permission denied")?;
-    let user = cli(&admin, &["whoami"])?;
-    ensure!(user["session"] == m["management"] && user["user"]["owner"] == true);
-    let team = text(&m["leads"])?;
-    let lead = text(&m["users"][3])?;
-    ready(a, "Pack")?;
-    admin.cli(&["team", "remove", team, lead])?;
-    ready(a, "Release")?;
-    admin.cli(&["team", "add", team, lead])?;
-    ready(a, "Publish")?;
-    admin.cli(&[
-        "team",
-        "replace",
-        team,
-        text(&m["users"][6])?,
-        text(&m["users"][8])?,
-    ])?;
-    ready(a, "Finish")?;
-    wait("management retirement", || {
-        let result = admin.command("mcbtodo").arg("whoami").output()?;
-        Ok((!result.status.success()
-            && String::from_utf8_lossy(&result.stderr).contains("authentication failed"))
-        .then_some(()))
-    })?;
-    denied(a, &["audit"], "permission denied")?;
-    complete(a, "Finish")?;
-    println!("management retired, ordinary session still has only project rights");
-    Ok(())
-}
-
 fn office(ws: &Workspace, service: &mut Daemon, m: &Value) -> Result<()> {
     let ship = text(&m["scope"])?;
     let initial = cli(ws, &["workspace", "show"])?;
@@ -568,84 +599,17 @@ fn office(ws: &Workspace, service: &mut Daemon, m: &Value) -> Result<()> {
     })?;
     grant(ws, ship, text(&m["users"][1])?, "read,draft")?;
     ready(ws, "Verify")?;
-    let head = cli(ws, &["workspace", "head"])?;
-    service.stop()?;
-    if ws.paths.socket_path().try_exists()? {
-        fs::remove_file(ws.paths.socket_path())?;
-    }
-    *service = serve(ws)?;
-    ensure!(cli(ws, &["workspace", "head"])? == head);
+    restart(ws, ws, service)?;
     grant(ws, ship, text(&m["users"][4])?, "read,notes")?;
     println!("restarted A with identical committed cursor");
     ready(ws, "Signoff")?;
     ws.cli(&["revoke", text(&m["seminar_grant"])?])?;
-    ready(ws, "Finish")?;
-    ws.cli(&[
-        "team",
-        "remove",
-        text(&m["managers"])?,
-        text(&m["users"][9])?,
-    ])?;
-    wait("final work", || {
-        Ok((ws
-            .cli(&["--scope", ship, "next", "--ids"])?
-            .trim()
-            .is_empty())
-        .then_some(()))
-    })?;
-    let state = cli(ws, &["workspace", "show"])?;
-    let items = list(&state["items"])?;
-    let events = list(&state["events"])?;
-    let expected = edits();
-    let rows = list(&expected)?;
-    ensure!(
-        original.iter().all(|i| items.contains(i))
-            && items.len() == rows.len() + original.len()
-            && events.len() == rows.len()
-    );
-    let log = cli(ws, &["audit"])?;
-    let log = list(&log)?;
-    let mut decisions = log.iter().filter(|e| e["effect"]["plan"].is_object());
-    for (n, status) in [(1, "draft"), (2, "applied")] {
-        let d = decisions.next().context("plan audit")?;
-        ensure!(
-            d["effect"]["plan"]["status"] == status
-                && d["actor"]["user"] == m["users"][n]
-                && d["actor"]["session"] == m["sessions"][n]
-        );
-    }
-    ensure!(decisions.next().is_none());
-    for ((event, task), n) in events
-        .iter()
-        .zip(rows)
-        .zip([4, 5, 4, 8, 3, 6, 4, 8, 7, 10, 9])
-    {
-        let item = items
-            .iter()
-            .find(|i| i["id"] == event["item"])
-            .context("missing item")?;
-        ensure!(
-            item["title"] == task["title"] && item["home"] == ship && item["status"] == "completed"
-        );
-        let receipt = log
-            .iter()
-            .find(|e| e["completed"] == json!([item["id"]]))
-            .context("missing receipt")?;
-        let actor = &receipt["actor"];
-        ensure!(
-            actor["scope"] == ship
-                && actor["user"] == m["users"][n]
-                && actor["session"] == m["sessions"][n]
-                && actor["grant"].is_string()
-                && actor["input"] == "cli",
-            "wrong actor for {}",
-            task["title"]
-        );
-    }
-    println!(
-        "A verified 11 ordered completions, both plan decisions, all actor sessions and private root isolation"
-    );
-    Ok(())
+    // Overlap with the successor's snapshot from Inspect. Neither
+    // account needs to export private records to the other.
+    let handover = cli(ws, &["workspace", "show"])?;
+    let at_handover = list(&handover["items"])?;
+    ensure!(original.iter().all(|item| at_handover.contains(item)));
+    transfer::retire_founder(ws, service, m)
 }
 
 fn member(node: usize, local: &Workspace, m: &Value) -> Result<()> {
@@ -668,17 +632,14 @@ fn member(node: usize, local: &Workspace, m: &Value) -> Result<()> {
     }
     match node {
         1 => planner(&a)?,
-        2 => reviewer(&a)?,
+        2 => transfer::take_duty(local, &a, m)?,
         3 => lead(&a, m)?,
         4 => builder(&a, &b, m)?,
         5 => quality(local, &a, m)?,
         6 => backup(&a, &b, m)?,
-        7 => {
-            complete(&b, "Audit")?;
-            complete(&a, "Inspect")?;
-        }
+        7 => transfer::successor(local, &a, &b, m)?,
         8 => packager(&a, &b, m)?,
-        9 => deputy(local, &a, m)?,
+        9 => transfer::deputy(local, &a, m)?,
         10 => {
             let class = target(local, SEMINAR);
             let seminar = class.json(&["next"])?;
@@ -717,7 +678,7 @@ pub(crate) fn run(node: u8) -> Result<()> {
         local.cli(&["workspace", "init", ROLES[n]])?;
     }
     let mut service = if server {
-        serve(&local)?
+        serve(&local, &local)?
     } else {
         local.start()?
     };

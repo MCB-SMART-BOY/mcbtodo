@@ -799,6 +799,128 @@ fn desk_replays_fields_and_completion_only_across_its_own_writes() -> Result<()>
 }
 
 #[test]
+fn cli_plan_approval_and_undo_follow_the_current_team_member() -> Result<()> {
+    use serde_json::{Value, json};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let root = paths.vault_root();
+    Workspace::create(&root, "Review")?;
+    let _daemon = start(&paths, &root, false)?;
+    let invoke = |ticket: Option<&str>, args: &[&str]| {
+        let mut command = Process::new(env!("CARGO_BIN_EXE_mcbtodo"));
+        command
+            .env_clear()
+            .env("HOME", home.path())
+            .env("TZ", "UTC")
+            .current_dir(home.path());
+        if let Some(ticket) = ticket {
+            command.env("MCB_SESSION", ticket);
+        }
+        command.args(args).output()
+    };
+    let cli = |ticket: Option<&str>, args: &[&str]| -> Result<Value> {
+        let out = invoke(ticket, args)?;
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    let project = cli(None, &["workspace", "scope", "Release", "--project"])?;
+    let scope = project["created"][0].as_str().unwrap();
+    let role = cli(None, &["workspace", "scope", "Reviewers"])?;
+    let team = role["created"][0].as_str().unwrap();
+    // Keep read access on both tickets so an outgoing reviewer can still
+    // inspect the same proposal. Each ticket file is named for its user.
+    let reviewer = |name: &str| -> Result<Value> {
+        let user = cli(None, &["user", "add", name])?;
+        let id = user["id"].as_str().unwrap();
+        cli(None, &["--scope", scope, "grant", id, "--rights", "read"])?;
+        cli(
+            None,
+            &["--scope", scope, "session", "open", id, "--out", id],
+        )
+    };
+    let alice = reviewer("Alice")?;
+    let bob = reviewer("Bob")?;
+    cli(
+        None,
+        &["team", "add", team, alice["user"].as_str().unwrap()],
+    )?;
+    let grant = cli(
+        None,
+        &[
+            "--scope",
+            scope,
+            "team",
+            "grant",
+            team,
+            "--rights",
+            "read,decide",
+        ],
+    )?;
+    cli(None, &["--scope", scope, "workspace", "add", "Report"])?;
+    let draft = cli(
+        None,
+        &[
+            "--scope",
+            scope,
+            "plan",
+            "draft",
+            "--due",
+            "Report",
+            "2030-01-02",
+            "--json",
+        ],
+    )?;
+    let id = draft["id"].as_str().unwrap();
+    let show = ["plan", "show", id, "--json"];
+
+    for (outgoing, incoming, action, status, due) in [
+        (&alice, &bob, "apply", "applied", json!("2030-01-02")),
+        (&bob, &alice, "undo", "undone", Value::Null),
+    ] {
+        let from = outgoing["user"].as_str().unwrap();
+        let to = incoming["user"].as_str().unwrap();
+        let review = cli(Some(from), &show)?;
+        let proof = review["proof"].as_str().unwrap();
+        let change = cli(None, &["team", "replace", team, from, to])?;
+        assert_eq!(cli(Some(from), &show)?, review);
+        assert_eq!(cli(Some(to), &show)?, review);
+        let decide = ["plan", action, id, "--proof", proof, "--json"];
+        let denied = || -> Result<()> {
+            let out = invoke(Some(from), &decide)?;
+            assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("permission denied"),
+                "{out:?}"
+            );
+            Ok(())
+        };
+        denied()?;
+        let decision = cli(Some(to), &decide)?;
+        assert_eq!(decision["status"], status);
+        // A retry is still subject to admission, even when the decision
+        // already exists. It must never generate a second audit entry.
+        denied()?;
+        assert_eq!(cli(Some(to), &decide)?, decision);
+        let after = change["cursor"]["seq"].as_u64().unwrap();
+        let log = cli(None, &["audit", "--after", &after.to_string()])?;
+        assert_eq!(log.as_array().unwrap().len(), 1);
+        assert_eq!(log[0]["cursor"]["seq"], after + 1);
+        assert_eq!(log[0]["effect"]["plan"], json!({"id":id, "status":status}));
+        assert_eq!(
+            log[0]["actor"],
+            json!({
+                "user":to, "session":incoming["id"], "scope":scope,
+                "grant":grant["id"], "input":"cli"
+            })
+        );
+        let state = cli(None, &["workspace", "show"])?;
+        assert_eq!(state["items"][0]["due"], due);
+    }
+    Ok(())
+}
+
+#[test]
 fn desk_replays_only_accepted_plan_rows_with_a_fresh_decision() -> Result<()> {
     use mcbtodo_client::desk::Desk;
     let home = tempfile::tempdir()?;

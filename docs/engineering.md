@@ -53,7 +53,7 @@ cargo xtask replay --baseline /path/to/old/mcbtodo --candidate /path/to/new/mcbt
 | Linux 演练 | 覆盖和额外条件 |
 | --- | --- |
 | `cargo xtask smoke resident` | 由 CLI 建空根，启动 Daemon，跨日、批量完成、重启、逐笔追赶、同键重试、撤回及独立重读。另用 `cargo xtask bench workspace-resident --samples 5` 测[分段成本](workspace-resident.md) |
-| `cargo xtask smoke cluster` | [十机发布团队](scope-testing.md#十机发布团队)用 11 个系统账号经 TLS 回环和 QEMU 私网检查双工作区授权、成员替换、重启重试与审计。需 ARM64 Linux，单独运行 |
+| `cargo xtask smoke cluster` | [十机发布团队](scope-testing.md#十机发布团队)用 11 个系统账号经 TLS 回环和 QEMU 私网检查根管理权交接、跨 Scope 值班换人、双工作区撤权、重启重试与审计。需 ARM64 Linux，单独运行 |
 | `cargo xtask smoke daily` | 上述跨进程闭环，临时 HOME，含真实 Bash 管道 |
 | `cargo xtask smoke mcp` | [协议](../xtask/src/journeys/mcp.rs)与[共享计划](../xtask/src/journeys/plan.rs)，默认不调用其他客户端。可加 `--codex /usr/bin/codex` 实测工具发现与调用，无模型回合 |
 | `cargo xtask smoke tui`、[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行) | 真实伪终端或 [Xvfb 窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#linux-窗口复测)。核对持久业务结果，不以截图变化代替业务断言 |

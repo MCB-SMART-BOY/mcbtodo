@@ -25,16 +25,16 @@ A 的 `Crew` 包含十名项目成员，在 `Shipping` 统一获得 `read`。下
 
 | VM / UID | 角色 | 授权与操作 |
 | --- | --- | --- |
-| 0 / 1000 | 发布服务器 A | 本地管理根，维护 `Shipping`、团队与授权，保留根下的私人工作 `Private` |
+| 0 / 1000 | 发布服务器 A | 创始人撤销初始根授权，仍负责重启 A，用普通项目票据签署 `Cutover` 和 `Resume` |
 | 1 / 1001 | 计划员 | 获得 `read,draft` 后起草计划，持有证明也不能批准 |
-| 2 / 1002 | 审批员 | 用 `read,decide` 核对并批准计划，不能直接完成工作 |
+| 2 / 1002 | 审批员 | 最初仅有发布读权和审批权。接管 `Duty` 后分别在两个 Scope 完成后续工作 |
 | 3 / 1003 | 组长 | 经 `Leads` 获得 `read,write,delegate`，委托构建员，重新入组后完成 `Release` |
 | 4 / 1004 | 构建员 | 在 A 向打包员再委托，完成 `Build`、`Verify`、`Archive`。在 B 以独立的 `read,write` 完成 `Report`、`Confirm` |
 | 5 / 1005 | 质检服务器 B | 本地管理 `Evidence`，完成 `Prepared`、`Accepted` 并撤回构建员在 B 的授权。在 A 以 `read,write` 完成 `Check` |
 | 6 / 1006 | 后备组长 | 经 `Leads` 独立委托打包员，完成 A 的 `Review`，在 B 以 `read,write` 完成 `Retain` |
-| 7 / 1007 | 审核员 | 在两边分别有 `read,write`，先完成 B 的 `Audit`，再完成 A 的 `Inspect` |
+| 7 / 1007 | 审核员 | 先完成 B 的 `Audit` 和 A 的 `Inspect`，再接管 A 的根管理权并交接值班岗位 |
 | 8 / 1008 | 打包员 | 在 B 只读。在 A 经后备组长的委托完成 `Pack`，接替其团队席位后完成 `Publish` |
-| 9 / 1009 | 副管理者 | 经根的 `Deputies` 获得 `manage`，另持项目 `read,write` 普通会话。管理会话失效后仍能完成 `Finish` |
+| 9 / 1009 | 副管理者 | 经 `Deputies` 取得根的 `manage,delegate`。经 `Duty` 获得两个 Scope 的读写权，另有独立的发布起草权 |
 | 0 / 2000 | 同机学生 | 在 A 对 `Seminar` 只有 `read`。课程撤权后，在 `Shipping` 以 `read,write` 完成 `Signoff` |
 
 ### 验收顺序
@@ -44,7 +44,17 @@ A 的 `Crew` 包含十名项目成员，在 `Shipping` 统一获得 `read`。下
 3. **区分退组、重入和替换。** 副管理者移除组长后，构建员只剩 `read,notes`，不能完成 `Pack`。打包员仍可沿后备组长的路径完成它。组长重新加入后构建员仍不能完成 `Review`，须重新委托才能归档。新委托 ID 与原委托不同。打包员替换后备组长后，发布回执应使用团队授权，后备组长在 A 只剩读权。
 4. **分开检查两个根。** 构建员在 A 失去写权期间仍可在 B 交报告。B 撤销授权后，该成员在 B 的权利为空，`next` 被拒。构建员仍可凭 A 的新委托完成归档。B 按顺序核对六次完成事件，逐项确认任务、User、会话和 CLI 来源。远程写入还须与授权 ID 和 Scope 对应。
 5. **同机撤权。** 在 `Signoff` 就绪时，教师从 A 撤销学生的课程授权。学生复查课程列表被拒后，才在发布项目中签核。
-6. **核对管理会话和审计。** 副管理者用普通会话查询审计始终被拒。A 将其移出 `Deputies` 后，原管理会话认证失败，普通会话仍可收尾。A 核对两次计划决策和 11 次有序完成事件，逐项检查用户、会话、Scope、授权和 CLI 来源。成员的共享列表不应出现 `Private`，其完整记录保持不变。九个非服务器账号还要在各自的根完成一项私人工作。
+6. **交出创始人的根权限。** 审核员在 VM 7 用独立的临时根授权验证管理票据，普通票据仍无权查审计。副管理者在 VM 9 给创始人单独授予发布读写权，并经 `Deputies` 向审核员委托管理权。创始人依次撤掉审核员的临时授权和自己的初始授权。服务账号此时无法用本机凭据登录。它重启 A 后仍不能管理，只能用原有普通项目票据完成 `Cutover`。
+7. **两张票据共用一条路径。** 现在 VM 9 是 `Deputies` 的唯一成员，VM 7 依赖 VM 9 的委托。VM 9 依次尝试撤掉团队根授权、将自己移出团队、将席位替换给只持普通票据的 VM 2。三次都须被拒，且每次游标不变。随后将席位直接替换给 VM 7，游标只推进一次。旧委托失效，原团队授权 ID 不变，VM 7 的同一张管理票据继续可用。关闭 VM 7 唯一管理票据、重复执行同一条换人命令也必须被拒。被拒的操作均不推进游标。
+8. **分开交接管理权和值班权。** VM 9 的管理票据已关闭，仍能用 `Duty` 在 `Shipping` 完成 `Finish`。VM 7 再执行一次 `team replace`，把 `Duty` 从 VM 9 交给 VM 2，`Shipping` 和 `Seminar` 两处的写权随同一次提交转移。VM 9 失去课程访问权，在发布项目保留独立读权和起草权。它可以查原回执，原样重试写入仍须被拒，游标不变。
+9. **用真实工作验收。** VM 9 提交后续计划。VM 2 用原有审批权通过计划，再分别凭两条原团队授权完成发布项目的 `Followup` 和课程的 `ArchiveNotes`。
+10. **交接后重启。** VM 7 创建 `Resume`。服务账号再次重启 A 后完成这项工作。接任者使用原管理票据[复查交接结果](../xtask/src/journeys/crew/transfer.rs)，核对两次换人、四次计划决策和 15 次有序完成的操作者及会话，并比对受保护的 `Private` 与 `Thesis`。`Cutover`、`Resume` 都必须引用 VM 9 以管理身份独立签发的同一条项目授权。VM 9 失去管理权不撤销这条独立授权。核对后给创始人增加普通笔记权限，本机管理绑定仍保持解除。九个非服务器账号还要在各自的根完成一项私人工作。
+
+### 补充场景
+
+- **同一团队跨两个项目换人。** [应用测试](../crates/application/src/workspace/tests/access/management.rs)中，Alice 和 Dana 同属一个团队。Alice 向 Carol 委托两个项目的读权，Dana 也向 Carol 委托第二个项目的读权。Bob 替换 Alice 后同时接手两个项目。Alice 只保留第一个项目的个人读权。Carol 在第二个项目仍可读，依据只剩 Dana 的委托。核对热状态、重新打开、Alice 再入组和第二次重开，旧委托均不能复活。
+- **审批后再交还岗位。** [常驻服务 CLI 测试](../apps/mcbtodo/tests/daemon_workspace_root.rs)中，Alice 查阅计划后把审批席位交给 Bob，Bob 批准后交还 Alice，由 Alice 撤回。每次只换名册且计划及相关事实未变，两位查看者取得相同证明。旧持有人在决议前后操作都被拒。新持有人重复提交不新增审计。两次决议沿用同一团队授权，实际 User 和会话随岗位变化。单跑可筛选 `cli_plan_approval_and_undo_follow_the_current_team_member`。
+- **撤权和写入同时排队。** [常驻队列测试](../crates/application/src/workspace/tests/access/admission.rs)让写入和撤权在相同的初始状态下入队，逐一固定出队顺序。写入先执行，撤权后仍可凭独立读权查询原回执，重复写入会被拒。撤权先执行，原请求返回 `PermissionDenied`，没有成功回执。重新打开数据库并核对完整快照，唯一变化应为撤权及其游标。
 
 ### 复验与边界
 
@@ -78,6 +88,7 @@ A 的 `Crew` 包含十名项目成员，在 `Shipping` 统一获得 `read`。下
 cargo xtask quick
 cargo test --locked -p mcbtodo --test workspace_root transfer::
 cargo test --locked -p mcbtodo --test daemon_workspace_root
+cargo test --locked -p mcbtodo-application --lib workspace::tests::access::
 cargo xtask smoke shell
 cargo xtask smoke resident
 cargo xtask smoke mcp
@@ -91,8 +102,3 @@ cargo test --locked -p mcbtodo-application --lib delegation_depth_counts_the_dir
 ```
 
 [常驻服务集成测试](../apps/mcbtodo/tests/daemon_workspace_root.rs)验证多客户端、断连和重启。记录用例名、根和世代、操作前后游标、授权路径、返回码及预期可见内容。拒绝时检查业务事实未变，重试时检查没有第二次提交。无净变更也可能留下回执，应另查请求 ID。证据中不保存票据内容和私人文档。
-
-## 后续验收
-
-- **同一团队获授两个项目的权限。** 团队在 A 和 B 都有 `read,write,delegate`，甲另有 A 的个人读权，并通过团队向丙委托两个项目的读权。把甲替换为乙。甲只可读 A，乙可读写 A 和 B，丙的两条委托同时失效。重启后复验。
-- **撤权与提交排队。** 固定两种处理顺序。先提交再撤权，原决定和审计保留，后续操作按现有权限判断。先撤权再处理写入，失去最后一条写入路径时拒绝且不产生该请求的成功回执。

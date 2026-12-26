@@ -78,7 +78,7 @@ pub(super) fn cli(ws: &Workspace, args: &[&str]) -> Result<Value> {
 
 // These fixtures start with one personal grant at the root. Subscope
 // management decisions must still cite that exact source in their receipts.
-fn bootstrap_grant(ws: &Workspace) -> Result<Value> {
+pub(super) fn bootstrap_grant(ws: &Workspace) -> Result<Value> {
     let grants = cli(ws, &["grants"])?;
     let user = cli(ws, &["whoami"])?;
     let mut roots = list(&grants)?.iter().filter(|g| {

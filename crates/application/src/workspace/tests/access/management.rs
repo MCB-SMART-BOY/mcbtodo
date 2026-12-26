@@ -220,6 +220,113 @@ fn ordinary_sessions_never_inherit_management_and_never_supply_a_backup_path() -
 }
 
 #[test]
+fn replacing_one_member_retires_their_delegations_across_projects() -> Result<()> {
+    let (dir, mut app) = setup(16)?;
+    let home = app.workspace.head().root;
+    let [team, alpha, beta] = [(); 3].map(|_| Id::new_v4());
+    submit(
+        &mut app,
+        [(team, "Leads"), (alpha, "Alpha"), (beta, "Beta")]
+            .into_iter()
+            .map(|(id, name)| Action::Scope {
+                id,
+                home,
+                name: name.into(),
+                project: (id != team).then(Default::default),
+            })
+            .collect(),
+    )?;
+    let outgoing = add(&mut app, "Alice")?;
+    let incoming = add(&mut app, "Bob")?;
+    let reader = add(&mut app, "Carol")?;
+    let partner = add(&mut app, "Dana")?;
+    app.handle(roster(team, None, Some(outgoing)))?;
+    app.handle(roster(team, None, Some(partner)))?;
+    let scoped = |scope, operation| Command::Scoped {
+        scope,
+        operation: Box::new(operation),
+    };
+    let open = |app: &mut Resident, scope, user| -> Result<Id> {
+        let id = Id::new_v4();
+        let (_, verifier) = login(id).session.unwrap();
+        app.handle(scoped(
+            scope,
+            Command::Admin(Admin::Open { id, user, verifier }),
+        ))?;
+        Ok(id)
+    };
+    let rights_for = |app: &mut Resident, scope, ticket| -> Result<_> {
+        let Reply::Identity(i) = app.handle_as(login(ticket), Command::Whoami)? else {
+            unreachable!()
+        };
+        assert_eq!(i.scope, scope);
+        Ok(i.rights)
+    };
+    let personal =
+        granted(app.handle(scoped(alpha, issue(Subject::User(outgoing), &[Read], None)))?);
+    let rights = [Read, Write, Delegate];
+    let mut projects = Vec::new();
+    for scope in [alpha, beta] {
+        let parent = granted(app.handle(scoped(scope, issue(Subject::Team(team), &rights, None)))?);
+        let old = open(&mut app, scope, outgoing)?;
+        let new = open(&mut app, scope, incoming)?;
+        let peer = open(&mut app, scope, reader)?;
+        assert_eq!(rights_for(&mut app, scope, old)?, rights.into());
+        assert!(rights_for(&mut app, scope, new)?.is_empty());
+        let delegate = || issue(Subject::User(reader), &[Read], Some(parent.id));
+        let child = granted(app.handle_as(login(old), delegate())?);
+        app.handle_as(login(peer), Command::Head)?;
+        // Same parent, recipient and right. Only the issuer distinguishes this path.
+        let independent = if scope == beta {
+            let other = open(&mut app, scope, partner)?;
+            Some(granted(app.handle_as(login(other), delegate())?))
+        } else {
+            None
+        };
+        projects.push((old, new, peer, parent, child, independent));
+    }
+
+    let check = |app: &mut Resident, rejoined: bool| -> Result<()> {
+        for (old, new, peer, parent, child, independent) in &projects {
+            let scope = parent.scope;
+            let former = match (rejoined, scope == alpha) {
+                (true, _) => rights.into(),
+                (false, true) => [Read].into(),
+                (false, false) => Default::default(),
+            };
+            assert_eq!(rights_for(app, scope, *old)?, former);
+            assert_eq!(rights_for(app, scope, *new)?, rights.into());
+            let read = app.handle_as(login(*peer), Command::Head);
+            let state = app.workspace.current()?;
+            assert!(state.active(parent) && state.active(&personal));
+            assert!(state.grant(child.id).unwrap().revoked);
+            let live: Vec<_> = state.available_grants(reader, scope).collect();
+            assert_eq!(live, independent.iter().collect::<Vec<_>>());
+            if independent.is_some() {
+                read?;
+            } else {
+                assert_eq!(
+                    read.unwrap_err().downcast_ref::<FailureCode>(),
+                    Some(&FailureCode::PermissionDenied)
+                );
+            }
+        }
+        Ok(())
+    };
+    let before = app.workspace.head().seq;
+    app.handle(roster(team, Some(outgoing), Some(incoming)))?;
+    assert_eq!(app.workspace.head().seq, before + 1);
+    check(&mut app, false)?;
+    drop(app);
+    let mut app = Resident::new(Workspace::open(dir.path())?, 16)?;
+    check(&mut app, false)?;
+    app.handle(roster(team, None, Some(outgoing)))?;
+    check(&mut app, true)?;
+    drop(app);
+    check(&mut Resident::new(Workspace::open(dir.path())?, 16)?, true)
+}
+
+#[test]
 fn removal_cuts_only_the_team_path_and_never_reactivates_old_tickets_or_children() -> Result<()> {
     let (dir, mut app) = setup(16)?;
     let team = app.workspace.head().root;

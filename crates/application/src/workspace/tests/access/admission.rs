@@ -136,6 +136,107 @@ fn stale_review_cannot_commit() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "meros-graph")]
+#[test]
+fn queued_write_and_revocation_use_permissions_at_dispatch_in_fifo_order() -> Result<()> {
+    for write_first in [true, false] {
+        let (dir, mut app) = setup(8)?;
+        let (writer, session) = user(&mut app, "writer")?;
+        grant(&mut app, writer, &[Right::Read])?;
+        let write_grant = grant(&mut app, writer, &[Right::Read, Right::Write])?;
+        let finish = request(&app, vec![Action::Done { items: vec![A] }]);
+        let mut before = app.workspace.snapshot()?;
+        let manager = before.local_user.unwrap();
+        let management = app
+            .workspace
+            .current()?
+            .management_grant(manager)
+            .unwrap()
+            .id;
+        let owner = serve(app.workspace, 8)?;
+
+        // Hold the FIFO until both callers have submitted against the same state.
+        let (release, wait) = std::sync::mpsc::sync_channel(0);
+        let gate = owner.submit(move |_| wait.recv())?;
+        let queue = |caller, cmd| owner.submit(move |resident| resident.handle_as(caller, cmd));
+        let write = || queue(named(session), Command::Work(finish.clone()));
+        let revoke = || {
+            queue(
+                Caller::local("cli"),
+                Command::Admin(Admin::Revoke { id: write_grant }),
+            )
+        };
+        let (written, revoked) = if write_first {
+            (write()?, revoke()?)
+        } else {
+            let revoked = revoke()?;
+            (write()?, revoked)
+        };
+        release.send(())?;
+        gate.wait()??;
+        let Reply::Grant(retired) = revoked.wait()?? else {
+            panic!("expected revoked grant")
+        };
+        assert_eq!(retired.id, write_grant);
+        assert!(retired.revoked);
+        let result = written.wait()?;
+        let Reply::Identity(identity) = queue(named(session), Command::Whoami)?.wait()?? else {
+            panic!("expected writer identity")
+        };
+        assert_eq!(identity.rights, [Right::Read].into());
+        let lookup = queue(
+            named(session),
+            Command::Receipt {
+                request_id: finish.request_id,
+            },
+        )?
+        .wait()?;
+        rejected(write()?.wait()?, FailureCode::PermissionDenied);
+        owner.shutdown()?;
+
+        let db = Workspace::open(dir.path())?;
+        let audit = db.audit(finish.base.seq, 3)?;
+        assert_eq!(audit.len(), 1 + usize::from(write_first));
+        assert_eq!(db.head().seq, finish.base.seq + audit.len() as u64);
+        let withdrawal = audit.last().unwrap();
+        assert_eq!(withdrawal.effect, Some(Effect::Revoked(write_grant)));
+        let actor = withdrawal.actor.as_ref().unwrap();
+        assert_eq!(
+            (actor.user, actor.session, actor.grant),
+            (manager, None, Some(management))
+        );
+        assert_eq!(db.head(), &withdrawal.cursor);
+        if write_first {
+            let Reply::Receipt(r) = result? else {
+                panic!("expected write receipt")
+            };
+            let actor = r.actor.as_ref().unwrap();
+            assert_eq!(
+                (actor.user, actor.session, actor.grant),
+                (writer, Some(session), Some(write_grant))
+            );
+            assert_eq!(r.completed, [A]);
+            assert_eq!(r, audit[0]);
+            assert_eq!(db.receipt(finish.request_id)?, Some(r.clone()));
+            assert_eq!(lookup?, Reply::Receipt(r));
+        } else {
+            // The stale cursor must not mask loss of authority. Only revocation committed.
+            rejected(result, FailureCode::PermissionDenied);
+            rejected(lookup, FailureCode::ReceiptUnavailable);
+            assert!(db.receipt(finish.request_id)?.is_none());
+            before.cursor = withdrawal.cursor.clone();
+            before
+                .grants
+                .iter_mut()
+                .find(|g| g.id == write_grant)
+                .unwrap()
+                .revoked = true;
+            assert_eq!(db.snapshot()?, before);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn scoped_receipt_hides_unseen_unlocks_even_on_replay() -> Result<()> {
     let (_dir, mut app) = setup(8)?;
