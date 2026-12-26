@@ -1,6 +1,7 @@
 //! Black-box checks use only the explicitly selected binaries and disposable homes.
 //! Output expectations are independent of the application and its serializers.
 mod batch;
+pub(crate) mod crew;
 mod daily;
 mod mcp;
 pub(crate) mod native;

@@ -72,7 +72,7 @@ fn configure(ws: &Workspace) -> Result<()> {
     Ok(())
 }
 
-fn cli(ws: &Workspace, args: &[&str]) -> Result<Value> {
+pub(super) fn cli(ws: &Workspace, args: &[&str]) -> Result<Value> {
     serde_json::from_str(&ws.cli(args)?).with_context(|| format!("mcbtodo {args:?} JSON"))
 }
 
@@ -92,7 +92,7 @@ fn bootstrap_grant(ws: &Workspace) -> Result<Value> {
     Ok(id.clone())
 }
 
-fn denied(ws: &Workspace, args: &[&str], reason: &str) -> Result<()> {
+pub(super) fn denied(ws: &Workspace, args: &[&str], reason: &str) -> Result<()> {
     let output = ws.command("mcbtodo").args(args).output()?;
     let error = String::from_utf8_lossy(&output.stderr);
     ensure!(

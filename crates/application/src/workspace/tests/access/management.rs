@@ -57,6 +57,56 @@ fn local_path(app: &Resident) -> Result<(Id, Id)> {
 }
 
 #[test]
+fn delegation_depth_counts_the_direct_grant_and_survives_reopen() -> Result<()> {
+    let (dir, mut app) = setup(8)?;
+    let member = |app: &mut Resident, depth| -> Result<(Id, Id)> {
+        let user = add(app, &format!("member-{depth}"))?;
+        let id = Id::new_v4();
+        let (_, verifier) = login(id).session.unwrap();
+        app.handle(Command::Admin(Admin::Open { id, user, verifier }))?;
+        Ok((user, id))
+    };
+    let (first, mut holder) = member(&mut app, 1)?;
+    let rights = [Read, Delegate];
+    let direct = grant(&mut app, first, &rights)?;
+    let mut parent = direct;
+    for depth in 2..=32 {
+        let (next, session) = member(&mut app, depth)?;
+        let child = issue(Subject::User(next), &rights, Some(parent));
+        parent = granted(app.handle_as(login(holder), child)?).id;
+        holder = session;
+    }
+
+    let (last, peer) = member(&mut app, 33)?;
+    let before = app.workspace.snapshot()?;
+    let too_deep = issue(Subject::User(last), &rights, Some(parent));
+    let error = app.handle_as(login(holder), too_deep).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<FailureCode>(),
+        Some(&FailureCode::InvalidRequest)
+    );
+    assert_eq!(app.workspace.snapshot()?, before);
+    drop(app);
+
+    let mut app = Resident::new(Workspace::open(dir.path())?, 8)?;
+    assert_eq!(app.workspace.snapshot()?, before);
+    app.handle_as(login(holder), Command::Head)?;
+    let denied = |app: &mut Resident, id| {
+        let error = app.handle_as(login(id), Command::Head).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<FailureCode>(),
+            Some(&FailureCode::PermissionDenied)
+        );
+    };
+    denied(&mut app, peer);
+    grant(&mut app, last, &[Read])?;
+    app.handle(revoke(direct))?;
+    denied(&mut app, holder);
+    app.handle_as(login(peer), Command::Head)?;
+    Ok(())
+}
+
+#[test]
 fn ordinary_sessions_never_inherit_management_and_never_supply_a_backup_path() -> Result<()> {
     let (dir, mut app) = setup(16)?;
     let (local, initial) = local_path(&app)?;

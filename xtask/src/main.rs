@@ -12,6 +12,8 @@ mod bench;
 #[cfg(target_os = "linux")]
 mod client_dist;
 #[cfg(target_os = "linux")]
+mod cluster;
+#[cfg(target_os = "linux")]
 mod codex_probe;
 #[cfg(target_os = "linux")]
 mod example;
@@ -240,6 +242,9 @@ enum Task {
 
 #[derive(Subcommand)]
 enum Scenario {
+    /// Coordinate a six-VM release team over private QEMU links (ARM64 Linux).
+    #[cfg(target_os = "linux")]
+    Cluster,
     /// Scoped User sessions, delegation, provider changes, revocation and restart.
     Shell,
     /// Drive installed Codex and OpenCode against local deterministic model responses.
@@ -264,6 +269,10 @@ enum Scenario {
 }
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(result) = cluster::guest_entry() {
+        return result;
+    }
     let mut args = std::env::args_os().collect::<Vec<_>>();
     #[cfg(target_os = "linux")]
     if args.len() == 2 {
@@ -372,6 +381,7 @@ fn main() -> Result<()> {
             let bin = bins(bin_dir, true)?;
             match case {
                 Scenario::Workspace => smoke::run(root, &bin, sandbox),
+                Scenario::Cluster => cluster::run(&bin),
                 Scenario::Resident => journeys::resident(&bin),
                 Scenario::Sdk => journeys::sdk(root, &bin),
                 Scenario::Shell => journeys::shell::run(&bin),

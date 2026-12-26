@@ -5,6 +5,37 @@ const FOUNDER: Id = id(2);
 const USERS: [Id; 3] = [id(3), id(4), id(5)];
 const TICKETS: [Id; 3] = [id(6), id(7), id(8)];
 
+#[test]
+fn every_rights_subset_matches_the_root_and_scope_allowlists() {
+    use Right::*;
+    // Construct the allowed bundles from the published operations, independently
+    // of the order and classification used by Right::valid_set.
+    let mut allowed = BTreeSet::from([BTreeSet::from([Read])]);
+    for extra in [Notes, Draft, Decide, Write, Delegate, Tool] {
+        for mut bundle in allowed.clone() {
+            bundle.insert(extra);
+            allowed.insert(bundle);
+        }
+    }
+    for root in [false, true] {
+        if root {
+            allowed.extend([BTreeSet::from([Manage]), BTreeSet::from([Manage, Delegate])]);
+        }
+        let mut accepted = BTreeSet::new();
+        for mask in 0..1 << Right::ALL.len() {
+            let rights = Right::ALL
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, right)| (mask & (1 << i) != 0).then_some(right))
+                .collect();
+            if Right::valid_set(&rights, root) {
+                accepted.insert(rights);
+            }
+        }
+        assert_eq!(accepted, allowed, "root={root}");
+    }
+}
+
 fn grant(n: u128, issuer: Id, subject: Subject, parent: Option<Id>) -> Grant {
     Grant {
         id: id(n),
