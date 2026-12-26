@@ -75,9 +75,11 @@ pub enum Right {
     Delegate,
     Tool,
     Manage,
+    /// Read only citations collected by their own home. Grants no target access.
+    Citations,
 }
 impl Right {
-    pub const ORDINARY: [Self; 7] = [
+    pub const ORDINARY: [Self; 8] = [
         Self::Read,
         Self::Notes,
         Self::Draft,
@@ -85,8 +87,9 @@ impl Right {
         Self::Write,
         Self::Delegate,
         Self::Tool,
+        Self::Citations,
     ];
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Read,
         Self::Notes,
         Self::Draft,
@@ -95,6 +98,7 @@ impl Right {
         Self::Delegate,
         Self::Tool,
         Self::Manage,
+        Self::Citations,
     ];
 
     /// Keep the authority to administer the workspace separate from
@@ -120,6 +124,7 @@ impl std::fmt::Display for Right {
             Self::Delegate => "delegate",
             Self::Tool => "tool",
             Self::Manage => "manage",
+            Self::Citations => "citations",
         })
     }
 }

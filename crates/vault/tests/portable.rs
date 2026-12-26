@@ -35,6 +35,51 @@ fn put(home: Id, id: Id, text: &str) -> Action {
 }
 
 #[test]
+fn restoring_a_citation_preserves_the_foreign_epoch_without_copying_its_bytes() -> Result<()> {
+    use mcbtodo_domain::workspace::{Binding, TargetKind};
+    let tmp = tempdir()?;
+    let root = tmp.path().join("workspace");
+    let target = tmp.path().join("restored");
+    let archive = tmp.path().join("archive");
+    let mut ws = Workspace::create(&root, "Home")?;
+    let binding = Binding {
+        vault: Id::new_v4(),
+        epoch: Id::new_v4(),
+        kind: TargetKind::Resource,
+        pin: Some("aa".repeat(32)),
+    };
+    let req = request(
+        &ws,
+        vec![Action::Cite {
+            id: Id::new_v4(),
+            item: ws.head().root,
+            target: Id::new_v4(),
+            binding: binding.clone(),
+        }],
+    );
+    let receipt = ws.submit(&req)?;
+    drop(ws);
+    let mut ws = Workspace::open(&root)?;
+    assert_eq!(ws.submit(&req)?, receipt);
+    let expected = ws.snapshot()?.relations;
+    drop(ws);
+    let info = Workspace::backup_root(&root, &archive)?;
+    assert_eq!((info.revisions, info.objects, info.object_bytes), (0, 0, 0));
+    assert_eq!(Workspace::verify_backup(&archive)?, info);
+    let restored = Workspace::restore(&archive, &target)?;
+    let mut ws = Workspace::open(&target)?;
+    assert_eq!(ws.head(), &restored.head);
+    assert_ne!(ws.head().epoch, info.cursor.epoch);
+    assert_eq!(ws.receipt(req.request_id)?, Some(receipt));
+    assert!(ws.submit(&req).is_err());
+    let snapshot = ws.snapshot()?;
+    assert_eq!(snapshot.relations, expected);
+    assert_eq!(snapshot.relations[0].binding, Some(binding));
+    assert!(snapshot.resources.is_empty());
+    Ok(())
+}
+
+#[test]
 fn two_transfers_preserve_decisions_revisions_and_unaccepted_working_files() -> Result<()> {
     let tmp = tempdir()?;
     let a = tmp.path().join("A");

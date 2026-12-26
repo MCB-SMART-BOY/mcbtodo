@@ -11,6 +11,10 @@ use uuid::Uuid as Id;
 
 /// Checked against the actual contract.json bytes by the storage crate.
 pub const CURRENT_CONTRACT: &str =
+    "7098a20d2557a010530ac228695e7ec94562f0e6b343db797246cfea70bc8dba";
+pub const PRIVATE_CITATIONS_SOURCE: &str =
+    "6e35463547bf2df289b3043ff885c310c80388e7273bf33a32df6b94b9f246ed";
+pub const LOCAL_RELATIONS_SOURCE: &str =
     "85e24a9e771f0e1c21cc7158097dd2372143e3e63a9946b367c2dc97c1104fdb";
 pub const ROSTER_SOURCE: &str = "f952ce07274b80194605dff79101ee9510ad7ccaaa6d46f9cf288cd865bac881";
 pub const SINGLE_SOURCE: &str = "e2111ff3b6a27db18bef52f315856ec7e78a9ee9b238406d01300af17ed34ea9";
@@ -21,7 +25,9 @@ pub const PERSONAL_SOURCE: &str =
     "8f189817acc4842e074919a4caeb2eca8b7884f1d6fcfbb00964c658a5affdee";
 pub const UPGRADE_SOURCE: &str = "e708a6fb8d19814a7e5a74ce4accb310a10a16c017b25f41183a181a80d5480b";
 
-pub const UPGRADE_SOURCES: [&str; 5] = [
+pub const UPGRADE_SOURCES: [&str; 7] = [
+    PRIVATE_CITATIONS_SOURCE,
+    LOCAL_RELATIONS_SOURCE,
     ROSTER_SOURCE,
     SINGLE_SOURCE,
     TEAM_SOURCE,

@@ -1,10 +1,7 @@
 //! All decisions run on the same Meros partition as the mutation. Credentials
 //! are checked after queueing. No cached scope, role or input implies authority.
 use super::*;
-use mcbtodo_domain::{
-    planning::PlanRequest,
-    workspace::{Action, Scope, access::*},
-};
+use mcbtodo_domain::workspace::{Action, Scope, access::*};
 
 impl Resident {
     pub(super) fn actor(&self) -> Option<&Attribution> {
@@ -82,63 +79,75 @@ impl Resident {
             .scope(home)
             .context(FailureCode::InvalidRequest)
             .context("unknown scope")?;
-        // Normalize before checking *all* existing scope and lineage rules.
-        // The same resident processes the cursor check and the mutation.
-        let approved = if let Command::AdminAt { base, operation } = command {
-            if !matches!(
-                operation,
-                Admin::Grant { .. } | Admin::Revoke { .. } | Admin::EditRoster(_)
-            ) {
-                return Err(FailureCode::InvalidRequest)
-                    .context("expected a grant, revocation or roster change");
-            }
-            command = Command::Admin(operation);
-            Some(base)
-        } else {
-            None
-        };
         let available = || {
             state
                 .available_grants(user.id, home)
                 .filter(|g| manager || !g.rights.contains(&Right::Manage))
         };
-        if matches!(command, Command::Whoami | Command::Capabilities) {
-            let rights = if manager {
-                Right::ALL.into_iter().collect()
-            } else {
-                available().flat_map(|g| g.rights.iter().copied()).collect()
-            };
-            let identity = Identity {
-                cursor: self.workspace.head().clone(),
-                user: UserView {
-                    id: user.id,
-                    name: user.name.clone(),
-                    owner: manager,
-                },
-                session,
-                scope: home,
-                rights,
-            };
-            return Ok(if matches!(command, Command::Capabilities) {
-                Reply::Capabilities(Box::new(Capabilities {
-                    identity,
-                    build: env!("CARGO_PKG_VERSION").into(),
-                    workspace: WorkspaceKind::SingleRoot,
-                    operations: vec![
-                        Capability::Board,
-                        Capability::Query,
-                        Capability::Resolve,
-                        Capability::Daily,
-                        Capability::Receipt,
-                        Capability::Changes,
-                        Capability::Plans,
-                        Capability::Access,
-                    ],
-                }))
-            } else {
-                Reply::Identity(identity)
-            });
-        }
+        let required = match OperationPolicy::for_operation(&command, scope.is_some()).access {
+            AccessRequirement::Invalid(reason) => {
+                return Err(FailureCode::InvalidRequest).context(reason);
+            }
+            AccessRequirement::Authenticated => {
+                let rights = if manager {
+                    Right::ALL.into_iter().collect()
+                } else {
+                    available().flat_map(|g| g.rights.iter().copied()).collect()
+                };
+                let identity = Identity {
+                    cursor: self.workspace.head().clone(),
+                    user: UserView {
+                        id: user.id,
+                        name: user.name.clone(),
+                        owner: manager,
+                    },
+                    session,
+                    scope: home,
+                    rights,
+                };
+                return Ok(if matches!(command, Command::Capabilities) {
+                    Reply::Capabilities(Box::new(Capabilities {
+                        identity,
+                        build: env!("CARGO_PKG_VERSION").into(),
+                        workspace: WorkspaceKind::SingleRoot,
+                        operations: vec![
+                            Capability::Board,
+                            Capability::Query,
+                            Capability::Resolve,
+                            Capability::Daily,
+                            Capability::Receipt,
+                            Capability::Changes,
+                            Capability::Plans,
+                            Capability::Access,
+                        ],
+                    }))
+                } else {
+                    Reply::Identity(identity)
+                });
+            }
+            AccessRequirement::Scope(right) => right,
+            AccessRequirement::Management => {
+                if !manager {
+                    return Err(FailureCode::PermissionDenied)
+                        .context("management credential required");
+                }
+                Right::Manage
+            }
+            AccessRequirement::RootManagement => {
+                if !manager || scope.is_some() {
+                    return Err(FailureCode::PermissionDenied).context("not a scope operation");
+                }
+                Right::Manage
+            }
+        };
+        // A reviewed edit has the same grant lineage as the underlying change.
+        // The same resident processes the cursor check and the mutation.
+        let approved = if let Command::AdminAt { base, operation } = command {
+            command = Command::Admin(operation);
+            Some(base)
+        } else {
+            None
+        };
         // Explicit scope selection has the same meaning for a prepared
         // submission as for a Work command, even with a management ticket.
         if scope.is_some()
@@ -146,72 +155,6 @@ impl Resident {
         {
             command = Command::Work(req);
         }
-        let required = match &command {
-            Command::Scoped { .. } => {
-                return Err(FailureCode::InvalidRequest).context("cannot nest scope operations");
-            }
-            Command::Work(_) | Command::Daily { .. } => Right::Write,
-            Command::ScopeNotes => Right::Notes,
-            Command::Plan {
-                request: PlanRequest::Draft { .. },
-                ..
-            } => Right::Draft,
-            Command::Plan {
-                request:
-                    PlanRequest::Revise { .. } | PlanRequest::Apply { .. } | PlanRequest::Undo { .. },
-                ..
-            } => Right::Decide,
-            Command::Admin(Admin::Grant { .. } | Admin::Revoke { .. }) => Right::Delegate,
-            Command::Admin(Admin::Grants | Admin::ScopeAccess)
-            | Command::Head
-            | Command::ScopeMembers
-            | Command::Query { .. }
-            | Command::Resolve { .. }
-            | Command::Board { .. }
-            | Command::Environment { .. }
-            | Command::Activity { .. }
-            | Command::Plan { .. }
-            | Command::Scopes { .. }
-            | Command::Receipt { .. } => Right::Read,
-            Command::Admin(
-                Admin::Open { .. }
-                | Admin::Close { .. }
-                | Admin::Sessions
-                | Admin::Users
-                | Admin::Roster { .. }
-                | Admin::OpenManagement { .. }
-                | Admin::EditRoster(_)
-                | Admin::AddUser { .. }
-                | Admin::Audit { .. },
-            ) => {
-                if !manager {
-                    return Err(FailureCode::PermissionDenied)
-                        .context("management credential required");
-                }
-                Right::Read
-            }
-            Command::Capabilities | Command::Whoami | Command::AdminAt { .. } => {
-                unreachable!("already handled")
-            }
-            Command::Manage { .. } => {
-                if !manager {
-                    return Err(FailureCode::PermissionDenied)
-                        .context("management credential required");
-                }
-                Right::Write
-            }
-            Command::Show
-            | Command::Apply(_)
-            | Command::Resource { .. }
-            | Command::Read { .. }
-            | Command::Status
-            | Command::Changes { .. } => {
-                if !manager || scope.is_some() {
-                    return Err(FailureCode::PermissionDenied).context("not a scope operation");
-                }
-                Right::Read
-            }
-        };
         let grant = match (&command, authority) {
             // Explicit delegation names one complete path. A manager can
             // choose this instead of issuing an independent organization grant.

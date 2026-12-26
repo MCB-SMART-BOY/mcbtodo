@@ -6,6 +6,12 @@ use super::{Change, Cursor, Id, Receipt, Request, Resource, Snapshot, WorkItem};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
+mod policy;
+pub use policy::{AccessRequirement, OperationEffect, OperationPolicy};
+
+#[cfg(test)]
+mod policy_tests;
+
 /// A service operation can be available even when this caller cannot perform it.
 /// Always authorize the actual request again on the resident's queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,6 +253,12 @@ pub enum Management {
     },
     Unlink {
         id: Id,
+    },
+    ReplaceCitation {
+        id: Id,
+        replacement: Id,
+        target: Id,
+        binding: super::Binding,
     },
 }
 

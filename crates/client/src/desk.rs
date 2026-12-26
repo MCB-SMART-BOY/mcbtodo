@@ -30,6 +30,8 @@ pub use grants::{GrantEdit, ScopeAccess};
 pub use mcbtodo_domain::workspace::access::Right as ScopeRight;
 pub use mcbtodo_domain::workspace::{Assignment, Execution, Performer, Run, RunStatus, RunUpdate};
 mod agent;
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
+pub use agent::ResourceTurn;
 #[cfg(all(target_os = "linux", feature = "native-agent", feature = "host"))]
 pub use agent::background::{BackgroundJob, BackgroundState};
 pub use agent::{AgentApproval, AgentProgram, ModelService, VaultSkill};
@@ -417,7 +419,26 @@ impl Desk {
         }
         Ok(())
     }
-    fn sdk_session(&self) -> Result<crate::Session> {
+    #[cfg(all(target_os = "linux", feature = "vault-service"))]
+    pub fn sources(&self) -> Result<Vec<crate::vault::Source>> {
+        crate::vault::Source::configured(self.source_paths())
+    }
+    #[cfg(all(target_os = "linux", feature = "vault-service"))]
+    pub(crate) fn source_paths(&self) -> Option<(WorkspacePaths, std::path::PathBuf)> {
+        let paths = self.paths.as_ref()?;
+        let file = if self.is_owner() && self.session_id().is_none() && !self.access.is_remote() {
+            "sources.toml".to_owned()
+        } else {
+            format!(
+                "sources.{}.{}.{}.toml",
+                self.view.cursor.root,
+                self.view.cursor.epoch,
+                self.user_id()
+            )
+        };
+        Some((paths.clone(), paths.config_path().with_file_name(file)))
+    }
+    pub(crate) fn sdk_session(&self) -> Result<crate::Session> {
         let session = self
             .sdk
             .as_ref()

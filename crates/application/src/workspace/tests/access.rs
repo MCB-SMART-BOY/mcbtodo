@@ -6,6 +6,7 @@ use mcbtodo_domain::{
 };
 
 mod admission;
+mod citations;
 mod execution;
 mod management;
 mod plan_proof;
@@ -625,10 +626,23 @@ fn project_dates_follow_session_visibility_and_refresh_only_the_directory() -> R
     assert!(app.handle_as(named(ticket), Command::Apply(req)).is_err());
     submit(&mut app, vec![deadline(other)])?;
     let hidden = board(&mut app, ticket, Some(&before))?;
-    assert!(hidden.scopes.is_none());
+    // Without a retained patch window the board resets to the same
+    // permitted directory. A hidden change cannot expose another project.
+    let incremental = cfg!(feature = "meros-graph");
+    assert_eq!(hidden.reset, !incremental);
+    if incremental {
+        assert!(hidden.scopes.is_none());
+    } else {
+        assert_eq!(hidden.scopes, before.scopes);
+        let visible = hidden.scopes.as_ref().unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].id, project);
+        assert!(visible[0].home.is_none());
+    }
     submit(&mut app, vec![deadline(project)])?;
     let after = board(&mut app, ticket, Some(&hidden))?;
-    assert!(!after.reset && after.view.rows.is_empty() && after.removed.is_empty());
+    assert_eq!(after.reset, !incremental);
+    assert!(after.view.rows.is_empty() && after.removed.is_empty());
     let query = Command::Scopes { on: Some(day) };
     let Reply::Scopes(rows) = app.handle_as(named(ticket), query.clone())? else {
         unreachable!()

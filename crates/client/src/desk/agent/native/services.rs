@@ -266,7 +266,7 @@ impl Desk {
     // An existing provider can be reconfigured outside mcbtodo while its
     // native process starts. Check the destination once again at dispatch;
     // the periodic cancellation check only needs the small service list.
-    pub(super) fn verify_dispatch(&self) -> Result<()> {
+    pub(in crate::desk::agent) fn verify_dispatch(&self) -> Result<()> {
         let adapter = self.agent.as_ref().context("请重新选择 Agent")?;
         ensure!(
             self.profiles()?.get(&adapter.name) == Some(&*adapter.profile),

@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod access;
 use access::{Attribution, Grant, Session, User};
+mod citation;
+pub use citation::{Binding, TargetKind};
 mod daily;
 mod execution;
 pub use execution::{Assignment, Execution, Performer, Run, RunStatus, RunUpdate};
@@ -63,6 +65,15 @@ pub enum Action {
     #[serde(skip_deserializing)]
     Unlink {
         id: Id,
+    },
+    /// Internal form of a reviewed replacement. Keeping the old ID in the
+    /// request allows receipt replay after the old edge has been retired.
+    #[serde(skip_deserializing)]
+    ReplaceCitation {
+        id: Id,
+        replacement: Id,
+        target: Id,
+        binding: Binding,
     },
     /// Internal envelope. Clients can only submit reviewed PlanRequests.
     #[serde(skip_deserializing)]
@@ -145,6 +156,13 @@ pub enum Action {
         item: Id,
         resource: Id,
     },
+    /// A qualified target is never implicitly resolved inside this root.
+    Cite {
+        id: Id,
+        item: Id,
+        target: Id,
+        binding: Binding,
+    },
     Done {
         items: Vec<Id>,
     },
@@ -157,7 +175,8 @@ pub enum Action {
 }
 
 impl Action {
-    /// Structural actions accepted in a management batch or root-wide Apply.
+    /// Structural actions accepted in a management batch. Citations require
+    /// that explicit management path even for a root-wide caller.
     pub fn is_structural_edit(&self) -> bool {
         matches!(
             self,
@@ -168,6 +187,7 @@ impl Action {
                 | Self::Move { .. }
                 | Self::Put { .. }
                 | Self::Link { .. }
+                | Self::Cite { .. }
         )
     }
 }
@@ -239,6 +259,7 @@ pub struct Member {
 pub enum RelationKind {
     Requires,
     Describes,
+    Cites,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +270,8 @@ pub struct Relation {
     pub kind: RelationKind,
     pub source: Id,
     pub target: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<Binding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -589,9 +612,11 @@ impl Facts {
             )?;
         }
         let mut links = BTreeSet::new();
+        let mut citations = BTreeSet::new();
         let mut requirements = BTreeMap::new();
         let mut blocked = BTreeMap::new();
         for r in self.relations.values() {
+            r.validate_binding(root)?;
             match r.kind {
                 RelationKind::Requires => {
                     let source = self
@@ -622,6 +647,27 @@ impl Facts {
                     check(
                         links.insert((r.source, r.target)),
                         "duplicate resource link",
+                    )?;
+                }
+                RelationKind::Cites => {
+                    let binding = r
+                        .binding
+                        .as_ref()
+                        .ok_or(Invalid("missing citation binding"))?;
+                    check(
+                        self.home_for_link(r.source)? == r.home,
+                        "invalid citation home",
+                    )?;
+                    // A new pin for the same object replaces the existing edge.
+                    check(
+                        citations.insert((
+                            r.source,
+                            binding.vault,
+                            binding.epoch,
+                            binding.kind,
+                            r.target,
+                        )),
+                        "duplicate citation",
                     )?;
                 }
             }
@@ -739,6 +785,10 @@ impl State {
     pub fn members(&self) -> impl Iterator<Item = &Member> {
         self.facts.members.iter()
     }
+    /// Direct collection only. Neither home nor a nested collection implies it.
+    pub fn collects(&self, scope: Id, item: Id) -> bool {
+        self.facts.members.contains(&Member { scope, item })
+    }
     pub fn relations(&self) -> impl Iterator<Item = &Relation> {
         self.facts.relations.values()
     }
@@ -755,10 +805,7 @@ impl State {
     }
     pub fn visible(&self, scope: Option<Id>, id: Id, home_only: bool) -> bool {
         self.item(id).is_some_and(|item| {
-            scope.is_none_or(|scope| {
-                item.home == scope
-                    || !home_only && self.facts.members.contains(&Member { scope, item: id })
-            })
+            scope.is_none_or(|scope| item.home == scope || !home_only && self.collects(scope, id))
         })
     }
     pub fn scope_tree(&self, root: Id) -> Vec<Scope> {
@@ -880,7 +927,7 @@ impl State {
                 Change::Relation(r) if r.kind == RelationKind::Requires => {
                     self.requirements.insert((r.source, r.target), r.id);
                 }
-                Change::RemovedRelation(r) => {
+                Change::RemovedRelation(r) if r.kind == RelationKind::Requires => {
                     self.requirements.remove(&(r.source, r.target));
                 }
                 _ => (),
@@ -1017,6 +1064,7 @@ impl State {
             }
             _ => {
                 self.edit(&mut plan, &req.actions, hashes, vec![])?;
+                self.check_citations(&plan.changes, actor)?;
                 plan.receipt.effect = self.direct_effect(&req.actions, &plan.changes);
             }
         }
@@ -1278,9 +1326,13 @@ impl State {
         let mut requirements = BTreeMap::new();
         for action in actions {
             let new = match action {
-                Action::Scope { id, .. } | Action::Add { id, .. } | Action::Link { id, .. } => {
-                    Some(*id)
-                }
+                Action::Scope { id, .. }
+                | Action::Add { id, .. }
+                | Action::Link { id, .. }
+                | Action::Cite { id, .. }
+                | Action::ReplaceCitation {
+                    replacement: id, ..
+                } => Some(*id),
                 Action::Put { id, .. } if !old.resources.contains_key(id) => Some(*id),
                 _ => None,
             };
@@ -1369,20 +1421,39 @@ impl State {
                 } => {
                     requirements.insert((*id, *prerequisite), *present);
                 }
-                Action::Unlink { id } => {
+                Action::Unlink { id } | Action::ReplaceCitation { id, .. } => {
                     let relation = old
                         .relations
                         .get(id)
-                        .filter(|r| r.kind == RelationKind::Describes)
-                        .ok_or(Invalid("expected an existing description link"))?;
+                        .filter(|r| {
+                            r.kind == RelationKind::Cites
+                                || r.kind == RelationKind::Describes
+                                    && matches!(action, Action::Unlink { .. })
+                        })
+                        .ok_or(Invalid("expected a removable link"))?;
                     check(
-                        !self.collected.contains(id),
-                        "description link is collected",
+                        next.relations.contains_key(id) && !self.collected.contains(id),
+                        "link already removed or collected",
                     )?;
                     let change = Change::RemovedRelation(relation.clone());
                     next.apply(&change);
                     plan.changes.push(change);
+                    if let Action::ReplaceCitation {
+                        replacement,
+                        target,
+                        binding,
+                        ..
+                    } = action
+                    {
+                        next.cite(*replacement, relation.source, *target, binding);
+                    }
                 }
+                Action::Cite {
+                    id,
+                    item,
+                    target,
+                    binding,
+                } => next.cite(*id, *item, *target, binding),
                 Action::Link { id, item, resource } => {
                     next.relations.insert(
                         *id,
@@ -1393,6 +1464,7 @@ impl State {
                             kind: RelationKind::Describes,
                             source: *item,
                             target: *resource,
+                            binding: None,
                         },
                     );
                 }
@@ -1463,7 +1535,7 @@ impl State {
             }
         }
         for r in next.relations.values_mut() {
-            r.home = if r.kind == RelationKind::Describes && next.scopes.contains_key(&r.source) {
+            r.home = if r.kind != RelationKind::Requires && next.scopes.contains_key(&r.source) {
                 r.source
             } else {
                 next.items
@@ -1471,6 +1543,19 @@ impl State {
                     .ok_or(Invalid("missing relation source"))?
                     .home
             };
+            // A move cannot silently turn an existing collection into a
+            // publication, or leave one behind to reactivate on a return.
+            if r.kind == RelationKind::Cites
+                && let Some(prior) = old.relations.get(&r.id)
+                && prior.home != r.home
+            {
+                check(
+                    [prior.home, r.home]
+                        .into_iter()
+                        .all(|scope| !next.members.contains(&Member { scope, item: r.id })),
+                    "remove citation collections at both homes before moving the work",
+                )?;
+            }
         }
         let mut touched = BTreeSet::new();
         for &member in next.members.symmetric_difference(&old.members) {

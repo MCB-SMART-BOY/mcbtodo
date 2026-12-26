@@ -1,6 +1,7 @@
 use super::*;
 use Action::*;
 
+mod citations;
 mod management;
 
 const ROOT: Id = id(1);

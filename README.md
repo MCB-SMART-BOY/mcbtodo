@@ -12,6 +12,8 @@
 
 **[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [0.10.1 的变化与升级](docs/release-0.10.1.md) · [English quick start](#english-quick-start)
 
+> 本分支包含未发布的 [IPC 11 跨库引用与资料来源](docs/vault-sources.md)。请配套构建核心和 SDK，另用隔离目录试用。下文版本和安装说明适用于已发布的软件包。
+
 **核心 0.10.1、SDK 0.11.1 和 Desktop 0.11.3 使用工作区 IPC 9。** Desktop 0.10.1 使用 IPC 5，仍需配套的旧核心。升级旧 SQLite 工作区前先停写、备份，在支持的平台将旧库[转换到新目录](docs/release-0.10.md)。保留原目录和配套旧程序。
 
 在 Linux、macOS 和 Windows 上，选择对应架构的[核心和桌面包](distro/README.md#按平台安装)，使用同一套 SQLite 工作台。macOS 和 Windows 上，桌面通过私有管道访问配套核心，同一进程内的窗口可共享工作区。其他进程无法接入，也不提供 Linux 后台服务、外部 Agent 或桌面旧库升级与恢复。

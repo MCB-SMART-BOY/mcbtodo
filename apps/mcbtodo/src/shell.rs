@@ -39,7 +39,7 @@ pub(super) enum Commands {
     /// Issue one grant. Delegation requires one covering --via grant.
     Grant {
         user: Id,
-        /// Use read plus optional notes,draft,decide,tool,write,delegate.
+        /// Use read plus optional notes,citations,draft,decide,tool,write,delegate.
         /// For root management use manage or manage,delegate separately.
         #[arg(long, value_name = "RIGHTS")]
         rights: String,

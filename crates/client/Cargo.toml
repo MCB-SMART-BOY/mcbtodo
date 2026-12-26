@@ -21,6 +21,7 @@ interactive = [
     "dep:serde_json", "dep:tempfile", "dep:toml",
 ]
 terminal = ["interactive"]
+vault-service = ["interactive"]
 native-agent = ["interactive", "dep:rusqlite", "dep:ureq"]
 # IPC access to a Markdown daemon is sufficient for the desktop.
 markdown = ["dep:anyhow", "dep:mcbtodo-platform", "dep:mcbtodo-workflow", "dep:serde_json"]

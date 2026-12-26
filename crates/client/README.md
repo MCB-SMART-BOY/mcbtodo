@@ -1,5 +1,9 @@
 # mcbtodo-client
 
+**Unreleased IPC 11 checkout.** Use the core and SDK built from this tree
+together for cross-Vault relations. The installation section below documents
+the published IPC 9 packages. Version strings alone cannot distinguish them.
+
 Blocking Rust SDK for mcbtodo single-root workspaces on Linux, macOS and Windows.
 The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
@@ -145,6 +149,10 @@ A grant ID or plan ID cannot be used as a daily request ID.
   fall back to local execution. The service projects sessions into public
   `SessionInfo` records before returning snapshots or change pages. Neither
   response contains a `verifier` field.
+* In this source checkout, `interactive` also exposes `vault::Vault` for
+  operation discovery on a bound `Session`. `vault-service` enables Linux
+  TLS resource connections for every conforming Vault. These additions require the local
+  checkout until a new SDK is published.
 * `native-agent` enables optional Linux model adapters. Other systems retain
   local conversations and reject native program dispatch.
 * `markdown` adds the Linux Markdown service client, workflow runtime and calendar
@@ -181,6 +189,38 @@ confirmation before calling `Prepared::connect`. Keep the original workspace off
 Ordinary grants and sessions need to be issued again. Use `Desk::edit_team_at`
 to apply a roster change against the reviewed access snapshot. Core 0.10.0
 rejects that operation. Refresh and request approval again with core 0.10.1.
+
+## Selecting a resource from a Vault
+
+Call `source.operations()` on a `&dyn vault::Vault` for the current grant.
+Catalog, text, daily edits and reconciliation have independent availability.
+`Denied` means the caller lacks a grant. `Unsupported` means the provider
+has no such operation. Propagate discovery failures and discard previously
+visible content on access loss. Operations always check access again.
+
+For native edits use an explicitly selected `workspace_cursor` as the initial
+base. Keep the prepared request through preview, confirmation and recovery.
+Daily publication can be unavailable while receipt lookup remains possible.
+Catalog pages carry a workspace position or a live observation. Check
+`omitted` and `next` and keep the selected resource with its original source.
+
+On Linux use `vault::Service::connect` with an absolute private ticket path
+or select a source using `Desk::sources` and `Source::open`. The current
+session is the first entry. All configured sources use the same TLS protocol.
+Match `Vault::identity` to the saved root and epoch before resolving a citation.
+The credential and resource permissions are checked again on each operation.
+Use `resource.pinned(reviewed_text)` for a reviewed representation and
+`Desk::review_for_agent` for a separate, explicit one-shot dispatch.
+Authority to read a citation never grants access to its target.
+See the [lifecycle and fixtures](../../docs/vault-sources.md).
+
+With `native-agent`, present the actual text and destination from
+`desk.review_for_agent(&resource)` before seeking approval. Drop the review
+to cancel. Only an explicit `ask` sends the text. The response is transient
+and the provider may retain input. Native documents must match the current
+session, cursor and home scope. The workbench does not enable tools, attach
+the focused task, or publish a plan for this operation. The encoded question
+and material together must fit within 64 KiB.
 
 The standalone consumer in `examples/sdk-daily` uses only the default SDK.
 Run `cargo xtask smoke sdk` from the source checkout to exercise it against

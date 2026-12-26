@@ -52,6 +52,8 @@ pub mod model;
 #[cfg(feature = "interactive")]
 pub mod preferences;
 #[cfg(all(any(unix, windows), feature = "interactive"))]
+pub mod vault;
+#[cfg(all(any(unix, windows), feature = "interactive"))]
 pub mod workspace;
 
 #[cfg(any(feature = "interactive", feature = "markdown"))]

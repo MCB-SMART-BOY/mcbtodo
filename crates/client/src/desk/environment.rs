@@ -34,6 +34,11 @@ pub enum ResourceEdit {
         item: Id,
         resource: Id,
     },
+    Cite {
+        item: Id,
+        address: crate::vault::Address,
+        replace: Option<Id>,
+    },
     Unlink {
         id: Id,
     },
@@ -110,6 +115,39 @@ impl Desk {
                 item,
                 resource,
             },
+            Cite {
+                item,
+                address,
+                replace,
+            } => {
+                let crate::vault::Address { target, binding } = address;
+                let id = new_id();
+                if let Some(previous) = replace {
+                    let current = self.environment()?;
+                    ensure!(
+                        current.cursor == base
+                            && current.relations.iter().any(|r| r.id == previous
+                                && r.source == item
+                                && r.binding.is_some()),
+                        "待替换的引用或所在对象已经变化"
+                    );
+                    return self.manage_edit(
+                        base,
+                        Management::ReplaceCitation {
+                            id: previous,
+                            replacement: id,
+                            target,
+                            binding,
+                        },
+                    );
+                }
+                Action::Cite {
+                    id,
+                    item,
+                    target,
+                    binding,
+                }
+            }
             Unlink { id } => return self.unlink(base, id),
             Extract {
                 id,
@@ -148,19 +186,7 @@ impl Desk {
     }
 
     pub fn read_resource(&self, id: Id, revision: Id) -> Result<String> {
-        if self.access.scope().is_some() {
-            // A grant for scope notes is not authority to read arbitrary
-            // resources or older revisions. Retain the shared byte budget.
-            let notes = self.scope_notes()?;
-            return notes
-                .notes
-                .into_iter()
-                .find(|n| n.resource == id && n.revision == revision)
-                .context("文档不可见或版本已变化")?
-                .text
-                .context("文档超过范围笔记的读取上限");
-        }
-        self.sdk_session()?.owner_revision(id, revision)
+        self.sdk_session()?.resource_text(id, revision)
     }
 
     pub fn manage(&mut self, actions: Vec<Action>) -> Result<()> {

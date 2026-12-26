@@ -4,6 +4,7 @@ use chrono_tz::Tz;
 use mcbtodo_domain::{
     WorkItemStatus,
     time::{DateSpan, date_window},
+    workspace::access::Right,
 };
 
 const NOTE_LIMIT: usize = 16;
@@ -167,13 +168,15 @@ impl Resident {
             // A scoped session can see the same direct descriptions as
             // ScopeNotes only with its own Notes grant, never via membership.
             let user = self.actor().context("required caller")?.user;
-            let notes = state.available_grants(user, scope).any(|g| {
-                g.rights
-                    .contains(&mcbtodo_domain::workspace::access::Right::Notes)
-            });
+            let granted = |right| {
+                state
+                    .available_grants(user, scope)
+                    .any(|g| g.rights.contains(&right))
+            };
+            let citations = granted(Right::Citations);
             let mut resources = vec![];
             let mut links = BTreeSet::new();
-            if notes {
+            if granted(Right::Notes) {
                 for (link, doc) in state.scope_notes(scope).take(NOTE_LIMIT) {
                     links.insert(link);
                     resources.push(doc.clone());
@@ -182,6 +185,10 @@ impl Resident {
             let relations = state
                 .relations()
                 .filter(|r| match r.kind {
+                    // Visibility of the edge never authorizes the target.
+                    RelationKind::Cites => {
+                        citations && r.home == scope && state.collects(scope, r.id)
+                    }
                     RelationKind::Describes => links.contains(&r.id),
                     RelationKind::Requires => {
                         r.home == scope && state.visible(Some(scope), r.target, true)

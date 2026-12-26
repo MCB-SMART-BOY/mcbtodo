@@ -1,6 +1,10 @@
 //! Scope Shell inputs. Native programs own their threads. Only Desk can bind
 //! suggestions to the observed work and ask the resident to publish a draft.
 mod control;
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
+mod resource;
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
+pub use resource::ResourceTurn;
 mod skills;
 pub use control::AgentApproval;
 pub(super) use control::Control;
@@ -412,7 +416,14 @@ impl Desk {
         let execute = || -> Result<(Response, Vec<Tool>)> {
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
             if matches!(name.as_str(), "codex" | "opencode") {
-                return native::run(self, adapter, &payload, focus, policy, None);
+                return native::run(
+                    self,
+                    adapter,
+                    &payload,
+                    focus,
+                    policy,
+                    native::Dispatch::Conversation,
+                );
             }
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
             {

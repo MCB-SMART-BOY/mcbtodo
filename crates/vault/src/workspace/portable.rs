@@ -6,6 +6,7 @@ pub use upgrade::Upgraded;
 
 use super::*;
 use files::{Directory, Fingerprint, Inventory, create, private_dir};
+use mcbtodo_platform::workspace::manifest::{LOCAL_RELATIONS_SOURCE, PRIVATE_CITATIONS_SOURCE};
 use serde::Deserialize;
 use std::{io, os::unix::fs::PermissionsExt};
 use tempfile::Builder;
@@ -158,8 +159,14 @@ fn restore(source: &Path, destination: Option<&Path>, manager: Option<Id>) -> Re
         .take(4097)
         .read_to_end(&mut bytes)?;
     let info: BackupInfo = serde_json::from_slice(&bytes).context("reading workspace backup")?;
+    let convert = matches!(
+        info.contract.as_str(),
+        PRIVATE_CITATIONS_SOURCE | LOCAL_RELATIONS_SOURCE
+    );
     ensure!(
-        info.format == FORMAT && info.contract == contract() && bytes == serde_json::to_vec(&info)?,
+        info.format == FORMAT
+            && (info.contract == contract() || convert)
+            && bytes == serde_json::to_vec(&info)?,
         "unexpected workspace backup format or contract"
     );
     let objects = archive.dir("objects")?;
@@ -179,12 +186,17 @@ fn restore(source: &Path, destination: Option<&Path>, manager: Option<Id>) -> Re
         );
         db.sync_all()?;
         drop(db);
+        let (expected, seal) = if convert {
+            Store::upgrade_backup(&control, &owner, &info.contract, &info.cursor, &info.seal)?
+        } else {
+            Store::install_snapshot(&control, &owner, &info.cursor, &info.seal)?;
+            (info.cursor.clone(), info.seal.clone())
+        };
         write_file(
             &control.join("manifest.toml"),
             manifest(info.cursor.root).as_bytes(),
         )?;
         content::initialize(&control)?;
-        Store::install_snapshot(&control, &owner, &info.cursor, &info.seal)?;
         let mut object_count = 0;
         let mut object_bytes = 0;
         let (mut ws, _) =
@@ -209,8 +221,8 @@ fn restore(source: &Path, destination: Option<&Path>, manager: Option<Id>) -> Re
                 Ok(())
             })?;
         ensure!(
-            ws.head() == &info.cursor
-                && ws.store.seal() == info.seal
+            ws.head() == &expected
+                && ws.store.seal() == seal
                 && ws.revisions.len() == info.revisions
                 && object_count == info.objects
                 && object_bytes == info.object_bytes

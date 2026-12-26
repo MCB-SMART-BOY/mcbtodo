@@ -158,34 +158,37 @@ fn reject_obsolete_protocol_before_dispatching_a_valid_request() {
 }
 
 #[test]
-fn workspace_ipc_nine_excludes_implicit_manager_sessions_on_both_frame_paths() {
+fn workspace_ipc_eleven_excludes_earlier_relation_clients_on_both_frame_paths() {
     let mut frame = Vec::new();
     wire::write(&mut frame, &Request::Status).unwrap();
     let envelope: serde_json::Value = serde_json::from_slice(&frame[4..]).unwrap();
-    assert_eq!(envelope["protocol_version"], 9);
+    assert_eq!(envelope["protocol_version"], 11);
 
-    // IPC 8 derives authority from a fixed management roster and has no ticket mode.
-    let old = br#"{"protocol_version":8,"body":{"command":"status"}}"#;
-    let mut frame = (old.len() as u32).to_be_bytes().to_vec();
-    frame.extend_from_slice(old);
-    assert!(matches!(
-        wire::read::<Request>(&mut frame.as_slice()),
-        Err(ProtocolError::UnsupportedVersion(8))
-    ));
-    assert!(matches!(
-        wire::read_reply(&mut frame.as_slice()),
-        Err(ProtocolError::UnsupportedVersion(8))
-    ));
+    // IPC 9 treats every target as local, IPC 10 cannot decode Citations.
+    for version in [9, 10] {
+        let old = serde_json::to_vec(
+            &serde_json::json!({"protocol_version":version,"body":{"command":"status"}}),
+        )
+        .unwrap();
+        let mut frame = (old.len() as u32).to_be_bytes().to_vec();
+        frame.extend_from_slice(&old);
+        assert!(
+            matches!(wire::read::<Request>(&mut frame.as_slice()),Err(ProtocolError::UnsupportedVersion(v)) if v==version)
+        );
+        assert!(
+            matches!(wire::read_reply(&mut frame.as_slice()),Err(ProtocolError::UnsupportedVersion(v)) if v==version)
+        );
+    }
 }
 
 #[test]
 fn reports_version_before_decoding_an_unknown_request() {
-    let json = br#"{"protocol_version":10,"body":{"command":"future_command"}}"#;
+    let json = br#"{"protocol_version":12,"body":{"command":"future_command"}}"#;
     let mut contents = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
     contents.extend_from_slice(json);
     assert!(matches!(
         wire::read::<Request>(&mut Cursor::new(contents)),
-        Err(ProtocolError::UnsupportedVersion(10))
+        Err(ProtocolError::UnsupportedVersion(12))
     ));
 }
 

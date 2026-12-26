@@ -11,7 +11,7 @@ fn every_rights_subset_matches_the_root_and_scope_allowlists() {
     // Construct the allowed bundles from the published operations, independently
     // of the order and classification used by Right::valid_set.
     let mut allowed = BTreeSet::from([BTreeSet::from([Read])]);
-    for extra in [Notes, Draft, Decide, Write, Delegate, Tool] {
+    for extra in [Notes, Draft, Decide, Write, Delegate, Tool, Citations] {
         for mut bundle in allowed.clone() {
             bundle.insert(extra);
             allowed.insert(bundle);

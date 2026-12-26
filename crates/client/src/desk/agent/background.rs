@@ -308,7 +308,14 @@ impl BackgroundJob {
         let adapter = desk.agent.as_ref().context("未选择程序")?;
         let payload = self.payload(desk)?;
         let (reply, tools) = if matches!(self.agent.as_str(), "codex" | "opencode") {
-            native::run(desk, adapter, &payload, true, access, Some(self))?
+            native::run(
+                desk,
+                adapter,
+                &payload,
+                true,
+                access,
+                native::Dispatch::Background(self),
+            )?
         } else {
             adapter.custom(desk, &payload, false, true, || {
                 self.check(desk, false)?;

@@ -6,7 +6,7 @@ mod attached;
 #[cfg(any(windows, target_os = "macos", test))]
 pub use attached::{Attached, serve_attached};
 mod outcome;
-mod remote;
+pub(crate) mod remote;
 use crate::{ProtocolError, wire};
 pub use access::{Access, secret};
 use mcbtodo_domain::workspace::access::Caller;
