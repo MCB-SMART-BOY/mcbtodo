@@ -1,4 +1,5 @@
 //! Exercise a native release archive against trusted pre-merge binaries.
+pub(crate) mod history;
 mod install;
 mod service;
 

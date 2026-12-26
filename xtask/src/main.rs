@@ -115,6 +115,9 @@ enum Task {
         #[arg(long)]
         archive: PathBuf,
     },
+    /// Exercise one SQLite writer and a new reader in separate disposable homes.
+    #[cfg(target_os = "linux")]
+    UpgradeHistory(upgrade::history::Options),
     /// Build, extract and exercise the native offline client distribution.
     #[cfg(any(target_os = "macos", windows))]
     PortableDist(Distribution),
@@ -354,6 +357,8 @@ fn main() -> Result<()> {
             old_unit,
             archive,
         } => upgrade::run(&old_bin_dir, &old_unit, &archive),
+        #[cfg(target_os = "linux")]
+        Task::UpgradeHistory(options) => options.run(root),
         #[cfg(target_os = "linux")]
         Task::Bench { case } => bench::measure(root, case),
         #[cfg(target_os = "linux")]
