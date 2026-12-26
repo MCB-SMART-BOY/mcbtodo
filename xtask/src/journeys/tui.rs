@@ -2,12 +2,46 @@ use super::*;
 use crate::smoke::{Terminal, TerminalSize};
 use std::num::NonZeroU16;
 
+// First launch, choosing a root, and reconnecting can start an attached
+// service. Hide any system installation from these disposable sessions
+// without altering service discovery or the Worker's runtime checks.
+fn attached_command(ws: &Workspace) -> Result<Command> {
+    let units = "/usr/lib/systemd/user";
+    if !Path::new(units)
+        .join("mcbtodo-daemon.service")
+        .try_exists()?
+    {
+        return Ok(ws.command("mcbtodo"));
+    }
+    let mut command = ws.configure(Command::new("/usr/bin/bwrap"));
+    command.args(["--die-with-parent", "--dev", "/dev", "--proc", "/proc"]);
+    for path in ["/usr", "/bin", "/lib", "/lib64", "/etc", "/nix/store"] {
+        command.args(["--ro-bind-try", path, path]);
+    }
+    let home = ws.paths.home_dir();
+    command
+        .args(["--tmpfs", units, "--tmpfs", "/tmp", "--ro-bind"])
+        .arg(&ws.bin)
+        .arg(&ws.bin)
+        .arg("--bind")
+        .arg(home)
+        .arg(home)
+        .arg("--chdir")
+        .arg(home)
+        .arg("--")
+        .arg(ws.bin.join("mcbtodo"));
+    Ok(command)
+}
+
 fn open(ws: &Workspace, args: &[&str], cols: u16, rows: u16) -> Result<Terminal> {
+    terminal(ws.command("mcbtodo"), args, cols, rows)
+}
+
+fn terminal(mut command: Command, args: &[&str], cols: u16, rows: u16) -> Result<Terminal> {
     let size = TerminalSize {
         columns: NonZeroU16::new(cols).context("columns")?,
         rows: NonZeroU16::new(rows).context("rows")?,
     };
-    let mut command = ws.command("mcbtodo");
     command.arg("tui").args(args).env("NO_COLOR", "1");
     Terminal::start(command, size)
 }
@@ -246,7 +280,7 @@ fn plans(ws: &Workspace) -> Result<()> {
 fn single_items(ws: &Workspace) -> Result<()> {
     ws.cli(&["workspace", "init", "工作安排"])?;
     let mut service = ws.start()?;
-    let mut t = open(ws, &["--date", mcp::DATE], 108, 24)?;
+    let mut t = terminal(attached_command(ws)?, &["--date", mcp::DATE], 108, 24)?;
     t.step("", "按 a 添加第一项工作")?;
     t.step("a核对清单\r", "已添加工作")?;
     let first = ws.cli(&["show", "核对清单", "--ids"])?;
@@ -590,7 +624,7 @@ fn scoped_chat(ws: &Workspace) -> Result<()> {
 pub(crate) fn first_tui(bin_dir: &Path) -> Result<()> {
     let scratch = private_dir(Path::new("/tmp"))?;
     let first = Workspace::new(bin_dir, &scratch.path().join("first"))?;
-    let mut terminal = open(&first, &[], 100, 28)?;
+    let mut terminal = terminal(attached_command(&first)?, &[], 100, 28)?;
     terminal.step("", "[y/N]")?;
     ensure!(!first.paths.vault_root().exists());
     terminal.step("y\r", "今日工作台")?;
@@ -605,8 +639,8 @@ fn chooser_and_materials(ws: &Workspace) -> Result<()> {
     let root = ws.paths.home_dir().join("studio");
     let backup = ws.paths.home_dir().join("backup");
     let selection = ws.paths.state_dir().join("workspace.json");
-    let mut t = open(
-        ws,
+    let mut t = terminal(
+        attached_command(ws)?,
         &[
             "--choose",
             "--vault",
@@ -638,8 +672,8 @@ fn chooser_and_materials(ws: &Workspace) -> Result<()> {
     let old = fs::read(&selection)?;
     let from = serde_json::from_str::<Value>(&ws.cli(&["workspace", "head"])?)?;
     ws.cli(&["backup", backup.to_str().unwrap()])?;
-    let mut t = open(
-        ws,
+    let mut t = terminal(
+        attached_command(ws)?,
         &["--vault", backup.to_str().unwrap(), "--timezone", "UTC"],
         132,
         26,

@@ -68,8 +68,11 @@ impl Workspace {
     }
 
     pub(crate) fn command(&self, program: &str) -> Command {
+        self.configure(Command::new(self.bin.join(program)))
+    }
+
+    fn configure(&self, mut command: Command) -> Command {
         let home = self.paths.home_dir();
-        let mut command = Command::new(self.bin.join(program));
         command
             .current_dir(home)
             .env_clear()

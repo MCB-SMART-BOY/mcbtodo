@@ -2,6 +2,8 @@
 
 根目录的 [rust-toolchain.toml](../rust-toolchain.toml) 选择 stable 通道和格式、静态检查组件。Cargo 清单的 `rust-version` 声明公开包的兼容下限。保留每个工作区各自的 `Cargo.lock`。两个仓库共用命令习惯，各自维护实现。Meros 检查关系身份、推导和通用执行，mcbtodo 检查工作意图、持久化、外部编辑与各客户端看到的事实。这里的版本指当前检出，历史结论及原始材料可从[场景索引](../evidence/README.md)追溯。
 
+在 Linux 上可将 `CARGO_TARGET_DIR` 和 `CARGO_BUILD_BUILD_DIR` 指向独立目录。用 `cargo xtask ci` 验证时，测试按 Cargo 返回的路径分别使用完整构建与最小特性构建的核心。若本机已装有 `/usr/lib/systemd/user/mcbtodo-daemon.service`，首次启动、选库和重连的 TUI 演练会用 Bubblewrap 隔离预装服务。演练只写临时主目录，工作流 Worker 仍按宿主环境验证运行依赖。
+
 ## 契约切换与只读评审
 
 只评审[目标格式](vault-standard.md)时按[工作流](../.agents/workflows/vault-design.md)核对反例与可观测结果。文档和智能体调整先验证实际路由、引用、所述命令与实施状态。运行 `cargo xtask agent validate` 检查注册表，`cargo xtask agent prepare --harness generic --workflow vault-design` 检查生成的评审上下文。
