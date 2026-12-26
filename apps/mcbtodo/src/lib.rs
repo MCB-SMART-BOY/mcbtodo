@@ -12,7 +12,7 @@ mod projection_cli;
 mod proposal_cli;
 mod saved_views_cli;
 mod scheduling_cli;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod shell;
 mod vault_cli;
 mod workflow;
@@ -167,7 +167,7 @@ enum Command {
         #[command(subcommand)]
         command: Service,
     },
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[command(flatten)]
     Shell(Deferred<shell::Commands>),
     #[command(flatten)]
@@ -449,7 +449,7 @@ pub fn main() -> ExitCode {
         #[cfg(not(target_os = "linux"))]
         let daily = if brief {
             let scope = if cfg!(windows) {
-                "SQLite workspaces and the daily service commands below are unavailable on Windows."
+                "For offline daily commands, run mcbtodo workspace init NAME on a local NTFS volume."
             } else {
                 "For offline daily commands, first run mcbtodo workspace init NAME in a fresh location."
             };
@@ -618,7 +618,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         _ => {}
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Command::Shell(Deferred(action)) = command {
         ensure!(!cli.prepare, "--prepare requires a business change");
         let paths = WorkspacePaths::discover()?;
@@ -1173,7 +1173,7 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         Command::Shell(_) => unreachable!("handled above"),
         #[cfg(target_os = "linux")]
         Command::Serve(_)

@@ -2,7 +2,7 @@
 //! Normal local builds and offline package checks never fetch executables.
 use super::history::Options;
 use crate::{
-    engineering::{digest, run},
+    engineering::{cargo, digest, run},
     portable_dist::tar,
 };
 use anyhow::{Result, bail, ensure};
@@ -71,9 +71,27 @@ pub(crate) fn if_requested(root: &Path, bin: &Path) -> Result<()> {
         "expected a regular executable"
     );
     Options {
-        baseline: vec![old],
+        baseline: vec![old.clone()],
         candidate: bin.join(executable),
         segments: false,
     }
-    .run(root)
+    .run(root)?;
+    // Keep the verified archive alive while the SDK prepares and inspects a
+    // second copy, using the same installed candidate as the CLI rehearsal.
+    run(cargo(root)
+        .args([
+            "test",
+            "--locked",
+            "-p",
+            "mcbtodo-client",
+            "--all-features",
+            "--lib",
+            "desk::workspace::migration::tests",
+            "--",
+            "--include-ignored",
+        ])
+        .env("MCB_TEST_OLD_CORE", old)
+        .env("MCB_RUNTIME_DIR", bin.canonicalize()?)
+        .env_remove("MCB_VAULT")
+        .env_remove("MCB_SESSION"))
 }

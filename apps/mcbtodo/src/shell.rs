@@ -1,11 +1,18 @@
 //! Device tickets remain separate from the portable workspace.
 use crate::workspace_cli::{Target, client, emit, timezone};
-use anyhow::{Context, Result};
+#[cfg(unix)]
+use anyhow::Context;
+use anyhow::Result;
 use clap::Subcommand;
+#[cfg(unix)]
 use mcbtodo_client::desk::{Desk, UnconfirmedPlan, WriteStatus};
-use mcbtodo_domain::{Id, workspace::access::Right};
+use mcbtodo_domain::Id;
+#[cfg(unix)]
+use mcbtodo_domain::workspace::access::Right;
 use mcbtodo_platform::WorkspacePaths;
+#[cfg(unix)]
 use serde_json::json;
+#[cfg(unix)]
 use std::{
     collections::BTreeSet,
     io::{self, IsTerminal, Write},
@@ -13,6 +20,7 @@ use std::{
     path::PathBuf,
 };
 
+#[cfg(unix)]
 mod stream;
 
 #[derive(Subcommand)]
@@ -28,22 +36,24 @@ pub(super) enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Manage workspace identities. A User may work through any input.
+    /// Inspect workspace identities. A User may work through any input.
     User {
         #[command(subcommand)]
         command: Users,
     },
-    /// Issue or close an exact-Scope session. Select a ticket with MCB_SESSION.
+    /// Inspect exact-Scope sessions. Select a ticket with MCB_SESSION.
     Session {
         #[command(subcommand)]
         command: Sessions,
     },
     /// Manage the direct User members of an existing subject Scope.
+    #[cfg(unix)]
     Team {
         #[command(subcommand)]
         command: Teams,
     },
     /// Issue one grant. Delegation requires one covering --via grant.
+    #[cfg(unix)]
     Grant {
         user: Id,
         /// Use read plus optional notes,citations,draft,decide,tool,write,delegate.
@@ -56,6 +66,7 @@ pub(super) enum Commands {
     /// List my active grants and delegations. Management credentials see all grants.
     Grants,
     /// Revoke this path and all grants delegated through it.
+    #[cfg(unix)]
     Revoke { id: Id },
     /// Inspect committed receipts after a sequence number, oldest first.
     Audit {
@@ -65,6 +76,7 @@ pub(super) enum Commands {
         limit: usize,
     },
     /// Enter a Scope Shell. One JSON result per line when piped. /exit to close.
+    #[cfg(unix)]
     Shell {
         #[arg(long,value_parser=mcbtodo_client::parse_day)]
         date: Option<chrono::NaiveDate>,
@@ -73,6 +85,7 @@ pub(super) enum Commands {
         events: bool,
     },
 }
+#[cfg(unix)]
 #[derive(Subcommand)]
 pub(super) enum Teams {
     List {
@@ -101,13 +114,17 @@ pub(super) enum Teams {
 }
 #[derive(Subcommand)]
 pub(super) enum Users {
-    Add { name: String },
+    #[cfg(unix)]
+    Add {
+        name: String,
+    },
     List,
 }
 #[derive(Subcommand)]
 pub(super) enum Sessions {
-    /// See issued sessions and close lost credentials by ID.
+    /// See issued sessions, including closed credentials.
     List,
+    #[cfg(unix)]
     Open {
         user: Id,
         #[arg(long)]
@@ -122,11 +139,11 @@ pub(super) enum Sessions {
         #[arg(long)]
         management: bool,
     },
-    Close {
-        id: Id,
-    },
+    #[cfg(unix)]
+    Close { id: Id },
 }
 
+#[cfg(unix)]
 fn rights(s: &str) -> Result<BTreeSet<Right>> {
     s.split(',')
         .map(|s| {
@@ -137,6 +154,7 @@ fn rights(s: &str) -> Result<BTreeSet<Right>> {
         })
         .collect()
 }
+#[cfg(unix)]
 pub(super) fn desk(
     paths: &WorkspacePaths,
     target: Target,
@@ -162,6 +180,7 @@ pub(super) fn run(
     scope: Option<Id>,
     cmd: Commands,
 ) -> Result<()> {
+    #[cfg(unix)]
     if let Commands::Shell { date, events } = cmd {
         return interact(
             desk(paths, target, timezone(paths, zone)?, date, scope)?,
@@ -173,6 +192,7 @@ pub(super) fn run(
         Commands::Whoami => emit(client.whoami()?),
         Commands::Week { date, .. } => emit(client.week(timezone(paths, zone)?, date)?),
         Commands::Notes => emit(client.notes()?),
+        #[cfg(unix)]
         Commands::Session {
             command:
                 Sessions::Open {
@@ -183,23 +203,27 @@ pub(super) fn run(
                     management,
                 },
         } => emit(client.issue_ticket_at(user, &out, management, connect.zip(ca.as_deref()))?),
+        #[cfg(unix)]
         Commands::User {
             command: Users::Add { name },
         } => emit(client.add_user(name)?),
         Commands::User {
             command: Users::List,
         } => emit(client.users()?),
+        #[cfg(unix)]
         Commands::Session {
             command: Sessions::Close { id },
         } => emit(client.close_session(id)?),
         Commands::Session {
             command: Sessions::List,
         } => emit(client.sessions()?),
+        #[cfg(unix)]
         Commands::Grant {
             user,
             rights: spec,
             via,
         } => emit(client.grant(user, rights(&spec)?, via)?),
+        #[cfg(unix)]
         Commands::Team { command } => match command {
             Teams::List { team } => emit(client.roster(team)?),
             Teams::Add { team, user } => emit(client.edit_roster(team, None, Some(user))?),
@@ -210,12 +234,15 @@ pub(super) fn run(
             Teams::Grant { team, rights: spec } => emit(client.grant_team(team, rights(&spec)?)?),
         },
         Commands::Grants => emit(client.grants()?),
+        #[cfg(unix)]
         Commands::Revoke { id } => emit(client.revoke(id)?),
         Commands::Audit { after, limit } => emit(client.audit(after, limit)?),
+        #[cfg(unix)]
         Commands::Shell { .. } => unreachable!(),
     }
 }
 
+#[cfg(unix)]
 fn interact(mut desk: Desk, events: bool) -> Result<()> {
     let tty = !events && io::stdin().is_terminal() && io::stdout().is_terminal();
     let lines = stream::input();

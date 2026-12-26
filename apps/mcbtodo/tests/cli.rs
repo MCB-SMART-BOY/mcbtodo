@@ -1622,6 +1622,42 @@ fn portable_sqlite_transfer_uses_the_selected_root_and_cannot_overwrite() -> any
         json(&["--vault", "destination", "workspace", "receipt", id])?,
         added
     );
+    // The desktop migration review uses these same queries before selecting a copy.
+    let me = json(&["--vault", "destination", "whoami"])?;
+    assert_eq!(me["cursor"], restored["head"]);
+    assert_eq!(me["user"]["owner"], true);
+    assert_eq!(
+        json(&["--vault", "destination", "user", "list"])?,
+        serde_json::json!([me["user"]])
+    );
+    assert_eq!(
+        json(&["--vault", "destination", "session", "list"])?,
+        serde_json::json!([])
+    );
+    let grants = json(&["--vault", "destination", "grants"])?;
+    let grants = grants.as_array().expect("management grants");
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0]["revoked"], false);
+    assert_eq!(grants[0]["scope"], me["cursor"]["root"]);
+    let audit = json(&[
+        "--vault",
+        "destination",
+        "audit",
+        "--after",
+        "0",
+        "--limit",
+        "100",
+    ])?;
+    assert!(audit.as_array().expect("audit receipts").contains(&added));
+    for action in ["grants", "whoami", "audit"] {
+        let failed = invoke(&["--vault", "destination", "--prepare", action])?;
+        assert!(!failed.status.success() && failed.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("--prepare requires"));
+    }
+    assert_eq!(
+        json(&["--vault", "destination", "workspace", "head"])?,
+        restored["head"]
+    );
     let done = json(&["--vault", "destination", "done", "Original", "--json"])?;
     assert_eq!(done["completed"], added["created"]);
     for args in [

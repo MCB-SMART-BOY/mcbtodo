@@ -25,7 +25,7 @@ Linux、macOS、Windows 均支持通过桌面和配套核心离线升级、备�
 
 在 Linux 上，若关闭核对窗口后发现用户服务仍指向不兼容的旧库，先退出所有窗口并停服。用同版核心执行 `mcbtodo --vault 新副本 workspace head`，核对报告中的根和世代，再检查已知回执和接管人。确认后执行 `mcbtodo --vault 新副本 workspace use`，检查服务是否另有显式路径，再启动服务。不要重复升级或覆盖已经准备好的副本。
 
-Windows 上保留原库中私有的 `.mcb` 及其 `owner.lock`。缺失锁文件时请核对原始目录和备份，不要手建空文件。跨平台迁移使用程序生成并验证过的 SQLite 备份，避免复制操作改变文件名或访问权限。
+Windows 的 0.10.1 及更早版本没有单根 SQLite 备份命令。升级时保留原库中私有的 `.mcb` 及其 `owner.lock`。缺失锁文件时请核对原始目录和备份，不要手建空文件。跨平台迁移使用程序生成并验证过的 SQLite 备份，避免复制操作改变文件名或访问权限。
 
 **命令行操作。** 以源目录所属的系统账号运行新版 CLI，不带 `MCB_SESSION`、`--scope`、`--vault` 或 `--timezone`。下面假设源根位于默认位置。请替换为实际路径，选择位于所有工作区之外、父目录已存在且目标尚不存在的新目录。命令只安装新根，保留本机原先的选择。若要指定新根的本机接管者，在 `upgrade` 命令后加 `--manager USER_ID`，目标必须是已有的有效根管理者。省略时沿用原本机绑定。没有绑定时，唯一的管理者自动接管，有多位管理者则须明确指定。
 
@@ -43,7 +43,15 @@ mcbtodo upgrade "$src" "$dst" &&
 在 Windows PowerShell 中，进入存放配套核心的目录。以下命令假设源根在当前账户下的 `work-old`，执行前按实际情况替换。已有备份时直接使用第二组命令，核验成功才恢复。两个示例的目标都必须尚不存在。
 
 ```powershell
-.\mcbtodo.exe upgrade "$HOME\work-old" "$HOME\work-upgraded"
+$dst = "$HOME\work-upgraded"
+.\mcbtodo.exe upgrade "$HOME\work-old" $dst
+if ($LASTEXITCODE -eq 0) {
+    .\mcbtodo.exe --vault $dst workspace head
+    .\mcbtodo.exe --vault $dst whoami
+    .\mcbtodo.exe --vault $dst user list
+    .\mcbtodo.exe --vault $dst grants
+    .\mcbtodo.exe --vault $dst session list
+}
 ```
 
 ```powershell
@@ -108,7 +116,7 @@ if ($LASTEXITCODE -eq 0) {
 
 **检查结果。** `--verify` 在临时区试恢复，核验 SQLite、历史决议、资源和工作文件，不安装可写根，输出源快照。`restore` 返回 `snapshot` 和 `head`。根和业务 ID 保留，恢复在原历史后追加一次决定，开启新世代。无变化请求也有原始回执，可用 `workspace receipt` 核对。旧请求不可重交，旧订阅需从新基线开始，旧计划重新预览。工作文件仍是草稿，不会修改任务或执行脚本。[备份清单与设备边界](storage-and-sync.md#工作区备份的范围)列出收录和排除项。
 
-**实际接管。** 保留源机只读副本，确保原写入服务已停且不会随登录重新启动。新世代只能使旧请求在目标端失效，无法隔离另一台仍在运行的机器。核对备份时间之后的新增事实和外部效果，禁止旧端与新端同时工作。在新机运行 `mcbtodo serve --vault 目标根`，客户端选择同一路径。用 `mcbtodo --vault 目标根 session list` 和 `mcbtodo --vault 目标根 grants` 核对旧会话已关闭、普通授权已撤销，检查根管理授权与成员，补做备份后发生的撤权，再按设备[重新签发](scope-authorization.md#同机跨账号与跨设备)。完成一项新工作后停服，再备份并试恢复一次。
+**实际接管。** 保留源机只读副本，确保原写入服务已停且不会随登录重新启动。新世代只能使旧请求在目标端失效，无法隔离另一台仍在运行的机器。核对备份时间之后的新增事实和外部效果，禁止旧端与新端同时工作。在新机选择目标根。Linux 上可运行 `mcbtodo serve --vault 目标根`，客户端选择同一路径。macOS 和 Windows 请先完成下列离线核对再打开桌面。用 `mcbtodo --vault 目标根 session list` 和 `mcbtodo --vault 目标根 grants` 核对旧会话已关闭、普通授权已撤销，检查根管理授权与成员，补做备份后发生的撤权，再按设备[重新签发](scope-authorization.md#同机跨账号与跨设备)。完成一项新工作后停服，再备份并试恢复一次。
 
 **中断后。** 备份和恢复先写同级私有暂存区，再一次发布目录。目标不存在时可以原路径重试。若输出断开、同步报错或目标已出现，先对备份执行 `backup --verify`，或对恢复的根核对 `workspace head`、`audit` 和已知回执。禁止覆盖已有目标。保留原件，核实进程退出和正式副本有效后再处理遗留的 `.mcb-transfer-*` 目录。运行中 WAL 故障见[提交与重启](workspace-commit.md#怎样判断是否丢失提交)。
 

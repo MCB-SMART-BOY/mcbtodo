@@ -8,7 +8,7 @@
 
 在界面中保留用户看到的 `ScopeAccess`，通过 `Desk::team_access_at`、`grant_team_at` 和 `edit_team_at` 按原版本提交。名册已改动时请重新读取并确认，不要改发无版本条件的请求。
 
-Linux、macOS 和 Windows 上均可使用 `desk::workspace::Migration::plan` 预览旧工作区或备份。先显示来源、`destination()` 和可选的未加密冷备份路径 `backup()`。用户首次确认后调用 `prepare`，向用户显示 `Prepared::review`。再次确认后才调用 `Prepared::connect`。若其他进程占用目标路径或修改了默认工作区，重新核对选择。保留原目录和旧程序，详见[升级与恢复](migration.md)。
+Linux、macOS 和 Windows 上均可使用 `desk::workspace::Migration::plan` 预览旧工作区或备份。先显示来源、`destination()` 和可选的未加密冷备份路径 `backup()`。用户首次确认后调用 `prepare`，向用户显示 `Prepared::review`。核对时 SDK 使用配套核心的 `user list`、`grants`、`session list` 和 `whoami` 读取新副本，检查所有者、根管理资格、失效凭据以及根与游标。再次确认后才调用 `Prepared::connect`。若其他进程占用目标路径或修改了默认工作区，重新核对选择。保留原目录和旧程序，详见[升级与恢复](migration.md)。
 
 请在 [crates.io](https://crates.io/crates/mcbtodo-client) 核对可用的 SDK 版本。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 

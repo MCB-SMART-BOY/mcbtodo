@@ -20,7 +20,7 @@
 输入限于已核验来源和摘要的本机程序。使用全新的临时 HOME 和合成数据，记录每次输出的写入器及读取器摘要。以下命令的 `--baseline` 可重复传入。请为每种历史契约选择相应版本，逐项报告不能生成的对象或备份。
 
 - 对 SQLite 用 `cargo +stable xtask upgrade-history --baseline OLD --candidate NEW`。检查原件摘要、根与世代、旧回执、依赖解锁、新备份再次恢复和拒绝覆盖。支持分段的预览写入器另加 `--segments`，核对已缩回单段的历史。0.3 和旧 Windows 写入器保留完整原目录，其他有 SQLite 备份能力的版本还需核对旧备份直接恢复。
-- 在 macOS 和 Windows 的原生 CI 与归档核验中，`MCBTODO_PREVIOUS_CORE=v0.10.1` 让同一套检查使用对应架构的旧发行附件。解包前校验仓内登记的 SHA-256。默认本地构建不下载或执行旧程序。Windows 在本机 NTFS 卷操作。
+- 在 macOS 和 Windows 的原生 CI 与归档核验中，`MCBTODO_PREVIOUS_CORE=v0.10.1` 让同一套检查使用对应架构的旧发行附件。解包前校验仓内登记的 SHA-256。使用该旧程序分别生成 CLI 与 SDK 的临时来源，核对冷备份、名册和接管。旧 Windows CLI 只能准备本机所有者，Unix 上额外建立普通授权和会话。默认本地构建不下载或执行旧程序。Windows 在本机 NTFS 卷操作。
 - Linux 上用 `cargo +stable xtask markdown-history --baseline OLD --candidate NEW` 核对文档、工作流、完成日志、备份和恢复。支持日常命令的版本再加 `--daily`。分体版的同版 `mcbtodo-daemon` 必须与 CLI 放在同一目录。为 Unix 套接字保留足够的路径长度。旧备份不会包含当时未归档的个人状态，操作前保留完整旧 HOME。
 
 各项检查均不授予上传权限。已有明确授权时才用 `cargo publish --locked -p NAME` 发布对应包。GitHub Release、资产上传、AUR 与上游各自核对授权和最终可见结果，报告已公开版本与失败项。
