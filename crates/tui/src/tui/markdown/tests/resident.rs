@@ -82,6 +82,25 @@ fn daily_work_focus_reminders_and_plans_share_an_isolated_daemon() -> Result<()>
         scheduled.blocks[0].when.start().to_rfc3339(),
         "2026-12-19T09:30:00+08:00"
     );
+    // Force the watch refresh into the interval between seeing the selected
+    // row and submitting a command. Only the preview may resume.
+    state.refresh_daemon_views(&mut vault);
+    type_keys(&mut state, &mut vault, ":schedule 09:45 10:00\n");
+    assert!(
+        state.pending_calendar_preview.is_some(),
+        "{}",
+        state.message
+    );
+    assert!(!state.poll_calendar_preview(&mut vault, &paths));
+    crate::tui::calendar_tests::wait_for_calendar(&mut state, &mut vault);
+    assert!(state.poll_calendar_preview(&mut vault, &paths));
+    let preview = screen(&state, &vault, 120, 24);
+    assert!(preview.contains("Conflicts  1"), "{preview}");
+    assert_eq!(
+        daemon_client::dependency_details(&paths, first)?.blocks,
+        scheduled.blocks
+    );
+    type_keys(&mut state, &mut vault, "\x1b");
     use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
     use pointer::Destination;
     send(&mut state, &mut vault, F(7).into());
@@ -252,5 +271,28 @@ fn daily_work_focus_reminders_and_plans_share_an_isolated_daemon() -> Result<()>
         })
     );
     assert!(!state.follow_today);
+    state.refresh_daemon_views(&mut vault);
+    type_keys(&mut state, &mut vault, ":move 09:00 10:00\n");
+    assert!(state.pending_calendar_preview.is_some());
+    daemon_client::edit(
+        &paths,
+        daemon_client::Edit::Unschedule {
+            target: first.to_string(),
+            revision: Some(daemon_client::edit_target(&paths, first)?.1),
+            remove: slot,
+        },
+    )?;
+    crate::tui::calendar_tests::wait_for_calendar(&mut state, &mut vault);
+    assert!(state.poll_calendar_preview(&mut vault, &paths));
+    assert!(
+        state.message.contains("selection changed"),
+        "{}",
+        state.message
+    );
+    assert!(matches!(state.overlay, Overlay::None));
+    assert_eq!(
+        daemon_client::dependency_details(&paths, first)?.blocks,
+        scheduled.blocks
+    );
     Ok(())
 }

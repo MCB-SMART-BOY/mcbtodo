@@ -379,6 +379,7 @@ struct State {
     calendar_detail: Option<calendar::DetailState>,
     overlay: Overlay,
     pending_task_capture: Option<PendingTaskCapture>,
+    pending_calendar_preview: Option<daily::PendingPreview>,
     row: usize,
     document_id: Option<Id>,
     calendar_focus: Option<FocusIdentity>,
@@ -419,6 +420,7 @@ impl State {
             calendar_detail: None,
             overlay: Overlay::None,
             pending_task_capture: None,
+            pending_calendar_preview: None,
             row: 0,
             document_id: None,
             calendar_focus: None,
@@ -1358,6 +1360,9 @@ impl State {
     fn handle(&mut self, mut key: KeyEvent, vault: &Workspace) -> Action {
         use Action::*;
         if key.kind == KeyEventKind::Release {
+            return Continue;
+        }
+        if self.cancel_calendar_preview() && key.code == KeyCode::Esc {
             return Continue;
         }
         if let Some(action) = self.markdown_key(key, vault) {

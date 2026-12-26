@@ -413,6 +413,44 @@ fn empty_slot_create_then_review_and_move_persist_the_same_sqlite_work() -> anyh
     );
     drop(send_request);
     service.join().unwrap();
+
+    // Reopen with two intervals and start a real shared proposal. The
+    // second interval must be named explicitly, with no direct write.
+    let mut desk = after;
+    desk.focus = Some(id);
+    let original = desk.view.rows[0].item.block.unwrap();
+    let second = block("2026-12-19T14:00:00Z", "2026-12-19T15:00:00Z");
+    desk.set_segments(id, &desk.view.cursor.clone(), vec![original, second])?;
+    desk.execute(DeskAction::NewPlan)?;
+    let mut ui = Ui::new(desk);
+    ui.open(Page::Items);
+    press(&mut ui, KeyCode::Char(':'));
+    ui.handle(Event::Paste("append 16:00 16:30".into()));
+    assert_eq!(press(&mut ui, Enter), Action::Draw);
+    assert!(ui.error.take().unwrap().contains("草拟"));
+    assert!(ui.composer.is_none());
+    press(&mut ui, KeyCode::Char('.'));
+    press(&mut ui, KeyCode::Char('t'));
+    ui.handle(Event::Paste("16:00 16:30".into()));
+    let Action::Send(Submission::Segment(change)) = press(&mut ui, Enter) else {
+        anyhow::bail!("expected segment edit: {:?}", ui.error);
+    };
+    change.run(&mut ui.desk)?;
+    let plan = ui.desk.plan.as_ref().unwrap();
+    assert_eq!(plan.rows.len(), 1);
+    assert!(matches!(
+        &plan.rows[0].edit,
+        mcbtodo_domain::Edit::Schedule { replace: Some(previous), .. }
+            if previous.start_utc() == second.start && previous.end_utc() == second.end
+    ));
+    assert_eq!(
+        open()?.view.rows[0].item.blocks().collect::<Vec<_>>(),
+        [original, second]
+    );
+    assert!(
+        change.run(&mut ui.desk).is_err(),
+        "reusing observed state modified the new draft"
+    );
     drop(stop);
     server.join().unwrap()?;
     Ok(())

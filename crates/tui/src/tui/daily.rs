@@ -103,6 +103,19 @@ pub(super) enum Step {
     Follow(Id),
 }
 
+// A watcher may invalidate the calendar between rendering the selected
+// appointment and receiving Enter. Only unconfirmed previews can wait.
+pub(super) struct PendingPreview {
+    focus: FocusIdentity,
+    day: NaiveDate,
+    anchor: Option<NaiveDate>,
+    view: View,
+    zone: Tz,
+    workspace_zone: Option<Tz>,
+    kind: Kind,
+    value: String,
+}
+
 struct Target {
     id: Id,
     title: String,
@@ -608,8 +621,68 @@ impl Panel {
 }
 
 impl State {
+    pub(super) fn cancel_calendar_preview(&mut self) -> bool {
+        if self.pending_calendar_preview.take().is_none() {
+            return false;
+        }
+        self.message.clear();
+        true
+    }
+
+    pub(super) fn poll_calendar_preview(
+        &mut self,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+    ) -> bool {
+        let Some(pending) = &self.pending_calendar_preview else {
+            return false;
+        };
+        let same_view = matches!(self.overlay, Overlay::None)
+            && self.calendar_detail.is_none()
+            && self.day == pending.day
+            && self.anchor == pending.anchor
+            && self.view == pending.view
+            && vault.timezone() == pending.zone
+            && self.workspace_zone == pending.workspace_zone;
+        if same_view && self.calendar_loading(vault) {
+            return false;
+        }
+        let pending = self.pending_calendar_preview.take().unwrap();
+        if same_view && self.selected_focus(vault) == Some(pending.focus) {
+            self.daily(Step::Open(pending.kind, pending.value), vault, paths);
+        } else {
+            self.message = "Calendar selection changed · select the time block again".into();
+        }
+        true
+    }
+
     pub(super) fn daily(&mut self, step: Step, vault: &mut Workspace, paths: &WorkspacePaths) {
         self.message.clear();
+        if let Step::Open(kind @ (Kind::Schedule | Kind::Move | Kind::Unschedule), value) = &step
+            && matches!(self.view, View::Day | View::Agenda)
+            && matches!(self.overlay, Overlay::None)
+            && self.calendar_detail.is_none()
+            && let Some(
+                focus @ FocusIdentity::Calendar {
+                    kind: CalendarKind::TimeBlock,
+                    ..
+                },
+            ) = self.pending_calendar_focus
+            && self.calendar_loading(vault)
+        {
+            self.pending_calendar_preview = Some(PendingPreview {
+                focus,
+                day: self.day,
+                anchor: self.anchor,
+                view: self.view,
+                zone: vault.timezone(),
+                workspace_zone: self.workspace_zone,
+                kind: *kind,
+                value: value.clone(),
+            });
+            self.message = "Refreshing Calendar · any key cancels preview".into();
+            return;
+        }
         if let Err(error) = self.run_daily(step, vault, paths) {
             self.message = format!("{error:#}");
         }

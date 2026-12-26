@@ -406,3 +406,43 @@ fn desktop_new_work_uses_a_task_and_multiple_prerequisites() -> Result<()> {
     assert_eq!(after, ["前置甲", "前置乙", "前置丙"]);
     Ok(())
 }
+
+#[test]
+fn only_calendar_previews_wait_and_navigation_cancels_the_wait() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let mut vault = Workspace::daemon(chrono_tz::UTC, paths.clone());
+    let mut state = State::new("2026-12-18".parse()?);
+    state.view = View::Day;
+    state.workspace_zone = Some(chrono_tz::UTC);
+    let span = input_block("09:00 10:00", state.day, chrono_tz::UTC)?;
+    let focus = FocusIdentity::Calendar {
+        id: Id::new_v4(),
+        kind: CalendarKind::TimeBlock,
+        occurrence: Occurrence::Span(Span::DateTimeSpan(span)),
+    };
+    state.pending_calendar_focus = Some(focus);
+    state.daily(Step::Confirm, &mut vault, &paths);
+    assert!(state.pending_calendar_preview.is_none());
+    state.daily(
+        Step::Open(Kind::Move, "11:00 12:00".into()),
+        &mut vault,
+        &paths,
+    );
+    assert!(state.pending_calendar_preview.is_some());
+    assert_eq!(state.handle(KeyCode::Esc.into(), &vault), Action::Continue);
+    assert!(state.pending_calendar_preview.is_none());
+    assert_eq!(state.view, View::Day);
+    state.daily(
+        Step::Open(Kind::Unschedule, String::new()),
+        &mut vault,
+        &paths,
+    );
+    assert!(state.pending_calendar_preview.is_some());
+    state.set_day(state.day.succ_opt().unwrap());
+    assert!(state.poll_calendar_preview(&mut vault, &paths));
+    assert!(state.pending_calendar_preview.is_none());
+    assert!(matches!(state.overlay, Overlay::None));
+    assert!(state.message.contains("selection changed"));
+    Ok(())
+}

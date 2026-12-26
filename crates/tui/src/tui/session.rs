@@ -337,6 +337,7 @@ pub fn run_with_options(
             }
             redraw |= state.sync_calendar_demand(&mut vault);
             redraw |= state.poll_calendar(&mut vault);
+            redraw |= state.poll_calendar_preview(&mut vault, paths);
             redraw |= state.poll_work_query(&vault, paths);
             redraw |= state.poll_task_workspace(&vault, paths);
             redraw |= state.poll_markdown(paths);
@@ -386,6 +387,7 @@ pub fn run_with_options(
                         redraw = false;
                         continue;
                     }
+                    state.cancel_calendar_preview();
                     state.markdown_mouse(event, &vault)
                 }
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
@@ -397,6 +399,7 @@ pub fn run_with_options(
                     continue;
                 }
                 Event::Paste(text) => {
+                    state.cancel_calendar_preview();
                     state.paste_command(&text);
                     continue;
                 }

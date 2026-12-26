@@ -35,9 +35,9 @@ submitting. Ordered multi-selection uses the same draft operations as
 Desktop. A preview changes no facts, creating a draft changes no live
 schedule and each decision uses the reviewed proposal.
 
-A work UUID identifies the work across views. An appointment also needs
-the original UTC start and end. A clipped day cell keeps both endpoints,
-including for continuations and repeated hours. The segment editor checks
+An appointment is identified by the work UUID and its original UTC
+start and end. A clipped day cell keeps both endpoints, including for
+continuations and repeated hours. The segment editor checks
 the observed scope, user, session, board cursor, work revision, date,
 timezone and draft proof on submission. Direct changes send the entire
 preserved interval set through `Desk::set_segments`. In drafting mode
@@ -88,6 +88,10 @@ Monochrome rendering retains selection markers and state symbols.
 The standalone Markdown client keeps its own history, focus timer,
 reminders, calendar and workbench. Mouse targets bind to the displayed
 time block. Dragging opens the same explicit review as keyboard moves.
+A Day or Agenda command interrupted by an asynchronous refresh can
+resume its preview only after the exact occurrence returns in the same
+view, date range and timezone. New input cancels the wait. Confirmation
+always requires another user action.
 The weekly calendar uses a 42-day read window for the selected month.
 The daemon owns delivery and changes, including plan acceptance.
 
