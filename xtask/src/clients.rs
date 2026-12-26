@@ -4,11 +4,9 @@ use anyhow::Result;
 use std::path::Path;
 
 pub(crate) fn check(root: &Path) -> Result<()> {
-    for workspace in [
-        "examples/sdk-daily",
-        "apps/android/native",
-        "apps/android-owner",
-    ] {
+    // Native verification also exercises migration without the legacy JNI.
+    run(cargo(&root.join("apps/android/native")).args(["xtask", "verify"]))?;
+    for workspace in ["examples/sdk-daily", "apps/android-owner"] {
         let dir = root.join(workspace);
         run(cargo(&dir).args(["fmt", "--all", "--", "--check"]))?;
         run(cargo(&dir).args([
