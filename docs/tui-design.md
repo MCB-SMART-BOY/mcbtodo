@@ -35,6 +35,22 @@ submitting. Ordered multi-selection uses the same draft operations as
 Desktop. A preview changes no facts, creating a draft changes no live
 schedule and each decision uses the reviewed proposal.
 
+A work UUID identifies the work across views. An appointment also needs
+the original UTC start and end. A clipped day cell keeps both endpoints,
+including for continuations and repeated hours. The segment editor checks
+the observed scope, user, session, board cursor, work revision, date,
+timezone and draft proof on submission. Direct changes send the entire
+preserved interval set through `Desk::set_segments`. In drafting mode
+`Desk::draft_segment` binds the change to the selected original interval.
+The explicit `:append` editor requires direct write access. Its free-slot
+suggestions keep every existing interval busy.
+
+Group shifts preserve local start times and elapsed durations. The preview
+counts each interval against the shared plan limit and shows each change.
+Selection of time changes is linked by work UUID. The comparison marks
+only the exact intervals that a change would replace. Local execution
+analysis counts unique peers and takes the union of their overlaps.
+
 Use Ctrl+K for scoped lookup and the command palette for actions.
 Search uses already-authorized projections and visible inbox and member
 metadata. It only indexes revision-matched documents already opened in
@@ -42,6 +58,10 @@ that window. Neither a search nor a graph overlay sends anything to an
 agent. Document graphs read authorized Markdown revisions asynchronously,
 retaining extracted links for the active projection. Task execution,
 attachments, tool approvals and plan decisions are separate actions.
+A cross-workspace citation identifies an edge in its owning scope.
+`Right::Citations` grants access to that directory. The destination
+workspace checks its own permissions. Document revisions carry the
+observed version through the SDK to preserve concurrent edits.
 
 The terminal uses the SDK's directory discovery, copy review and root
 verification. The owner can select the new copy only after preparation
@@ -54,6 +74,10 @@ Other windows can still navigate and answer their own approvals. A stop
 request also reaches the worker between the start receipt and dispatch.
 The shared execution, the model response and a proposed plan can each
 have a different outcome. A missing receipt is never a reason to resend.
+A successful foreground answer stays in the conversation. A shared
+`RunUpdate::Receive` records receipt. Before review the initiating user
+can explicitly write a separate summary through `RunUpdate::Deliver`.
+The worker rechecks the current execution and user before sharing it.
 
 The default palette uses graphite surfaces and mint accents when
 `COLORTERM` advertises true color. Other terminals use ANSI colors.
@@ -467,6 +491,12 @@ or monochrome palette. A nonempty `NO_COLOR` selects monochrome, which retains
 bold, reverse video, and selection symbols.
 
 ## Verification
+
+The SQLite PTY journey starts with two CLI-created intervals on different
+days, moves and undoes the second, rejects an overlap, appends and removes
+an adjacent interval, then submits an entire shift through a shared plan.
+CLI reads check the work identity, unchanged siblings and due date at
+the boundaries between preview, submission and application.
 
 The in-memory `TestBackend` tests check rendered cell positions and modifiers.
 They cover mixed Chinese and Latin text, a long title clipped inside narrow

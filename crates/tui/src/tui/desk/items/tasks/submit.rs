@@ -552,15 +552,31 @@ fn analysis(rows: &[Row], row: &Row, actor: &Performer) -> Result<String> {
         .iter()
         .filter(|r| r.item.home == row.item.home && !r.item.inbox);
     if matches!(actor,Performer::Agent(name) if name==SCHEDULE) {
-        let block = row.item.block.context("尚未安排时间，请先排期")?;
-        let mut windows = peers
-            .filter(|r| r.item.id != row.item.id && r.item.status.is_active())
-            .filter_map(|r| r.item.block)
-            .map(|b| (block.start.max(b.start), block.end.min(b.end)))
-            .filter(|(a, b)| a < b)
-            .collect::<Vec<_>>();
+        let mut edge = row
+            .item
+            .blocks()
+            .map(|b| b.start)
+            .min()
+            .context("尚未安排时间，请先排期")?;
+        let duration: chrono::Duration = row.item.blocks().map(|b| b.end - b.start).sum();
+        let mut windows = Vec::new();
+        let mut concurrent = 0;
+        for peer in peers.filter(|r| r.item.id != row.item.id && r.item.status.is_active()) {
+            let before = windows.len();
+            for b in peer.item.blocks() {
+                for own in row.item.blocks() {
+                    let start = own.start.max(b.start);
+                    let end = own.end.min(b.end);
+                    if start < end {
+                        windows.push((start, end));
+                    }
+                }
+            }
+            if windows.len() > before {
+                concurrent += 1;
+            }
+        }
         windows.sort_unstable();
-        let mut edge = block.start;
         let mut overlap = chrono::Duration::zero();
         for &(a, b) in &windows {
             if b > edge {
@@ -570,12 +586,13 @@ fn analysis(rows: &[Row], row: &Row, actor: &Performer) -> Result<String> {
         }
         return Ok(format!(
             "排期 {} 分钟，同归属未完成工作中 {} 项与之并行，共重叠 {} 分钟。原排期保持不变。",
-            (block.end - block.start).num_minutes(),
-            windows.len(),
+            duration.num_minutes(),
+            concurrent,
             overlap.num_minutes()
         ));
     }
     let index = peers.map(|r| (r.item.id, r)).collect::<HashMap<_, _>>();
+    let completion = row.item.blocks().map(|b| b.end).max();
     let mut stack = vec![row];
     let mut seen = HashSet::from([row.item.id]);
     let (mut active, mut ready, mut early) = (0, 0, 0);
@@ -589,7 +606,7 @@ fn analysis(rows: &[Row], row: &Row, actor: &Performer) -> Result<String> {
                 if target.blocked_by == [row.item.id] && target.outside_blockers == Some(0) {
                     ready += 1;
                 }
-                if matches!((row.item.block,target.item.block),(Some(a),Some(b)) if b.start<a.end) {
+                if completion.is_some_and(|end| target.item.blocks().any(|b| b.start < end)) {
                     early += 1;
                 }
             }
@@ -599,4 +616,46 @@ fn analysis(rows: &[Row], row: &Row, actor: &Performer) -> Result<String> {
     Ok(format!(
         "同归属未完成后续工作 {active} 项，其中仅等当前工作的有 {ready} 项，计划开始早于当前工作结束的有 {early} 项。"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::desk::tests::board;
+    use chrono::TimeDelta;
+    use mcbtodo_domain::workspace::TimeBlock;
+
+    #[test]
+    fn local_analysis_unions_overlaps_and_uses_the_latest_finish_in_any_order() {
+        let mut rows = board().desk.view.rows.clone();
+        let origin = "2026-12-19T00:00:00Z"
+            .parse::<chrono::DateTime<Utc>>()
+            .unwrap();
+        let slot = |start, end| TimeBlock {
+            start: origin + TimeDelta::minutes(start),
+            end: origin + TimeDelta::minutes(end),
+        };
+        rows[0].item.block = Some(slot(0, 30));
+        rows[0].item.extra_blocks = vec![slot(120, 150), slot(60, 90)];
+        rows[0].dependents = vec![rows[1].item.id];
+        rows[1].item.block = Some(slot(180, 240));
+        rows[1].item.extra_blocks = vec![slot(135, 145)];
+        let dep = analysis(&rows, &rows[0], &Performer::Agent(DEPENDENCIES.into())).unwrap();
+        assert!(dep.contains("计划开始早于当前工作结束的有 1 项"), "{dep}");
+        rows[1].item.extra_blocks.push(slot(20, 80));
+        let mut peer = rows[1].clone();
+        peer.item.id = Id::new_v4();
+        peer.item.block = Some(slot(70, 94));
+        peer.item.extra_blocks.clear();
+        rows.push(peer.clone());
+        peer.item.id = Id::new_v4();
+        peer.item.home = Id::new_v4();
+        peer.item.block = Some(slot(0, 150));
+        rows.push(peer);
+        let summary = analysis(&rows, &rows[0], &Performer::Agent(SCHEDULE.into())).unwrap();
+        assert!(
+            summary.contains("排期 90 分钟，同归属未完成工作中 2 项与之并行，共重叠 50 分钟"),
+            "{summary}"
+        );
+    }
 }

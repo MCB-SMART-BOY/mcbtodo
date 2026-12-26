@@ -646,7 +646,7 @@ pub(in crate::tui::desk) fn key(ui: &mut Ui, key: KeyEvent) -> Option<Action> {
     Some(Action::Draw)
 }
 
-fn interval(block: TimeBlock, zone: Tz) -> String {
+pub(super) fn interval(block: TimeBlock, zone: Tz) -> String {
     let label = |at: DateTime<Utc>| {
         let t = at.with_timezone(&zone);
         if t.second() != 0 || t.nanosecond() != 0 {

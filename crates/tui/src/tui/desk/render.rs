@@ -967,7 +967,7 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
             Some(Field::Capture) => "Enter 收进收件箱 · Esc 取消",
             Some(Field::File(_)) => "Enter 确认转为工作 · Esc 取消",
             Some(Field::FileAt(_)) => "HH:MM HH:MM · Enter 转为工作并排期 · Esc 取消",
-            Some(Field::Time) => slots.as_str(),
+            Some(Field::Time | Field::Append) => slots.as_str(),
             Some(Field::Due) => "YYYY-MM-DD · PgUp/PgDn ±7 天 · - 清除 · Enter 保存 · Esc 取消",
             Some(Field::Rename) => "Enter 改名 · Esc 取消",
             Some(Field::Add) => "Enter 添加 · Esc 取消",
@@ -1154,6 +1154,7 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
                 Some(Field::Rename) => format!(" 改名 · {target} "),
                 Some(Field::Due) => format!(" 截止日期 · {target} "),
                 Some(Field::Time) => format!(" 安排时间 · {} · {target} ", editor.date),
+                Some(Field::Append) => format!(" 追加时段 · {} · {target} ", editor.date),
                 None if ui.sent.is_some() => " 下一条草稿 · 不自动发送 ".into(),
                 None => match editor.text.split_whitespace().next() {
                     Some("/ask") if share.is_some() => " 分享所选工作和日期 ".into(),

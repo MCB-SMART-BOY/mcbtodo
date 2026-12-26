@@ -6,6 +6,7 @@ use anyhow::ensure;
 use chrono::{NaiveDate, TimeDelta};
 use crossterm::event::KeyCode::*;
 use mcbtodo_client::desk::shift_block;
+use mcbtodo_domain::planning::MAX_PLAN_ROWS;
 use mcbtodo_domain::workspace::{Cursor, TimeBlock};
 use ratatui::{Frame, layout::Rect};
 
@@ -157,6 +158,11 @@ impl Batch {
         let request = self.request(desk)?;
         let form = self.form.as_ref().context("请先打开排期")?;
         let mut lines = vec!["按选择顺序创建共享草案。提交计划前，日程保持原样。".into()];
+        ensure!(
+            self.ids.len() <= MAX_PLAN_ROWS,
+            "一次最多安排 {MAX_PLAN_ROWS} 个时段"
+        );
+        let mut appointments = 0;
         let changed = request.changed_durations(desk);
         if changed > 0 {
             let prompt = if form.durations_reviewed {
@@ -186,6 +192,11 @@ impl Batch {
                 .context("工作已移出")?;
             if let Kind::Shift(days) = request.kind {
                 ensure!(row.item.block.is_some(), "请为未排期的工作选用连续排期");
+                appointments += 1 + row.item.extra_blocks.len();
+                ensure!(
+                    appointments <= MAX_PLAN_ROWS,
+                    "一次最多安排 {MAX_PLAN_ROWS} 个时段，请减少所选工作"
+                );
                 let mut shifted = Vec::<TimeBlock>::new();
                 for (n, old) in row.item.blocks().enumerate() {
                     let next = shift_block(old, days, desk.zone)
@@ -618,6 +629,47 @@ mod tests {
         key(&mut ui, Esc);
         assert!(ui.batch.ids.is_empty());
     }
+    #[test]
+    fn segment_preview_counts_every_interval_and_rejects_flattening() {
+        let mut ui = board();
+        let block = |n| {
+            let start = "2026-12-19T02:00:00Z"
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap()
+                + TimeDelta::days(n);
+            TimeBlock {
+                start,
+                end: start + TimeDelta::minutes(30),
+            }
+        };
+        let row = &mut Arc::make_mut(&mut ui.desk.view).rows[0];
+        row.item.block = Some(block(0));
+        row.item.extra_blocks = vec![block(2)];
+        key(&mut ui, F(8));
+        key(&mut ui, Char('v'));
+        key(&mut ui, Char('m'));
+        let preview = ui.batch.preview(&ui.desk).unwrap();
+        for text in ["第1/2段", "第2/2段", "2026-12-20 10:00", "2026-12-22 10:00"] {
+            assert!(preview.contains(text), "{preview}");
+        }
+        key(&mut ui, Esc);
+        key(&mut ui, Enter);
+        ui.handle(Event::Paste("09:00 09:30".into()));
+        assert_eq!(key(&mut ui, Enter), Action::Draw);
+        assert!(ui.error.as_ref().unwrap().contains("多段排期"));
+        key(&mut ui, Esc);
+        let row = &mut Arc::make_mut(&mut ui.desk.view).rows[0];
+        row.item.extra_blocks = (1..=MAX_PLAN_ROWS).map(|n| block(n as i64)).collect();
+        key(&mut ui, Char('m'));
+        assert_eq!(key(&mut ui, Enter), Action::Draw);
+        assert!(
+            ui.error
+                .as_ref()
+                .unwrap()
+                .contains(&format!("{MAX_PLAN_ROWS} 个时段"))
+        );
+    }
+
     #[test]
     fn shift_uses_first_local_day_and_cancel_preserves_selection() {
         let mut ui = board();

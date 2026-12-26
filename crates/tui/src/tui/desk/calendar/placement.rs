@@ -148,7 +148,7 @@ impl Placement {
         };
         ensure!(block.start < block.end, "结束应晚于开始");
         if let Some(previous) = old.filter(|b| *b != block) {
-            segments::check_target(row, previous, block)?;
+            segments::check_target(row, Some(previous), block)?;
         }
         Ok(Self {
             seen: Observation::capture(desk),
@@ -198,13 +198,7 @@ impl Placement {
         ensure!(Some(self.block) != self.old, "排期未变化");
         desk.focus = Some(self.id);
         if multiple {
-            return segments::apply(
-                desk,
-                self.id,
-                &self.seen,
-                self.old.context("需要选择原时段")?,
-                Some(self.block),
-            );
+            return segments::apply(desk, self.id, &self.seen, self.old, Some(self.block));
         }
         desk.execute(DeskAction::Schedule {
             start: self.block.start.to_rfc3339(),

@@ -10,11 +10,11 @@ pub(in crate::tui::desk) struct Selection {
     seen: Observation,
     id: Id,
     revision: u64,
-    old: TimeBlock,
+    old: Option<TimeBlock>,
 }
 
 impl Selection {
-    fn at(desk: &Desk, row: &Row, old: TimeBlock) -> Self {
+    fn at(desk: &Desk, row: &Row, old: Option<TimeBlock>) -> Self {
         Self {
             seen: Observation::capture(desk),
             id: row.item.id,
@@ -27,12 +27,21 @@ impl Selection {
         self.id == row.item.id
             && self.revision == row.item.rev
             && self.seen.current(desk)
-            && row.item.blocks().any(|b| b == self.old)
+            && self
+                .old
+                .is_none_or(|old| row.item.blocks().any(|b| b == old))
     }
 
-    pub(in crate::tui::desk) fn for_editor(ui: &Ui) -> Option<Self> {
-        let row = ui.row().filter(|r| !r.item.extra_blocks.is_empty())?;
-        Some(Self::at(&ui.desk, row, selected(ui, row)?))
+    pub(in crate::tui::desk) fn for_editor(ui: &Ui, append: bool) -> Option<Self> {
+        let row = ui.row()?;
+        let old = if append {
+            None
+        } else if !row.item.extra_blocks.is_empty() {
+            Some(selected(ui, row)?)
+        } else {
+            return None;
+        };
+        Some(Self::at(&ui.desk, row, old))
     }
 
     pub(in crate::tui::desk) fn schedule(&self, desk: &Desk, value: &str) -> Result<Action> {
@@ -105,7 +114,7 @@ pub(in crate::tui::desk) fn selected(ui: &Ui, row: &Row) -> Option<TimeBlock> {
     ui.segment
         .as_ref()
         .filter(|s| s.current(&ui.desk, row))
-        .map(|s| s.old)
+        .and_then(|s| s.old)
         .or_else(|| {
             row.item
                 .blocks_on(ui.desk.view.date, ui.desk.zone)
@@ -121,7 +130,7 @@ pub(super) fn remember(ui: &mut Ui, id: Id, original: Option<TimeBlock>) {
         && !row.item.extra_blocks.is_empty()
         && row.item.blocks().any(|b| b == old)
     {
-        ui.segment = Some(Selection::at(&ui.desk, row, old));
+        ui.segment = Some(Selection::at(&ui.desk, row, Some(old)));
         ui.mouse.timeline.set(None);
     }
 }
@@ -136,10 +145,16 @@ pub(in crate::tui::desk) fn step(ui: &mut Ui, forward: bool) -> Action {
         };
         let n = 1 + row.item.extra_blocks.len();
         let next = (i + if forward { 1 } else { n - 1 }) % n;
-        let slot = row.item.blocks().nth(next);
+        let Some(slot) = row.item.blocks().nth(next) else {
+            return Action::Draw;
+        };
         let id = row.item.id;
-        remember(ui, id, slot);
-        ui.feedback = Some(format!("已选第 {} / {n} 段 · , . 切换时段", next + 1));
+        remember(ui, id, Some(slot));
+        ui.feedback = Some(format!(
+            "第{}/{n}段 · {} · , . 切换时段",
+            next + 1,
+            mouse::interval(slot, ui.desk.zone)
+        ));
     }
     Action::Draw
 }
@@ -154,12 +169,16 @@ pub(in crate::tui::desk) fn remove(ui: &mut Ui) -> Action {
     Action::Draw
 }
 
-pub(super) fn check_target(row: &Row, old: TimeBlock, next: TimeBlock) -> Result<()> {
-    ensure!(next != old, "排期未变化");
+pub(super) fn check_target(row: &Row, old: Option<TimeBlock>, next: TimeBlock) -> Result<()> {
+    ensure!(Some(next) != old, "排期未变化");
+    ensure!(
+        old.is_some() || row.item.blocks().count() < 32,
+        "每项工作最多安排 32 个时段"
+    );
     ensure!(
         row.item
             .blocks()
-            .all(|b| b == old || b.end <= next.start || next.end <= b.start),
+            .all(|b| Some(b) == old || b.end <= next.start || next.end <= b.start),
         "与同一工作的其他时段重叠，请调整"
     );
     Ok(())
@@ -169,7 +188,7 @@ pub(super) fn apply(
     desk: &mut Desk,
     id: Id,
     seen: &Observation,
-    old: TimeBlock,
+    old: Option<TimeBlock>,
     to: Option<TimeBlock>,
 ) -> Result<()> {
     ensure!(
@@ -185,22 +204,26 @@ pub(super) fn apply(
         .iter()
         .find(|r| r.item.id == id && r.item.status.is_active() && !r.item.inbox)
         .context("当前工作不可排期")?;
-    let index = row
-        .item
-        .blocks()
-        .position(|b| b == old)
-        .context("原排期已变化")?;
     if let Some(block) = to {
         check_target(row, old, block)?;
     }
     if desk.drafting() {
-        return desk.draft_segment(id, &seen.cursor, Some(old), to);
+        ensure!(old.is_some(), "追加时段需退出草拟模式并核对写入权限");
+        return desk.draft_segment(id, &seen.cursor, old, to);
     }
     let mut blocks: Vec<_> = row.item.blocks().collect();
-    if let Some(block) = to {
-        blocks[index] = block;
+    if let Some(previous) = old {
+        let index = blocks
+            .iter()
+            .position(|b| *b == previous)
+            .context("原排期已变化")?;
+        if let Some(block) = to {
+            blocks[index] = block;
+        } else {
+            blocks.remove(index);
+        }
     } else {
-        blocks.remove(index);
+        blocks.push(to.context("需要指定追加的时段")?);
     }
     desk.set_segments(id, &seen.cursor, blocks)
 }

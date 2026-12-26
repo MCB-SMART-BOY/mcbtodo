@@ -341,9 +341,32 @@ fn segments(ws: &Workspace) -> Result<()> {
         undone["block"] == original["block"] && undone["extra_blocks"] == original["extra_blocks"],
         "undo did not restore the observed interval set"
     );
+    t.step(":append 13:15 14:15\r", "追加时段")?;
+    t.step("\r", "其他时段重叠")?;
+    ensure!(read()? == undone, "overlapping append wrote a change");
+    t.step("\x1b", "第2/2段")?;
+    t.step(":append 14:00 14:45\r", "追加时段")?;
+    t.step("\r", "第2/3段")?;
+    let appended = read()?;
+    ensure!(
+        appended["block"] == original["block"]
+            && appended["extra_blocks"][0] == original["extra_blocks"][0]
+            && appended["extra_blocks"][1]["start"] == "2026-12-17T14:00:00Z"
+            && appended["due"] == original["due"],
+        "append replaced an existing interval"
+    );
+    t.step(".", "第3/3段")?;
+    t.step("n", "第2/2段")?;
+    let restored = read()?;
+    ensure!(
+        restored["block"] == original["block"]
+            && restored["extra_blocks"] == original["extra_blocks"]
+            && restored["due"] == original["due"],
+        "removing one segment altered siblings"
+    );
     t.step("vm", "第2/2段")?;
     t.step("\r", "共享计划 · 草稿 2/2")?;
-    ensure!(read()? == undone, "draft changed live intervals");
+    ensure!(read()? == restored, "draft changed live intervals");
     t.step("\r", "y 确认提交")?;
     t.step("y", "共享计划 · 已提交")?;
     let shifted = read()?;

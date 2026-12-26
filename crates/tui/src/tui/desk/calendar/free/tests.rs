@@ -22,7 +22,7 @@ fn block(start: &str, end: &str) -> TimeBlock {
 fn find(desk: &Desk, minutes: u32) -> Vec<TimeBlock> {
     choices(
         Occupancy {
-            editing: None,
+            editing: desk.view.rows[0].item.block,
             desk,
             directory: None,
         },
@@ -353,4 +353,24 @@ fn suggestions_avoid_sibling_segments_and_wait_for_the_last_prerequisite_interva
     let before = desk.view.rows[1].item.id;
     Arc::make_mut(&mut desk.view).rows[0].requires.push(before);
     assert_eq!(find(&desk, 60)[0], block("12:00", "13:00"));
+}
+
+#[test]
+fn append_keeps_all_existing_intervals_busy_in_suggestions() {
+    let mut ui = board();
+    let item = &mut Arc::make_mut(&mut ui.desk.view).rows[0].item;
+    item.block = Some(block("09:00", "10:00"));
+    item.extra_blocks = vec![block("10:00", "11:00")];
+    key(&mut ui, F(8));
+    ui.edit(Field::Append);
+    let slots = choices(
+        Occupancy::of(&ui),
+        ui.row().unwrap(),
+        Some(local("09:00")),
+        60,
+        local("06:00"),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(slots[0], block("11:00", "12:00"));
 }

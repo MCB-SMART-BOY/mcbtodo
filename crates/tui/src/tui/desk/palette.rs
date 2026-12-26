@@ -23,6 +23,7 @@ enum Command {
     Day,
     Details,
     Multi,
+    Append,
     Models,
     Agents,
     Travel(bool),
@@ -79,6 +80,7 @@ const CHOICES: &[Choice] = &[
         "t",
         Key(Char('t')),
     ),
+    Choice("追加时段", "append 追加", ":append", Append),
     Choice("标为完成", "done 完成", "x", Key(Char('x'))),
     Choice("截止日期", "due", "d", Key(Char('d'))),
     Choice("取消排期", "unschedule", "n", Key(Char('n'))),
@@ -228,6 +230,14 @@ impl Ui {
         if selected && !matches!(command, Multi) && !shifting {
             return Err("请先退出多选，或输入 schedule 和目标日期整体改期");
         }
+        if matches!(command, Append) {
+            if self.desk.drafting() {
+                return Err("请先退出草拟模式，追加时段将直接写入日程");
+            }
+            if row.item.inbox || self.offline.is_some() {
+                return Err("请先连接工作区并选择已整理的工作");
+            }
+        }
         if matches!(command, Details) {
             return Ok(());
         }
@@ -260,7 +270,7 @@ impl Ui {
             .split_once(char::is_whitespace)
             .map_or("", |(_, s)| s.trim());
         let command = choice.3;
-        if !arg.is_empty() && !matches!(command, Day | Key(Char('a' | 'e' | 't'))) {
+        if !arg.is_empty() && !matches!(command, Day | Append | Key(Char('a' | 'e' | 't'))) {
             self.error = Some("这条命令不接受参数".into());
             return Action::Draw;
         }
@@ -273,7 +283,7 @@ impl Ui {
         }
         let work = matches!(
             command,
-            Details | Multi | Key(Char('x' | 'n' | 'e' | 't' | 'd'))
+            Details | Multi | Append | Key(Char('x' | 'n' | 'e' | 't' | 'd'))
         );
         if (work || matches!(command, Replay(_))) && picker.target != (self.version, self.focus()) {
             self.error = Some("工作区或选中项已变化，请重新核对后打开命令面板".into());
@@ -311,6 +321,15 @@ impl Ui {
                 self.hide_details = false;
                 self.inspect = !self.wide.get() || self.page == Page::Graph;
                 Action::Draw
+            }
+            Append => {
+                let action = self.edit(Field::Append);
+                if !arg.is_empty()
+                    && let Some(input) = self.composer.as_mut()
+                {
+                    self.error = input.insert(arg);
+                }
+                action
             }
             Key(Char('t')) if !arg.is_empty() => schedule::preview(self, arg),
             Key(Char('p')) => self.navigate(KeyEvent::new(Char('p'), KeyModifiers::CONTROL)),
@@ -510,12 +529,48 @@ mod tests {
             "rename 测试",
             "unschedule",
             "schedule tomorrow",
+            "append",
         ] {
             assert_eq!(command(&mut ui, q), Action::Draw);
             assert!(ui.error.take().unwrap().contains("结束"));
             assert!(ui.composer.is_none());
         }
     }
+    #[test]
+    fn append_is_explicit_and_bound_to_the_observed_work_and_cursor() {
+        use mcbtodo_domain::workspace::TimeBlock;
+        let mut ui = board();
+        let item = &mut Arc::make_mut(&mut ui.desk.view).rows[0].item;
+        item.block = Some(TimeBlock {
+            start: "2026-12-19T01:00:00Z".parse().unwrap(),
+            end: "2026-12-19T02:00:00Z".parse().unwrap(),
+        });
+        key(&mut ui, F(8));
+        assert_eq!(command(&mut ui, "append 09:15 10:30"), Action::Draw);
+        assert_eq!(ui.composer.as_ref().unwrap().field, Some(Field::Append));
+        assert_eq!(key(&mut ui, Enter), Action::Draw);
+        assert!(ui.error.take().unwrap().contains("重叠"));
+        key(&mut ui, Esc);
+        command(&mut ui, "append 10:00 11:00");
+        let Action::Send(Submission::Segment(edit)) = key(&mut ui, Enter) else {
+            panic!("expected a reviewed segment");
+        };
+        let mut changed = ui.desk.clone();
+        Arc::make_mut(&mut changed.view).cursor.seq += 1;
+        assert!(
+            edit.run(&mut changed)
+                .unwrap_err()
+                .to_string()
+                .contains("变化")
+        );
+        assert!(changed.view.rows[0].item.extra_blocks.is_empty());
+        key(&mut ui, Esc);
+        key(&mut ui, Char('v'));
+        command(&mut ui, "append");
+        assert!(ui.error.take().unwrap().contains("多选"));
+        assert!(ui.composer.is_none());
+    }
+
     #[test]
     fn commands_route_to_the_intended_control() {
         let mut ui = board();

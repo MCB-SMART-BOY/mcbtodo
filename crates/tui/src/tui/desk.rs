@@ -1011,6 +1011,7 @@ impl Ui {
                 self.error = Some("请先选择工作".into());
                 return Action::Draw;
             }
+            (Field::Append, Some(_)) => String::new(),
             (Field::Rename, Some(row)) => super::daily::escaped(&row.item.title),
             (Field::Due, Some(row)) => row.item.due.map(|d| d.to_string()).unwrap_or_default(),
             (Field::Time, Some(row)) => calendar::segments::selected(self, row)
@@ -1037,8 +1038,8 @@ impl Ui {
                 })
                 .unwrap_or_default(),
         };
-        let segment = if field == Field::Time {
-            calendar::segments::Selection::for_editor(self)
+        let segment = if matches!(field, Field::Time | Field::Append) {
+            calendar::segments::Selection::for_editor(self, field == Field::Append)
         } else {
             None
         };
@@ -1552,9 +1553,11 @@ impl Ui {
                 }
                 Enter if input.text.trim().is_empty() => self.composer = None,
                 Enter
-                    if (matches!(input.field, Some(Field::Time | Field::FileAt(_)))
-                        || (input.field.is_none()
-                            && input.text.trim_start().starts_with("/time ")))
+                    if (matches!(
+                        input.field,
+                        Some(Field::Time | Field::Append | Field::FileAt(_))
+                    ) || (input.field.is_none()
+                        && input.text.trim_start().starts_with("/time ")))
                         && input.date != self.desk.view.date =>
                 {
                     self.error = Some("日期已变化，请按 Esc 重新安排".into());
@@ -1590,7 +1593,11 @@ impl Ui {
                     Ok(action) => return action,
                     Err(error) => self.error = Some(error.to_string()),
                 },
-                Tab if matches!(input.field, Some(Field::Time | Field::FileAt(_))) => {
+                Tab if matches!(
+                    input.field,
+                    Some(Field::Time | Field::Append | Field::FileAt(_))
+                ) =>
+                {
                     self.error = input.insert(" ")
                 }
                 _ if matches!(input.field, Some(Field::File(_))) => {}
@@ -1750,6 +1757,7 @@ enum Field {
     Rename,
     Due,
     Time,
+    Append,
     Plan(usize),
 }
 
@@ -1786,6 +1794,13 @@ impl Composer {
             Some(Field::Rename) => DeskAction::Rename(value.into()),
             Some(Field::Due) if value == "-" => DeskAction::Due(None),
             Some(Field::Due) => DeskAction::Due(Some(value.parse()?)),
+            Some(Field::Append) => {
+                return self
+                    .segment
+                    .as_ref()
+                    .context("请重新选择工作")?
+                    .schedule(desk, value);
+            }
             Some(Field::Time) => {
                 if let Some(segment) = &self.segment {
                     return segment.schedule(desk, value);

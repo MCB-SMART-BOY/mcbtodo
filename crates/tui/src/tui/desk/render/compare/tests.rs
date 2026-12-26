@@ -17,6 +17,9 @@ fn board_and_cross_midnight_changes_use_their_own_times_and_reverse_for_withdraw
     let prior =
         mcbtodo_domain::edit::parse_block("2026-12-19T12:30", "14:00", ui.desk.zone).unwrap();
     rows[0].item.block = Some(interval(prior));
+    rows[0].item.extra_blocks.push(interval(
+        mcbtodo_domain::edit::parse_block("2026-12-19T16:15", "17:00", ui.desk.zone).unwrap(),
+    ));
     rows[1].item.block = Some(interval(
         mcbtodo_domain::edit::parse_block("2026-12-20T00:15", "01:00", ui.desk.zone).unwrap(),
     ));
@@ -40,8 +43,8 @@ fn board_and_cross_midnight_changes_use_their_own_times_and_reverse_for_withdraw
     let chart = screen(&ui, 145, 32);
     for label in [
         "日程对照",
-        "原时段",
-        "当前日程",
+        "12:30–14:00  原时段",
+        "16:15–17:00  当前日程",
         "预计时段",
         "23:45–24:00",
         "00:00–00:45",

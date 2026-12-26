@@ -37,7 +37,15 @@ impl<'a> Occupancy<'a> {
         Self {
             desk: &ui.desk,
             directory,
-            editing: ui.row().and_then(|r| segments::selected(ui, r)),
+            editing: if ui
+                .composer
+                .as_ref()
+                .is_some_and(|input| input.field == Some(Field::Append))
+            {
+                None
+            } else {
+                ui.row().and_then(|r| segments::selected(ui, r))
+            },
         }
     }
 
@@ -170,7 +178,7 @@ fn choices(
         for b in item.blocks().filter(|b| b.start < end && b.end > start) {
             // Only the interval being moved can be reused. Sibling segments
             // of the same task remain busy, even outside the visible day.
-            if item.id == row.item.id && Some(b) == calendar.editing.or(row.item.block) {
+            if item.id == row.item.id && Some(b) == calendar.editing {
                 continue;
             }
             snapshot =
@@ -372,7 +380,9 @@ pub(in crate::tui::desk) fn shift_input(
             .to_string());
     }
     let block = if value.is_empty() {
-        if let Some(block) = ui.row().and_then(|r| segments::selected(ui, r)) {
+        if field != Field::Append
+            && let Some(block) = ui.row().and_then(|r| segments::selected(ui, r))
+        {
             block
         } else {
             ensure!(days != 0, "请先填写开始和结束时间，再选择次日结束");
@@ -418,9 +428,9 @@ pub(in crate::tui::desk) fn shift_input(
 pub(in crate::tui::desk) fn free_key(ui: &mut Ui, key: KeyEvent) -> Option<Action> {
     use KeyCode::*;
     let input = ui.composer.as_ref()?;
-    if let Some(field @ (Field::Time | Field::Due)) = input.field
+    if let Some(field @ (Field::Time | Field::Append | Field::Due)) = input.field
         && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
-        && (matches!(key.code, PageUp | PageDown) || (key.code == F(2) && field == Field::Time))
+        && (matches!(key.code, PageUp | PageDown) || (key.code == F(2) && field != Field::Due))
     {
         if key.kind != crossterm::event::KeyEventKind::Press {
             return Some(Action::Draw);
@@ -456,7 +466,7 @@ pub(in crate::tui::desk) fn free_key(ui: &mut Ui, key: KeyEvent) -> Option<Actio
         }
         return Some(Action::Draw);
     }
-    if input.field != Some(Field::Time) {
+    if !matches!(input.field, Some(Field::Time | Field::Append)) {
         return None;
     }
     let old = current(ui, &input.text);
@@ -552,7 +562,7 @@ pub(in crate::tui::desk) fn free_hint(ui: &Ui) -> String {
     let Some(input) = ui
         .composer
         .as_ref()
-        .filter(|input| input.field == Some(Field::Time))
+        .filter(|input| matches!(input.field, Some(Field::Time | Field::Append)))
     else {
         return String::new();
     };
@@ -576,6 +586,10 @@ pub(in crate::tui::desk) fn free_hint(ui: &Ui) -> String {
                 hours.label()
             );
         }
+    }
+    if input.field == Some(Field::Append) {
+        return "追加时段 · HH:MM HH:MM · F2 次日结束 · ↑↓ 建议空档 · Enter 直接保存 · Esc 取消"
+            .into();
     }
     "HH:MM HH:MM · F2 次日结束 · PgUp/PgDn ±7 天 · ↑↓ 建议空档 · Enter 安排 · Esc 取消".into()
 }

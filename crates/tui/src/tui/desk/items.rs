@@ -1,6 +1,6 @@
 //! Views over the same authorized rows used by the editor. The compact code
 //! is only a visual cue. Neither navigation nor actions resolve it back to an ID.
-use super::{Id, Page, Row, Theme, Ui};
+use super::{Id, Page, Row, Theme, Ui, calendar};
 use crate::tui::{daily::escaped, review::wrapped_lines};
 use chrono::{Offset, TimeZone};
 use mcbtodo_domain::{WorkItemStatus, workspace::Performer};
@@ -98,7 +98,7 @@ fn slot(ui: &Ui, row: &Row) -> String {
             due.format("%m-%d")
         );
     }
-    let Some(block) = super::calendar::segments::selected(ui, row) else {
+    let Some(block) = calendar::segments::selected(ui, row) else {
         return if row.item.status.is_active() {
             "待安排"
         } else {
@@ -121,7 +121,7 @@ fn slot(ui: &Ui, row: &Row) -> String {
 // Keep the offset on repeated local hours, even if *both* ends land in the
 // first copy. A date on the end indicates a block continuing past midnight.
 fn schedule(ui: &Ui, row: &Row) -> String {
-    let Some(block) = super::calendar::segments::selected(ui, row) else {
+    let Some(block) = calendar::segments::selected(ui, row) else {
         return "未排期".into();
     };
     let zone = ui.desk.zone;
@@ -428,11 +428,14 @@ pub(super) fn inspect(frame: &mut Frame<'_>, area: Rect, ui: &Ui, theme: Theme) 
     let mut actions = vec![];
     if !graph_preview
         && !row.item.extra_blocks.is_empty()
-        && (!ui.desk.can_write_work() || !row.item.status.is_active())
+        && (!calendar::segments::can_schedule(&ui.desk) || !row.item.status.is_active())
     {
         actions.push(Line::styled(", . 切换时段", theme.secondary()));
     }
-    if !graph_preview && ui.desk.can_write_work() && row.item.status.is_active() && !row.item.inbox
+    if !graph_preview
+        && calendar::segments::can_schedule(&ui.desk)
+        && row.item.status.is_active()
+        && !row.item.inbox
     {
         actions.push(Line::styled(
             if !row.item.extra_blocks.is_empty() {
@@ -444,6 +447,9 @@ pub(super) fn inspect(frame: &mut Frame<'_>, area: Rect, ui: &Ui, theme: Theme) 
             },
             theme.accent(),
         ));
+    }
+    if !graph_preview && ui.desk.can_write_work() && row.item.status.is_active() && !row.item.inbox
+    {
         actions.push(Line::styled(
             if row.ready {
                 "e 改名  d 截止  x 完成"
