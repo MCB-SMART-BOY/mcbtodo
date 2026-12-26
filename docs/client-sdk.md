@@ -8,7 +8,7 @@
 
 在界面中保留用户看到的 `ScopeAccess`，通过 `Desk::team_access_at`、`grant_team_at` 和 `edit_team_at` 按原版本提交。名册已改动时请重新读取并确认，不要改发无版本条件的请求。
 
-在 Linux 上使用 `desk::workspace::Migration::plan` 预览路径，确认后调用 `prepare`，向用户显示 `Prepared::review`。用户再次确认后才调用 `Prepared::connect`。保留原目录和旧程序，详见[升级与恢复](migration.md)。
+Linux、macOS 和 Windows 上均可使用 `desk::workspace::Migration::plan` 预览旧工作区或备份。先显示来源、`destination()` 和可选的未加密冷备份路径 `backup()`。用户首次确认后调用 `prepare`，向用户显示 `Prepared::review`。再次确认后才调用 `Prepared::connect`。若其他进程占用目标路径或修改了默认工作区，重新核对选择。保留原目录和旧程序，详见[升级与恢复](migration.md)。
 
 请在 [crates.io](https://crates.io/crates/mcbtodo-client) 核对可用的 SDK 版本。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
@@ -101,7 +101,7 @@ Linux 上，`host::connect` 连接正在运行的服务，不要求本机另有�
 
 macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::connect` 或 `Desk::calendar` 让 SDK 查找匹配的核心并启动[工作区子进程](../apps/mcbtodo/src/attached.rs)。`MCB_RUNTIME_DIR` 可指向核心程序所在目录的绝对路径。窗口分别持有状态和游标，同一进程内同一设备与工作区的窗口共用[私有管道](../crates/protocol/src/workspace/attached.rs)。`host::connect` 只能复用本进程中已建立的连接。具名会话不能代替所有者启动进程。最后一个连接释放后，子进程退出。
 
-工作区准备失败时，通过 `desk::workspace::SetupIssue::classify` 取得错误类别并由客户端生成提示。`Target::connect(&paths, timezone, date, initial_name)` 接收建库名称，启动命令和服务使用同一个显式 HOME。Linux 核心升级命令无法打开旧数据库或配套 WAL 时返回 `66`。建库、恢复、升级或启动服务时确认资源占用返回 `69`。只有附着进程报告状态锁竞争 `75` 时，客户端才在原期限内等待另一个服务就绪。根或世代变化由协议中的 `RootChanged` 表达，需重新选择并连接。
+工作区准备失败时，通过 `desk::workspace::SetupIssue::classify` 取得错误类别并由客户端生成提示。`Target::connect(&paths, timezone, date, initial_name)` 用于空目录或当前格式的工作区。启动命令和服务使用同一个显式 HOME。核心升级命令无法打开旧数据库或配套 WAL 时返回 `66`。建库、恢复、升级或启动服务时确认资源占用返回 `69`。只有附着进程报告状态锁竞争 `75` 时，客户端才在原期限内等待另一个服务就绪。根或世代变化由协议中的 `RootChanged` 表达，需重新选择并连接。
 
 [窗口适配器](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
 
