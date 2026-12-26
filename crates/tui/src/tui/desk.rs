@@ -1008,10 +1008,8 @@ impl Ui {
         if self.lane == PLAN {
             self.inspect = false;
         }
-        if matches!(
-            code,
-            Tab | BackTab | Left | Right | Esc | Char('1' | '2' | '3')
-        ) && self.lane < PLAN
+        if matches!(code, Tab | BackTab | Left | Right | Esc | Char('1'..='3'))
+            && self.lane < PLAN
             && let Some(i) = self.groups[self.lane]
                 .iter()
                 .position(|&i| Some(self.desk.view.rows[i].item.id) == focus)

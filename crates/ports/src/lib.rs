@@ -116,41 +116,6 @@ impl AgentResult {
     }
 }
 
-#[cfg(test)]
-mod agent_result_tests {
-    use super::{AgentResult, Scalar};
-
-    #[test]
-    fn outputs_preserve_scalar_types_and_reject_ambiguous_json() {
-        let result = serde_json::from_str::<AgentResult>(
-            r#"{"outputs":{"flag":false,"count":9223372036854775807,"title":"计划"}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            result.outputs,
-            [
-                ("flag".into(), Scalar::Boolean(false)),
-                ("count".into(), Scalar::Integer(i64::MAX)),
-                ("title".into(), Scalar::String("计划".into())),
-            ]
-            .into()
-        );
-        for invalid in [
-            r#"{"outputs":{"value":1,"value":2}}"#,
-            r#"{"outputs":{"value":9223372036854775808}}"#,
-            r#"{"outputs":{"value":1.0}}"#,
-            r#"{"outputs":{"value":null}}"#,
-            r#"{"outputs":{"value":[]}}"#,
-            r#"{"outputs":{"value":{}}}"#,
-        ] {
-            assert!(
-                serde_json::from_str::<AgentResult>(invalid).is_err(),
-                "{invalid}"
-            );
-        }
-    }
-}
-
 /// Cancellation and deadline state supplied by the host.
 #[derive(Clone, Copy)]
 pub struct AgentExecutionContext<'a> {
@@ -247,4 +212,39 @@ pub enum CompletionReadError {
     Busy,
     #[error("{0}")]
     Storage(String),
+}
+
+#[cfg(test)]
+mod agent_result_tests {
+    use super::{AgentResult, Scalar};
+
+    #[test]
+    fn outputs_preserve_scalar_types_and_reject_ambiguous_json() {
+        let result = serde_json::from_str::<AgentResult>(
+            r#"{"outputs":{"flag":false,"count":9223372036854775807,"title":"计划"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            result.outputs,
+            [
+                ("flag".into(), Scalar::Boolean(false)),
+                ("count".into(), Scalar::Integer(i64::MAX)),
+                ("title".into(), Scalar::String("计划".into())),
+            ]
+            .into()
+        );
+        for invalid in [
+            r#"{"outputs":{"value":1,"value":2}}"#,
+            r#"{"outputs":{"value":9223372036854775808}}"#,
+            r#"{"outputs":{"value":1.0}}"#,
+            r#"{"outputs":{"value":null}}"#,
+            r#"{"outputs":{"value":[]}}"#,
+            r#"{"outputs":{"value":{}}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<AgentResult>(invalid).is_err(),
+                "{invalid}"
+            );
+        }
+    }
 }

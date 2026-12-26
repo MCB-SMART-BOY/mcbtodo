@@ -1186,10 +1186,10 @@ impl<'a> CreationScreenModel<'a> {
                 let default = field.default_date.filter(|_| field.value.is_empty());
                 CreationField {
                     label: field.label,
-                    value: default.map_or_else(
-                        || std::borrow::Cow::Borrowed(field.value.as_str()),
-                        |day| std::borrow::Cow::Owned(day.to_string()),
-                    ),
+                    value: default
+                        .map_or(std::borrow::Cow::Borrowed(field.value.as_str()), |day| {
+                            std::borrow::Cow::Owned(day.to_string())
+                        }),
                     uses_default: default.is_some(),
                 }
             })
