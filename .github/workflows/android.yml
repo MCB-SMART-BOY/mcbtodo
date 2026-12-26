@@ -4,6 +4,11 @@ on:
   push:
     paths:
       - "apps/android/**"
+      - "apps/android-owner/**"
+      - ".cargo/config.toml"
+      - "rust-toolchain.toml"
+      - "Cargo.lock"
+      - "xtask/**"
       - ".github/workflows/android.yml"
       - "crates/application/**"
       - "crates/domain/**"
@@ -17,7 +22,33 @@ on:
       - "docs/third-party-notices.md"
 permissions:
   contents: read
+env:
+  RUSTUP_TOOLCHAIN: stable
 jobs:
+  migration:
+    name: Verify released bridges and storage exhaustion
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare stable Rust and the isolated storage test
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo xtask setup-runner --bubblewrap-only
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/android-history" >> "$GITHUB_ENV"
+      - name: Check all three release tags and pending decisions
+        working-directory: apps/android/native
+        run: cargo xtask history --samples "$RUNNER_TEMP/synthetic-samples"
+      - name: Retry after ENOSPC on a private 8 MiB filesystem
+        working-directory: apps/android/native
+        run: cargo xtask low-space
   offline:
     name: Build both Android ABIs and exercise offline writes
     runs-on: ubuntu-24.04
@@ -30,7 +61,6 @@ jobs:
       GRADLE_VERSION: '9.9.4'
       GRADLE_SHA: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
       IMAGE: system-images;android-35;google_apis;x86_64
-      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,25 +93,15 @@ jobs:
             printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/mcbtest.ini"
           fi
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mcbtest
-      - name: Check workspace decisions and receipt recovery
-        run: |
-          cd native
-          cargo fmt --check
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo test --locked
+      - name: Check workspace decisions, receipt recovery and host-only features
+        working-directory: apps/android/native
+        run: cargo xtask verify
       - name: Package APKs and check 16 KiB alignment
         run: |
-          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lint
-          apk=app/build/outputs/apk/release/app-release-unsigned.apk
-          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 -v 4 "$apk"
-          for abi in arm64-v8a x86_64; do
-            unzip -p "$apk" lib/$abi/libmcbtodo_mobile.so > "$RUNNER_TEMP/$abi.so"
-            readelf --dyn-syms --wide "$RUNNER_TEMP/$abi.so" | grep Java_io_github_mcbsmartboy_mcbtodo_NativeBridge_dispatch
-            readelf -lW "$RUNNER_TEMP/$abi.so" | awk '$1=="LOAD"{n++;if($NF!="0x4000" && $NF!="0x10000") exit 1} END{if(!n) exit 1}'
-          done
-          # Keep names relative to the extracted artifact directory.
-          cd app/build/outputs/apk/release
-          sha256sum app-release-unsigned.apk output-metadata.json > unsigned.sha256
+          gradle --no-daemon :app:assemblePreview :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lint
+          cd native
+          cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/release/app-release-unsigned.apk
+          cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/preview/app-preview-unsigned.apk
       - name: Exercise a clean virtual phone
         timeout-minutes: 10
         run: |
@@ -130,66 +150,9 @@ jobs:
           grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/instrument.log"
           adb shell am force-stop "$id"
           timeout -k 3 30 adb shell am start -W "$id/.MainActivity"
-          # Verify durable rows in one fresh process. Never restart a failed app.
-          timeout -k 3 60 python3 -u - "$id" "$RUNNER_TEMP" <<'PYTHON'
-          import re, subprocess, sys, time
-          from pathlib import Path
-          from xml.etree import ElementTree
-
-          app, out = sys.argv[1], Path(sys.argv[2])
-
-          def adb(*args):
-              return subprocess.check_output(["adb", *args], timeout=8)
-
-          def inspect(root):
-              system = [n for n in root.iter("node") if n.get("package") == "android"]
-              text = {n.get("text", "").replace("’", "'") for n in system}
-              if any(t.casefold().startswith("mcbtodo ") for t in text):
-                  raise SystemExit(f"Android reported a problem with mcbtodo: {text}")
-              if "Pixel Launcher isn't responding" in text:
-                  # Only the system's Wait action for this specific launcher ANR.
-                  waits = [n for n in system if n.get("resource-id") == "android:id/aerr_wait"
-                           and n.get("text") == "Wait" and n.get("enabled") == "true"
-                           and n.get("clickable") == "true"]
-                  if len(waits) != 1:
-                      raise SystemExit("Missing or ambiguous Pixel Launcher Wait action")
-                  rect = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", waits[0].get("bounds", ""))
-                  if rect:
-                      x, y, right, bottom = map(int, rect.groups())
-                      if right > x and bottom > y:
-                          return [], (str((x + right) // 2), str((y + bottom) // 2))
-                  raise SystemExit("Invalid Pixel Launcher Wait bounds")
-              if any(n.get("resource-id", "").startswith("android:id/aerr_") for n in system):
-                  raise SystemExit(f"Unexpected Android application error: {text}")
-              return [n.get("text", "") for n in root.iter("node")
-                      if n.get("package") == app and n.get("resource-id") == app + ":id/item_title"], None
-
-          pid = adb("shell", "pidof", app).strip()
-          rows = []
-          for attempt in range(1, 11):
-              remote = f"/data/local/tmp/workspace-{attempt}.xml"
-              try:
-                  image = adb("exec-out", "screencap", "-p")
-                  (out / "workspace.png").write_bytes(image)
-                  adb("shell", "uiautomator", "dump", remote)
-                  xml = adb("exec-out", "cat", remote)
-                  (out / "workspace.xml").write_bytes(xml)
-                  root = ElementTree.fromstring(xml)
-              except (subprocess.SubprocessError, ElementTree.ParseError) as error:
-                  print(f"Capture {attempt} failed: {error}")
-              else:
-                  rows, wait = inspect(root)
-                  if wait:
-                      print("Pixel Launcher ANR obscured the workspace, choosing Wait")
-                      (out / f"workspace-launcher-{attempt}.png").write_bytes(image)
-                      (out / f"workspace-launcher-{attempt}.xml").write_bytes(xml)
-                      adb("shell", "input", "tap", *wait)
-                  elif len(rows) >= 2:
-                      break
-              time.sleep(1)
-          assert pid and adb("shell", "pidof", app).strip() == pid, "mcbtodo process changed"
-          assert len(rows) == 2 and sorted(t[:4] for t in rows) == sorted(["核对行程", "整理车票"]), rows
-          PYTHON
+          # Verify two durable rows in the same fresh process. Never restart a failed app.
+          cd native
+          timeout -k 3 60 cargo xtask emulator "$RUNNER_TEMP"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -203,9 +166,17 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-unsigned
+          name: android-native-regression-unsigned
           path: |
             apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
             apps/android/app/build/outputs/apk/release/output-metadata.json
             apps/android/app/build/outputs/apk/release/unsigned.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-preview-export-unsigned
+          path: |
+            apps/android/app/build/outputs/apk/preview/app-preview-unsigned.apk
+            apps/android/app/build/outputs/apk/preview/output-metadata.json
+            apps/android/app/build/outputs/apk/preview/unsigned.sha256
           if-no-files-found: error
