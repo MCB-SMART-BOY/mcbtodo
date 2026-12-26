@@ -196,6 +196,71 @@ fn display_config(ini: &str) -> String {
     result
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Display {
+    Portrait,
+    Landscape,
+}
+
+impl Display {
+    fn check_png(self, png: &[u8]) -> Result<()> {
+        let (width, height) = match self {
+            Self::Portrait => (WIDTH, HEIGHT),
+            Self::Landscape => (HEIGHT, WIDTH),
+        };
+        ensure!(
+            png.starts_with(b"\x89PNG\r\n\x1a\n")
+                && png.get(16..20) == Some(&(width as u32).to_be_bytes())
+                && png.get(20..24) == Some(&(height as u32).to_be_bytes()),
+            "expected {self:?} screenshot, {width}x{height}"
+        );
+        Ok(())
+    }
+}
+
+// Read Android's actual foreground record. A stopped activity still present in
+// the task history is not evidence of a successful resume.
+fn resumed(log: &str) -> Result<(&str, u32)> {
+    let line = [
+        "topResumedActivity=",
+        "mResumedActivity:",
+        "ResumedActivity:",
+    ]
+    .into_iter()
+    .find_map(|prefix| log.lines().find_map(|s| s.trim().strip_prefix(prefix)))
+    .context("no foreground activity")?;
+    let mut fields = line
+        .split_whitespace()
+        .skip_while(|part| *part != "u0")
+        .skip(1);
+    let component = fields
+        .next()
+        .filter(|s| s.contains('/'))
+        .context("missing foreground component")?;
+    let task = fields
+        .next()
+        .and_then(|s| s.trim_end_matches('}').strip_prefix('t'))
+        .context("missing foreground task")?
+        .parse()?;
+    Ok((component, task))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Instance {
+    pid: u32,
+    task: u32,
+}
+
+impl Instance {
+    fn require(self, current: Self) -> Result<()> {
+        ensure!(
+            current == self,
+            "GPUI was replaced during the lifecycle check: {self:?} -> {current:?}"
+        );
+        Ok(())
+    }
+}
+
 struct Job {
     stage: PathBuf,
     sdk: PathBuf,
@@ -587,6 +652,7 @@ impl Phone<'_> {
         self.shell(&["input", "keyevent", "KEYCODE_MENU"])?;
         self.shell(&["wm", "size", "720x1348"])?;
         self.shell(&["wm", "density", "290"])?;
+        self.shell(&["wm", "user-rotation", "lock", "0"])?;
         for key in [
             "window_animation_scale",
             "transition_animation_scale",
@@ -649,18 +715,112 @@ impl Phone<'_> {
 
     fn foreground(&self, activity: &str) -> Result<()> {
         let log = self.shell(&["dumpsys", "activity", "activities"])?;
-        let target = format!("{PACKAGE}/{activity}");
         ensure!(
-            log.lines().any(|s| {
-                let line = s.trim();
-                (line.starts_with("topResumedActivity=")
-                    || line.starts_with("mResumedActivity:")
-                    || line.starts_with("ResumedActivity:"))
-                    && line.split_whitespace().any(|s| s == target)
-            }),
+            resumed(&log)?.0 == format!("{PACKAGE}/{activity}"),
             "{activity} is not resumed"
         );
         Ok(())
+    }
+
+    fn instance(&self) -> Result<Instance> {
+        let log = self.shell(&["dumpsys", "activity", "activities"])?;
+        let (component, task) = resumed(&log)?;
+        ensure!(
+            component == format!("{PACKAGE}/{GPUI}"),
+            "GPUI is not in front"
+        );
+        Ok(Instance {
+            pid: self.shell(&["pidof", PACKAGE])?.parse()?,
+            task,
+        })
+    }
+
+    fn resume(&self, original: Instance) -> Result<()> {
+        let home = self.shell(&[
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            "android.intent.category.HOME",
+        ])?;
+        let launcher = home
+            .lines()
+            .last()
+            .and_then(|s| s.split_once('/'))
+            .map(|s| s.0)
+            .filter(|p| !p.is_empty() && *p != PACKAGE)
+            .context("no Android launcher")?;
+        self.shell(&["input", "keyevent", "KEYCODE_HOME"])?;
+        retry(20, || {
+            let log = self.shell(&["dumpsys", "activity", "activities"])?;
+            let (component, task) = resumed(&log)?;
+            ensure!(
+                component.starts_with(&format!("{launcher}/")) && task != original.task,
+                "Home did not take focus"
+            );
+            Ok(())
+        })?;
+        ensure!(
+            self.shell(&["pidof", PACKAGE])?.parse::<u32>()? == original.pid,
+            "background process exited"
+        );
+        self.job.record(&format!(
+            "Home {launcher} in front, GPUI {original:?} backgrounded"
+        ))?;
+
+        // Simulate tapping the launcher icon. Never start the private rendering activity.
+        let log = self.shell(&[
+            "am",
+            "start",
+            "-W",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "-f",
+            "0x10200000",
+            "-n",
+            &format!("{PACKAGE}/{UPGRADE}"),
+        ])?;
+        ensure!(
+            log.lines().any(|s| s == "Status: ok") && !log.contains("LaunchState: COLD"),
+            "expected a live resume: {log}"
+        );
+        let current = retry(30, || self.instance())?;
+        original.require(current)?;
+        self.job
+            .record(&format!("{log}\nResumed original {current:?}"))
+    }
+
+    fn lifecycle(&self, label: &str, marker: &str, both: bool) -> Result<()> {
+        self.offline()?;
+        let original = self.instance()?;
+        self.resume(original)?;
+        // Check the retained list before any taps could navigate back to it.
+        for (name, display, rotation) in [
+            ("resumed", Display::Portrait, None),
+            ("landscape", Display::Landscape, Some("1")),
+            ("portrait", Display::Portrait, Some("0")),
+        ] {
+            if let Some(rotation) = rotation {
+                self.offline()?;
+                self.shell(&["wm", "user-rotation", "lock", rotation])?;
+            }
+            let frame = format!("{label}-{name}");
+            self.read_frame(&frame, display, |tsv| {
+                check_list(tsv, marker, both, display)
+            })?;
+            original.require(self.instance()?)?;
+            self.job.record(&format!(
+                "{frame}.png verified {display:?}, {original:?}, retained work list"
+            ))?;
+        }
+        // The caller proceeds with actual text entry after this check on the first pass.
+        retry(20, || self.button(Button::Add))?;
+        self.offline()
     }
 
     fn tap(&self, (x, y): (usize, usize)) -> Result<()> {
@@ -678,18 +838,17 @@ impl Phone<'_> {
     }
 
     fn screenshot(&self, activity: &str, name: &str) -> Result<PathBuf> {
+        self.capture(activity, name, Display::Portrait)
+    }
+
+    fn capture(&self, activity: &str, name: &str, display: Display) -> Result<PathBuf> {
         ensure!(
             matches!(activity, ".MainActivity" | GPUI),
             "unexpected screenshot activity"
         );
         self.foreground(activity)?;
         let png = bytes(self.adb().args(["exec-out", "screencap", "-p"]))?;
-        ensure!(
-            png.starts_with(b"\x89PNG\r\n\x1a\n")
-                && png.get(16..20) == Some(&(WIDTH as u32).to_be_bytes())
-                && png.get(20..24) == Some(&(HEIGHT as u32).to_be_bytes()),
-            "unexpected screenshot geometry"
-        );
+        display.check_png(&png)?;
         let path = self.job.evidence(&format!("{name}.png"));
         fs::write(&path, png)?;
         Ok(path)
@@ -749,8 +908,17 @@ impl Phone<'_> {
     }
 
     fn read_screen(&self, name: &str, check: impl Fn(&str) -> Result<()>) -> Result<()> {
+        self.read_frame(name, Display::Portrait, check)
+    }
+
+    fn read_frame(
+        &self,
+        name: &str,
+        display: Display,
+        check: impl Fn(&str) -> Result<()>,
+    ) -> Result<()> {
         retry(30, || {
-            let path = self.screenshot(GPUI, name)?;
+            let path = self.capture(GPUI, name, display)?;
             // Try sparse text first, then a uniform block for tightly packed list rows.
             for mode in ["11", "6"] {
                 let tsv = output(
@@ -776,7 +944,7 @@ impl Phone<'_> {
             let _ = self.screenshot(GPUI, "missing-toolbar");
         })?;
         self.tap((540, toolbar))?;
-        self.read_screen(name, |tsv| check_list(tsv, marker, both))?;
+        self.read_screen(name, |tsv| check_list(tsv, marker, both, Display::Portrait))?;
         self.job.record(&format!(
             "{name}.png verified {marker}{}",
             if both {
@@ -840,10 +1008,14 @@ pub(crate) fn run(args: Args) -> Result<()> {
     phone.install(&update, &candidate)?;
     phone.confirm()?;
     phone.work_list("migrated", &marker, false)?;
+    phone.lifecycle("old", &marker, false)?;
     phone.add_offline()?;
     for name in ["cold-1", "cold-2"] {
         phone.cold_launch(UPGRADE)?;
         phone.work_list(name, &marker, true)?;
+        if name == "cold-1" {
+            phone.lifecycle("both", &marker, true)?;
+        }
     }
     phone.offline()?;
     job.record("PASS: both offline items present after two cold launches")
@@ -1026,8 +1198,11 @@ fn title_rows(
         .collect()
 }
 
-fn check_list(tsv: &str, marker: &str, both: bool) -> Result<()> {
-    let rows = |text| title_rows(tsv, text, 170..275, 165..460);
+fn check_list(tsv: &str, marker: &str, both: bool, display: Display) -> Result<()> {
+    let rows = |text| match display {
+        Display::Portrait => title_rows(tsv, text, 170..275, 165..460),
+        Display::Landscape => title_rows(tsv, text, 130..1100, 110..560),
+    };
     let old = rows(marker);
     let new = rows(NEW_ITEM);
     ensure!(
@@ -1192,6 +1367,75 @@ mod tests {
     }
 
     #[test]
+    fn only_the_resumed_owner_and_original_process_and_task_count() -> Result<()> {
+        let gpui = format!("{PACKAGE}/{GPUI}");
+        let top = format!("    topResumedActivity=ActivityRecord{{83233231 u0 {gpui} t12}}");
+        assert_eq!(resumed(&top)?, (gpui.as_str(), 12));
+        let stale = top.replace("topResumedActivity=", "ResumedActivity: ");
+        let home = "topResumedActivity=ActivityRecord{9387 u0 launcher/.Home t7}";
+        assert_eq!(resumed(&format!("{stale}\n{home}"))?, ("launcher/.Home", 7));
+        assert!(resumed(&top.replace("u0", "u10")).is_err());
+        assert!(resumed(&top.replace(" t12", "")).is_err());
+        assert!(resumed(&top.replace("topResumedActivity=", "mLastPausedActivity: ")).is_err());
+        let original = Instance {
+            pid: 1583,
+            task: 12,
+        };
+        original.require(original)?;
+        assert!(
+            original
+                .require(Instance {
+                    pid: 1584,
+                    ..original
+                })
+                .is_err()
+        );
+        assert!(
+            original
+                .require(Instance {
+                    task: 13,
+                    ..original
+                })
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rotation_needs_real_screen_dimensions_and_retained_rows() -> Result<()> {
+        let frame = |width: u32, height: u32| {
+            let mut header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            header.extend(width.to_be_bytes());
+            header.extend(height.to_be_bytes());
+            header
+        };
+        let portrait = frame(720, 1348);
+        let landscape = frame(1348, 720);
+        Display::Portrait.check_png(&portrait)?;
+        Display::Landscape.check_png(&landscape)?;
+        assert!(Display::Portrait.check_png(&landscape).is_err());
+        assert!(Display::Landscape.check_png(&portrait).is_err());
+        assert!(Display::Landscape.check_png(&landscape[..20]).is_err());
+        let marker = "Meros-010-Offline";
+        let old = "5\t1\t11\t1\t1\t4\t456\t286\t177\t18\t75.26\tMeros-010-Offline\n";
+        let new = "5\t1\t10\t1\t1\t4\t456\t210\t181\t19\t85.61\tGPUI-Offline-After\n";
+        check_list(old, marker, false, Display::Landscape)?;
+        check_list(&format!("{new}{old}"), marker, true, Display::Landscape)?;
+        assert!(check_list(old, marker, true, Display::Landscape).is_err());
+        assert!(check_list(old, marker, false, Display::Portrait).is_err());
+        assert!(
+            check_list(
+                &format!("{new}{old}{old}"),
+                marker,
+                true,
+                Display::Landscape
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn only_the_new_avd_display_profile_is_replaced() {
         let ini = "hw.lcd.width = 1080\nhw.lcd.height=2400\nskin.name=Pixel_6\nskin.path=old\nhw.lcd.density=420\nhw.keyboard=yes\nimage.sysdir.1=system-images/android-35/google_apis/x86_64/\n";
         let updated = display_config(ini);
@@ -1309,9 +1553,9 @@ mod tests {
         let new = "5\t1\t10\t1\t1\t4\t222\t234\t181\t19\t85.61\tGPUI-Offline-After\n";
         let old = "5\t1\t11\t1\t1\t4\t223\t310\t177\t18\t75.26\tMeros-021-Offline\n";
         let both = format!("{new}{old}");
-        check_list(old, marker, false)?;
-        check_list(&both, marker, true)?;
-        assert!(check_list(&both, marker, false).is_err());
+        check_list(old, marker, false, Display::Portrait)?;
+        check_list(&both, marker, true, Display::Portrait)?;
+        assert!(check_list(&both, marker, false, Display::Portrait).is_err());
         for wrong in [
             new.to_owned(),
             old.to_owned(),
@@ -1321,7 +1565,7 @@ mod tests {
             both.replace("021", "020"),
             format!("{both}{old}"),
         ] {
-            assert!(check_list(&wrong, marker, true).is_err());
+            assert!(check_list(&wrong, marker, true, Display::Portrait).is_err());
         }
         Ok(())
     }
