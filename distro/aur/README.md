@@ -1,14 +1,16 @@
 # Arch Linux 核心包
 
-`mcbtodo` 从锁定的核心源码构建，`mcbtodo-bin` 使用同一版本的预编译归档。二选一，均支持 x86_64 与 aarch64。二者均提供 `mcbtodo-workspace-ipc-5`。预编译包还提供带版本的 `mcbtodo` 并与同名源码包互斥。
+`mcbtodo` 从锁定的核心源码构建，`mcbtodo-bin` 使用同一版本的预编译归档。二选一，均支持 x86_64 与 aarch64。预编译包还提供带版本的 `mcbtodo` 并与同名源码包互斥。
+
+**核对配方版本。** [核心 0.10.0](../../docs/release-0.10.md) 对应 `mcbtodo-workspace-ipc-9`。配方在核心发行并校验两种架构的归档后单独更新。请查看各自的 `.SRCINFO` 中的 `pkgver` 和 `provides`。若仍为 0.9.1 和 IPC 5，说明使用的是上一版发行件。不要只改版本号或协议标记。
 
 两个包均安装 `/usr/bin/mcbtodo`、`/usr/lib/systemd/user/mcbtodo-daemon.service`、版本记录和许可文件。用户服务执行 `/usr/bin/mcbtodo serve`。核心可单独安装和升级，不拉取图形栈、字体或任何桌面归档。
 
-图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。先安装提供对应工作区协议的核心，再安装桌面。卸载桌面会保留核心和用户服务。相同协议下可单独升级核心。若要更换协议，请先移除桌面，或在同一次 pacman 事务中升级到匹配的两个包。
+图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。本次核心发行没有配套的桌面版。Desktop 0.10.1 要求 IPC 5，使用该版桌面时请保留核心 0.9.1 和原工作区。若包管理器报告契约冲突，请先核对所需版本。
 
 ## Local checks
 
-使用普通账户在 Arch Linux 运行。需要 Rust、makepkg、bsdtar 和各配方列出的依赖。下列命令只检查和构建包，不安装。
+使用普通账户在 Arch Linux 运行。需要 Rust、makepkg、bsdtar 和各配方列出的依赖。请在配方与工具的工作区 IPC 匹配时执行下列检查。更新配方时，先按下节核验并固定发行件。以下命令仅检查和构建包。
 
 ```sh
 cargo xtask aur

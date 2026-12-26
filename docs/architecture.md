@@ -2,11 +2,11 @@
 
 [统一蓝图](blueprint-review.md)登记当前交付范围、仍在旧库的功能、原十二步场景和下一个用户目标。修改业务前先确定谁持有根、由谁裁决、哪些窗口需要刷新。完成一个前置时，用户要能核对完成事件、新解锁的工作和其他窗口看到的同一次决定。
 
-本文描述核心 0.9.1 与 SDK 0.10.1。[同一个模型](meros-integration.md)定义实时任务图和导出投影的对象与关系。[版本配对与平台差异](release-0.9.0.md)列出桌面 0.10.1 的要求。上一版本见 [0.7.5](release-0.7.5.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
+本文描述[核心 0.10.0 与 SDK 0.11.0](release-0.10.md)。[同一个模型](meros-integration.md)定义实时任务图和导出投影的对象与关系。本次核心发行没有配套的桌面版。Desktop 0.10.1 使用工作区 IPC 5，配套的核心与 SDK 见[历史版本说明](release-0.9.1.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
 
 ## 一个核心程序，多个进程
 
-P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。本分支的[Scope 鉴权](scope-authorization.md)使用工作区 IPC 9 连接现有服务，Worker 私有协议保持 v2。服务和宿主命令共用对外契约。仅改变核心实现不要求客户端跟随发版。P4 将 CLI、Shell、TUI、MCP、交互式 Agent 和桌面接入同一 SDK。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。
+CLI、Shell、TUI、MCP 和交互式 Agent 使用[按需选择能力的 Rust SDK](client-sdk.md)。服务和宿主命令共用工作区 IPC 9，Worker 私有协议保持 v2。在对外契约不变的前提下，核心可独立升级。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。
 
 核心只构建一个可执行程序 [mcbtodo](../apps/mcbtodo/src/main.rs)。Linux 上 `mcbtodo serve` 运行[工作区服务](../apps/mcbtodo-daemon/src/lib.rs)，`mcbtodo service install` 安装用户单元。`mcbtodo mcp serve` 继续使用独立的标准输入输出协议。单根、Markdown 和一次性离线命令仍按原有规则选定根与写入者。GUI 使用独立的 `mcbtodo-desktop`，没有把图形依赖链接进核心。
 
@@ -20,7 +20,9 @@ Linux 上，Markdown 工作流每次尝试都由服务重新执行自身，子�
 
 [根 Scope 与 Vault 格式](vault-standard.md)和[工程架构](vault-architecture.md)已批准。用 `mcbtodo workspace init NAME` 建库。Linux 上遇到单根标记时，Daemon 把独占工作区交给 Meros Runtime。CLI 的日常动作、工作区请求、日历和游标追赶进入同一个 [Resident](workspace-resident.md)。提交决定来自 SQLite。Runtime 负责串行执行和短期变化共享。标题、可执行顺序、日历各自追赶。
 
-[单根工作台](workspace-desk.md)由 [Resident](../crates/application/src/workspace.rs) 统一裁决工作变更和计划。CLI 与 MCP 共享结构化编辑输入。TUI 与 GUI 共享[会话状态和命令](../crates/client/src/desk.rs)，各自处理绘制、输入、焦点和后台请求。根范围与子范围使用同一协议。Scope 决定操作上下文，连接能力和操作者身份分开考虑。[会话凭据](../crates/protocol/src/workspace/access.rs)绑定根和世代。[权限检查](../crates/application/src/workspace/access.rs)由 Resident 在处理请求时执行，每次重新验证当前 User、会话、Scope 和授权路径。管理资格取决于根 Scope 上有效的个人或团队管理授权，使用管理权还需本机绑定或专用管理票据。SQLite 保存授权事实，设备保存凭据和输入程序配置。[受信边界](scope-shell.md)仍局限于同一操作系统账户。
+[单根工作台](workspace-desk.md)由 [Resident](../crates/application/src/workspace.rs) 统一裁决工作变更和计划。CLI 与 MCP 共享结构化编辑输入。TUI 与 GUI 共享[会话状态和命令](../crates/client/src/desk.rs)，各自处理绘制、输入、焦点和后台请求。根范围与子范围使用同一协议。Scope 决定操作上下文，连接能力和操作者身份分开考虑。[会话凭据](../crates/protocol/src/workspace/access.rs)绑定根和世代。[权限检查](../crates/application/src/workspace/access.rs)由 Resident 在处理请求时执行，每次重新验证当前 User、会话、Scope 和授权路径。管理资格取决于根 Scope 上有效的个人或团队管理授权，使用管理权还需本机绑定或专用管理票据。SQLite 保存授权事实，设备保存凭据和输入程序配置。
+
+Linux 的单根 SQLite 服务默认只接受同一操作系统账号的本地套接字连接。显式启用 [TLS 监听](../apps/mcbtodo-daemon/src/workspace/tls.rs)后，同机其他账号可通过回环地址访问，跨设备成员可访问服务器的网络地址。客户端按票据中的 CA 校验服务器，服务端按票据识别会话。本地与 TLS 请求进入同一工作区队列，出队时按当前权限裁决。交接管理权不会改变进程所属的系统账号或数据库文件的属主。详见[按 Scope 授权](scope-authorization.md)。
 
 工作区计划的创建、采纳和撤回使用[相同的领域裁决](../crates/domain/src/workspace/plans.rs)和持久提交。工作区离线备份和恢复见[换机手册](migration.md)。下文的多客户端架构说明适用于 [Markdown 与事件库](storage-and-sync.md)，两种根分别启动，各自使用自己的备份格式。[双引擎实验](vault-authority.md)仅保留在测试中。
 
@@ -69,7 +71,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 [根清单](../Cargo.toml)列出 19 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)在独立仓库维护 Cargo 清单、锁文件、测试及发行流水线。其唯一直接依赖的 mcbtodo 业务包是从 crates.io 获取的 [mcbtodo-client](https://crates.io/crates/mcbtodo-client)，[源码](../crates/client/src/lib.rs)随核心维护。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
 
-[桌面窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的协议与工作区校验。独立构建只需桌面仓库和注册表依赖。Linux 运行时先连接已有的 IPC 5 服务，需要启动或维护时才查找核心程序。macOS 和 Windows 首次打开工作区时需要满足该契约的本地核心。
+在[历史桌面版本 0.10.1](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/v0.10.1) 中，[桌面窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/v0.10.1/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/v0.10.1/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的协议与工作区校验。独立构建只需桌面仓库和注册表依赖。Linux 运行时先连接已有的 IPC 5 服务，需要启动或维护时才查找核心程序。macOS 和 Windows 首次打开工作区时需要满足该契约的本地核心。
 
 | 想修改什么 | 先定位到哪里 | 约束或对应测试 |
 | --- | --- | --- |

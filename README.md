@@ -4,9 +4,9 @@
 
 [文档目录](docs/README.md) · [安装与升级](distro/README.md) · [日常操作](docs/daily-loop.md) · [数据恢复](docs/recovery-daily.md) · [设计书](docs/design.md)
 
-**[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [0.9.1 的变化与升级](docs/release-0.9.1.md) · [English quick start](#english-quick-start)
+**[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [0.10.0 的变化与升级](docs/release-0.10.md) · [English quick start](#english-quick-start)
 
-**核心 0.9.1 沿用工作区 IPC 5。** Desktop 0.10.1 使用 SDK 0.10.1。首次切换到 IPC 5 需要更新双方。此后保持同一对外接口与协议的核心可独立升级，桌面与 SDK 分别发布补丁。见[版本规则](docs/release-0.9.0.md#版本规则)。
+**核心 0.10.0 和 SDK 0.11.0 使用工作区 IPC 9。** Desktop 0.10.1 使用 IPC 5，仍需配套的旧核心。升级旧 SQLite 工作区前先停写、备份，在支持的平台将旧库[转换到新目录](docs/release-0.10.md)。保留原目录和配套旧程序。
 
 在 Linux、macOS 和 Windows 上，选择对应架构的[核心和桌面包](distro/README.md#按平台安装)，使用同一套 SQLite 工作台。macOS 和 Windows 上，桌面通过私有管道访问配套核心，同一进程内的窗口可共享工作区。其他进程无法接入，也不提供 Linux 后台服务、外部 Agent 或桌面旧库升级与恢复。
 
@@ -18,7 +18,7 @@
 
 ## 试用单根工作区
 
-Windows 默认使用 Desktop MSI 自带的私有核心，可直接打开桌面。macOS 和 Windows 便携版用户先按[启动说明](docs/release-0.9.0.md#启动与退出)把核心程序放在桌面程序旁边。打开桌面，选择空目录并确认建库。Windows 工作区必须位于本地 NTFS 卷。以下多客户端操作适用于 Linux。
+使用旧版桌面时，Windows 默认使用 Desktop MSI 自带的私有核心，可直接打开桌面。macOS 和 Windows 便携版用户先按[启动说明](docs/release-0.9.0.md#启动与退出)把核心程序放在桌面程序旁边。打开桌面，选择空目录并确认建库。Windows 工作区必须位于本地 NTFS 卷。以下多客户端操作适用于 Linux。
 
 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcbtodo workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo serve`，之后 `mcbtodo today`、`mcbtodo next` 和 `mcbtodo calendar` 就会共享同一份状态。
 
@@ -26,9 +26,13 @@ Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台
 
 [工作环境和集合](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作环境和集合) · [工作台实拍](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作台实拍)展示日程、依赖图和整体改期。按[桌面入门](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#在隔离目录试用)在隔离目录运行配套的核心和桌面程序。打开后确认建库，按 `A` 新建，`T` 安排，`X` 完成，`U` 撤回。单项排期直接保存，同一时段可并行安排多项工作。多选排期先预览再确认。现有 0.3.1 SQLite 库需要先停止旧服务，再[升级到新目录](docs/migration.md#升级旧-sqlite-工作区)。另见[项目日期](docs/workspace-root.md#按日期找项目)、[依赖图草稿](docs/workspace-desk.md#从一份草稿创建依赖图)、[离线恢复](docs/migration.md)和[统一蓝图](docs/blueprint-review.md)。
 
+## 按 Scope 共享工作区
+
+Linux 服务默认只开放本机套接字。同机其他账号和跨设备成员可以用各自的会话票据通过 TLS 访问获授的 Scope。成员退出、重新加入或交接岗位时，工作区按当前有效的授权路径判断权限。见[服务配置和会话签发](docs/scope-authorization.md)、[十机交接演练](docs/scope-testing.md)。
+
 ## 从开发树构建
 
-Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。当前工作区使用 IPC 5。只要契约不变，核心可单独升级。
+Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。当前工作区使用 IPC 9。核心、SDK 与客户端要使用相同的工作区协议。
 
 Linux 终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、构建、测试和发行，从 [crates.io](https://crates.io/crates/mcbtodo-client) 获取精确版本的 SDK。克隆该仓库后在其根目录执行 `cargo build --locked`，无需检出核心源码。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
 
@@ -47,10 +51,10 @@ target/debug/mcbtodo serve
 Linux 的核心安装方式包括[预编译归档](distro/README.md#选择安装包)、[Nix 配方](distro/nix/README.md)和 [crates.io](https://crates.io/crates/mcbtodo)。确认所选渠道提供目标版本后再安装。
 
 ```sh
-cargo install --locked --version '=0.9.1' mcbtodo
+cargo install --locked --version '=0.10.0' mcbtodo
 ```
 
-桌面通过 `mcbtodo-client` 访问工作区。切换版本前先阅读[停写与恢复说明](docs/release-0.9.0.md#升级核心或-sdk)。原 0.6.0 资料保存在[历史发行说明](docs/release-0.6.md)。
+桌面通过 `mcbtodo-client` 访问工作区。切换版本前先阅读[停写与恢复说明](docs/release-0.10.md)。原 0.6.0 资料保存在[历史发行说明](docs/release-0.6.md)。
 
 在 Linux 新账户或[隔离 HOME](docs/workspace-desk.md#从空库开始) 中，打开一个终端建立单根工作区，保持服务在前台运行。已有单根的用户跳过建库。已启用 [systemd 用户服务](deploy/systemd/README.md)时不要再启动第二个服务。
 
@@ -98,13 +102,13 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 ## English quick start
 
-Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Use the SHA-256 listed in the release notes for MSI files or the corresponding `.sha256` file for archives. Desktop 0.10.1 and SDK 0.10.1 require workspace IPC 5. Any core implementing this contract can be upgraded independently. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Back up the workspace before upgrading. Older readers cannot open new execution records.
+Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Use the SHA-256 listed in the release notes for MSI files or the corresponding `.sha256` file for archives. Core 0.10.0 and SDK 0.11.0 use workspace IPC 9. Desktop 0.10.1 still requires an IPC 5 core. Keep that pair together until you have a compatible client. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Back up the workspace before upgrading. Older readers cannot open new execution records.
 
-On macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, the [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) includes a private core by default. Only the portable ZIP requires placing `mcbtodo.exe` beside `mcbtodo-desktop.exe` or setting `MCB_RUNTIME_DIR`. Keep Windows workspaces on a local NTFS volume. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Linux services, external agents and in-app upgrade or restore are unavailable on both systems. The Windows core also lacks backup and restore commands.
+With a matching Desktop release on macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, the [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) includes a private core by default. Only the portable ZIP requires placing `mcbtodo.exe` beside `mcbtodo-desktop.exe` or setting `MCB_RUNTIME_DIR`. Keep Windows workspaces on a local NTFS volume. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Linux services, external agents and in-app upgrade or restore are unavailable on both systems. The Windows core also lacks backup and restore commands.
 
-To install just the Linux core, run `cargo install --locked --version '=0.9.1' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Also see [Arch packages](distro/aur/README.md), the [Nix recipe](distro/nix/README.md) and the [client SDK](crates/client/README.md).
+To install just the Linux core, run `cargo install --locked --version '=0.10.0' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Also see [Arch packages](distro/aur/README.md), the [Nix recipe](distro/nix/README.md) and the [client SDK](crates/client/README.md).
 
-Before upgrading, resolve pending writes and close all clients and services. Keep your full workspace and verify a backup where supported. Avoid writing to separate copies. On Linux, restart the service with `mcbtodo serve` or the updated systemd user unit. On macOS and Windows, relaunch Desktop. All clients and the service must use workspace IPC 5. After a new write, preserve the current workspace and use the current version for recovery.
+Before upgrading, resolve pending writes and close all clients and services. Keep your full workspace and verify a backup where supported. Avoid writing to separate copies. On Linux, restart the service with `mcbtodo serve` or the updated systemd user unit. For a previous SQLite workspace, follow the [migration instructions](docs/release-0.10.md) to create a new directory on a supported platform. Use only matching IPC 9 clients on the new workspace. After a new write, preserve the current workspace and use the current version for recovery.
 
 ## 开发
 

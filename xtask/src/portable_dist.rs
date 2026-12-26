@@ -47,7 +47,10 @@ fn guide() -> String {
 
 要查看自己的 Markdown 工作区，请将 example 替换为工作区路径。用 `{cli} help all` 查看命令。
 这里提供终端程序。图形界面、Daemon、Worker 和后台自动化不包含在内。
-本包也提供原版 Desktop 的 SQLite 核心。将核心程序放在同架构的桌面程序或 .app 旁边。桌面和核心的 `--build-info` 中 `workspace_ipc` 均为 {} 时可以独立升级。桌面按需启动私有子进程，同一进程中的窗口共用一个工作区写锁。常驻后台服务、原生 Agent 适配器仍限 Linux。Windows 不提供备份、恢复和私有提案。
+
+**Desktop 0.10.1 使用 IPC 5，无法配合本包。** 请保留原核心和原工作区。
+使用兼容桌面版时，先核对桌面和核心的 `--build-info` 中 `workspace_ipc` 均为 {}，再确认工作区磁盘格式兼容。旧版 SQLite 工作区需先在支持的平台离线转换到新目录。
+核对后可将核心程序放在同架构的桌面程序或 .app 旁边。桌面按需启动私有子进程，同一进程中的窗口共用一个工作区写锁。常驻后台服务、原生 Agent 适配器仍限 Linux。Windows 不提供离线转换、备份、恢复和私有提案。
 "#,
         env!("CARGO_PKG_VERSION"),
         mcbtodo_client::WORKSPACE_IPC
