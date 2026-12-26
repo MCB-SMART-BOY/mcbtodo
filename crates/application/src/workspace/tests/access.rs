@@ -720,13 +720,16 @@ fn daily_confirm_is_bound_to_user_authority_and_exact_inputs() -> Result<()> {
         panic!("missing receipt")
     };
     assert_eq!(receipt.completed, [A, B]);
-    let undo = Action::Undo {
-        commit: receipt.commit.unwrap(),
-    };
-    assert!(
-        app.handle(daily(&request(&app, vec![undo]), None)).is_err(),
-        "foreign undo"
-    );
+    let commit = receipt.commit.unwrap();
+    let undo = request(&app, vec![Action::Undo { commit }]);
+    for command in [daily(&undo, None), Command::Apply(undo.clone())] {
+        let err = app.handle(command).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<FailureCode>(),
+            Some(&FailureCode::PermissionDenied)
+        );
+    }
+    assert_eq!(app.workspace.head(), &undo.base);
     Ok(())
 }
 

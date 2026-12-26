@@ -57,9 +57,62 @@ fn only_an_explicit_local_owner_can_handle_a_missing_listener() -> Result<()> {
     Ok(())
 }
 
+fn request() -> Request {
+    Request {
+        request_id: Id::new_v4(),
+        base: Cursor {
+            root: Id::new_v4(),
+            epoch: Id::new_v4(),
+            seq: 1,
+            digest: "original".into(),
+        },
+        actions: vec![],
+    }
+}
+
+fn receipt(request: Request) -> Receipt {
+    use mcbtodo_domain::workspace::access::Attribution;
+    Receipt {
+        actor: Some(Attribution {
+            user: Id::from_u128(42),
+            session: None,
+            scope: request.base.root,
+            grant: None,
+            input: "cli".into(),
+        }),
+        request_id: request.request_id,
+        cursor: request.base,
+        commit: None,
+        effect: None,
+        completed: vec![],
+        created: vec![],
+        reopened: vec![],
+        unlocked: vec![],
+        events: vec![],
+    }
+}
+
+#[test]
+fn scoped_manager_checks_receipt_scope_even_when_auditing() -> Result<()> {
+    let request = request();
+    let key = request.request_id;
+    let context = owner_context(&request.base);
+    let mut original = receipt(request);
+    original.actor.as_mut().unwrap().scope = Id::new_v4();
+    let execute = move |_| Some(Ok(Reply::Receipt(original.clone())));
+    let mut workspace = Workspace {
+        root: PathBuf::new(),
+        scope: Some(context.scope.0),
+        route: Route::Local(Box::new(execute), context),
+    };
+    assert!(workspace.receipt(key).is_err());
+    workspace.scope = None;
+    assert_eq!(workspace.receipt(key)?.request_id, key);
+    Ok(())
+}
+
 #[test]
 fn preview_never_displays_a_receipt_as_a_save() -> Result<()> {
-    use mcbtodo_domain::workspace::access::Attribution;
     let execute = |command: Command| -> Option<Result<Reply>> {
         let Command::Daily {
             request,
@@ -69,35 +122,9 @@ fn preview_never_displays_a_receipt_as_a_save() -> Result<()> {
         else {
             unreachable!()
         };
-        Some(Ok(Reply::Receipt(Receipt {
-            actor: Some(Attribution {
-                user: Id::from_u128(42),
-                session: None,
-                scope: request.base.root,
-                grant: None,
-                input: "cli".into(),
-            }),
-            request_id: request.request_id,
-            cursor: request.base,
-            commit: None,
-            effect: None,
-            completed: vec![],
-            created: vec![],
-            reopened: vec![],
-            unlocked: vec![],
-            events: vec![],
-        })))
+        Some(Ok(Reply::Receipt(receipt(request))))
     };
-    let request = Request {
-        request_id: Id::new_v4(),
-        base: Cursor {
-            root: Id::new_v4(),
-            epoch: Id::new_v4(),
-            seq: 1,
-            digest: "original".into(),
-        },
-        actions: vec![],
-    };
+    let request = request();
     let workspace = Workspace {
         root: PathBuf::new(),
         scope: None,
@@ -113,16 +140,7 @@ fn preview_never_displays_a_receipt_as_a_save() -> Result<()> {
 
 #[test]
 fn uncertain_local_commit_preserves_the_exact_request_id() {
-    let request = Request {
-        request_id: Id::new_v4(),
-        base: Cursor {
-            root: Id::new_v4(),
-            epoch: Id::new_v4(),
-            seq: 1,
-            digest: "original".into(),
-        },
-        actions: vec![],
-    };
+    let request = request();
     let id = request.request_id.to_string();
     let mut execute: terminal::Execute = Box::new(|_| None);
     let error = terminal::local(&mut execute, Command::Apply(request)).unwrap_err();

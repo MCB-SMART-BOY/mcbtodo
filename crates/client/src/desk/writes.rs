@@ -5,10 +5,14 @@ use crate::{ClientError, Pending, Receipt, RequestId, SubmitOutcome};
 use mcbtodo_domain::workspace::{Cursor, Request};
 use std::collections::VecDeque;
 
+#[cfg(all(test, target_os = "linux", feature = "host"))]
+#[path = "write_tests.rs"]
+mod write_tests;
+
 #[derive(Clone, Debug)]
 struct Intent {
-    action: Action,
-    direction: Option<Direction>,
+    pending: Pending,
+    direct: Option<(Action, Option<Direction>)>,
     history: Vec<HistoryEntry>,
 }
 
@@ -37,6 +41,13 @@ pub(super) struct Writes {
     saved: Option<Saved>,
     last_ack: Option<RequestId>,
     notice: Option<String>,
+}
+
+impl Writes {
+    fn retire(&mut self, pending: Pending) -> Option<Intent> {
+        self.pending.pop_front();
+        self.intent.take_if(|intent| intent.pending == pending)
+    }
 }
 
 impl Desk {
@@ -272,17 +283,7 @@ impl Desk {
         ensure!(base == self.view.cursor, "工作区已更新，请重新核对改动");
         if let Management::Batch(actions) = &edit {
             ensure!(
-                !actions.is_empty()
-                    && actions.iter().all(|a| matches!(
-                        a,
-                        Action::Scope { .. }
-                            | Action::Project { .. }
-                            | Action::Collect { .. }
-                            | Action::Remove { .. }
-                            | Action::Move { .. }
-                            | Action::Put { .. }
-                            | Action::Link { .. }
-                    )),
+                !actions.is_empty() && actions.iter().all(Action::is_structural_edit),
                 ClientError::InvalidRequest
             );
         }
@@ -323,19 +324,23 @@ impl Desk {
         }
         self.cancel();
         let result = send();
+        let intent = Intent {
+            pending,
+            direct: original,
+            history: vec![],
+        };
         let cleanup = matches!(result, SubmitOutcome::OutcomeUnknown { .. })
             || self.forget_write(&pending).is_ok();
         match result {
             SubmitOutcome::Acknowledged(receipt) => {
-                self.accept_write(receipt, original);
+                self.accept_write(receipt, Some(intent));
                 // A failed read never downgrades an acknowledged write.
                 let _ = self.refresh();
             }
             SubmitOutcome::OutcomeUnknown { .. } => {
-                self.writes.intent = original.map(|(action, direction)| Intent {
-                    action,
-                    direction,
+                self.writes.intent = Some(Intent {
                     history: self.history(),
+                    ..intent
                 });
                 self.writes.pending.push_back(pending);
                 self.writes.notice = Some(format!("正在核对请求 {}，请勿重复提交。", pending.id()));
@@ -343,7 +348,7 @@ impl Desk {
             SubmitOutcome::Review(_) => {
                 // A previous service may still require a review. Never
                 // turn a direct edit into a shared draft or retry it.
-                if original.is_none() {
+                if !original_is_daily {
                     bail!("当前服务要求复核，收件未转换。请核对服务版本。");
                 }
                 bail!("当前服务要求复核，本次未提交。请核对服务版本。");
@@ -390,8 +395,7 @@ impl Desk {
                         .load(paths, pending.context)?
                         .contains(&pending)
                 {
-                    self.writes.pending.pop_front();
-                    self.writes.intent = None;
+                    self.writes.retire(pending);
                     self.writes.notice = Some("其他窗口已结束核对，请查看最新工作台。".into());
                     return Ok(true);
                 }
@@ -419,8 +423,7 @@ impl Desk {
             }
             Err(ClientError::ReceiptUnavailable) => {
                 self.forget_write(&pending)?;
-                self.writes.pending.pop_front();
-                self.writes.intent = None;
+                self.writes.retire(pending);
                 self.writes.notice = Some("已停止核对，原请求仍可能生效。未重新提交。".into());
             }
             Err(e) => return Err(e.into()),
@@ -429,21 +432,27 @@ impl Desk {
     }
 
     fn accept_reconciled(&mut self, pending: Pending, receipt: Receipt) {
-        self.writes.pending.pop_front();
-        let original = self
+        let intent = self
             .writes
-            .intent
-            .take()
-            .filter(|intent| intent.history == self.history())
-            .map(|intent| (intent.action, intent.direction));
-        self.accept_write(receipt, original);
+            .retire(pending)
+            .filter(|intent| intent.history == self.history());
+        self.accept_write(receipt, intent);
         // A stale lookup record can only cause a future read.
         let _ = self.forget_write(&pending);
     }
 
-    fn accept_write(&mut self, receipt: Receipt, original: Option<(Action, Option<Direction>)>) {
+    fn accept_write(&mut self, receipt: Receipt, intent: Option<Intent>) {
         self.writes.last_ack = Some(receipt.id());
         let r = *receipt.raw;
+        // A fresh edit forks this window's history even without an inverse.
+        // Recovering another window's marker is only a receipt lookup.
+        if r.commit.is_some()
+            && intent
+                .as_ref()
+                .is_some_and(|i| !matches!(i.direct, Some((_, Some(_)))))
+        {
+            self.history.discard_redo();
+        }
         let mut feedback = if !r.created.is_empty()
             && matches!(
                 r.effect,
@@ -458,7 +467,7 @@ impl Desk {
             "已保存。"
         };
         let mut show_unlocked = true;
-        if let Some((action, direction)) = original {
+        if let Some((action, direction)) = intent.and_then(|i| i.direct) {
             feedback = match (&action, direction) {
                 (_, Some(d)) => d.message(),
                 (Action::Edit { .. }, _) => "已更新标题。",

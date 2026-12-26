@@ -41,7 +41,26 @@ mcbtodo done --stdin --confirm PROOF --json < selected.txt
 - 在 `mcbtodo shell` 中用 `/time 09:00 10:00` 安排当前选中日，用 `/unschedule` 取消排期，用 `/undo` 撤回当前会话和范围最近一次提交。若为计划，先核对整批撤回差异。切换到别处不会把撤回目标换成其他客户端的提交。
 - 要一起调整多项工作，先用 `/new` 进入草稿模式，再用 `/edit`、`/time`、`/due`、`/clear` 和 `/unschedule` 编辑。用 `/review` 查看差异，`/confirm` 确认或 `/cancel` 退出，已保存的草稿可从 `/plan` 找回。创建草稿需要 `draft`，批准或撤回计划需要 `decide`。`/add` 和 `/done` 仍是直接操作。
 
-底层 `--prepare` 输出带请求编号和游标的原始 JSON。`workspace apply` 用于显式提交和重试这一完整请求，直接执行原始操作，不提供同时段提示。需要人审阅时请用上面的日常命令或[共享计划](day-plans.md)。
+### 在同一 Scope 提交和重试
+
+`--prepare` 输出原始请求，包含请求编号、基线游标和有序动作。用户、会话和操作范围由提交时的连接与参数决定。**准备时显式选择了 Scope，首次提交、查询回执、重试和撤回时都要带上相同的 `--scope`。** 工作的归属不能代替操作范围，同一份工作可能出现在多个集合里。普通票据省略范围时自动沿用绑定的 Scope。管理者省略范围时按根入口提交。
+
+下面假定 `project` 是已选项目的 Scope UUID，已安装 jq。请求保存在工作区外。
+
+```bash
+scratch=$(mktemp -d)
+mcbtodo --scope "$project" add 复核报告 --prepare > "$scratch/request.json"
+id=$(jq -er '.request_id' "$scratch/request.json")
+mcbtodo --scope "$project" workspace apply < "$scratch/request.json" > /dev/null
+mcbtodo --scope "$project" workspace receipt "$id" > "$scratch/receipt.json"
+commit=$(jq -er '.commit' "$scratch/receipt.json")
+mcbtodo --scope "$project" undo "$commit" --json
+mcbtodo --scope "$project" workspace apply < "$scratch/request.json"
+```
+
+最后一条返回原来的创建回执，已撤回的工作保持移除。撤回本身也可以先准备再提交，提交后断线可按撤回请求的 UUID 查回执。没有查到回执时，原请求仍可能在途。保留原文、凭据和入口，勿换 UUID 或替换基线重试。无变化回执的 `commit` 为空，重放同样返回原决定。
+
+带 `--scope` 的 `workspace` 命令支持 `head`、`add`、`done`、`undo`、`apply` 和 `receipt`。显式指定的 `--to` 或 `--home` 必须与所选范围相同。结构操作仍通过管理入口提交。底层 `apply` 直接执行原始请求，需要预览和确认的场景请使用上面的日常命令或[共享计划](day-plans.md)。
 
 ## 早期提案与评估背景
 

@@ -61,6 +61,129 @@ fn id(result: &Value) -> &str {
 }
 
 #[test]
+fn scoped_apply_preserves_daily_attribution_and_replays_a_disconnected_undo() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    read(home, &["init", "Research"])?;
+    let project = read(home, &["scope", "Project"])?;
+    let scope = id(&project);
+    let daily = |args: &[&str]| -> Result<Value> {
+        let out = mcb(home)
+            .args(["--vault", "data", "--scope", scope])
+            .args(args)
+            .output()?;
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    let direct = daily(&["add", "Direct", "--json"])?;
+    let prepared = daily(&["add", "Prepared", "--prepare"])?;
+    let apply = ["--scope", scope, "apply"];
+    let body = serde_json::to_vec(&prepared)?;
+    let saved: Value = serde_json::from_slice(&output(home, &apply, &body)?)?;
+    assert_eq!(saved["actor"]["scope"], scope);
+    assert_eq!(saved["actor"], direct["actor"]);
+    let key = prepared["request_id"].as_str().unwrap();
+    assert_eq!(read(home, &["--scope", scope, "receipt", key])?, saved);
+    let root = saved["cursor"]["root"].as_str().unwrap();
+    reject(home, &["--scope", root, "receipt", key], b"")?;
+    assert_eq!(read(home, &["receipt", key])?, saved); // Root-wide audit.
+    reject(home, &["apply"], &body)?;
+
+    let commit = saved["commit"].as_str().unwrap();
+    reject(home, &["undo", commit], b"")?;
+    let undo = daily(&["undo", commit, "--prepare"])?;
+    let undo_key = undo["request_id"].as_str().unwrap();
+    let undo_body = serde_json::to_vec(&undo)?;
+    let (reader, writer) = io::pipe()?;
+    drop(reader);
+    let out = invoke(home, &apply, &undo_body, writer)?;
+    assert!(!out.status.success());
+    let error = String::from_utf8(out.stderr)?;
+    assert!(error.contains(undo_key) && error.contains(scope), "{error}");
+    let undone = read(home, &["--scope", scope, "receipt", undo_key])?;
+    assert_eq!(undone["actor"], direct["actor"]);
+    let mut changed = undo;
+    changed["actions"][0]["commit"] = direct["commit"].clone();
+    reject(home, &apply, &serde_json::to_vec(&changed)?)?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output(home, &apply, &undo_body)?)?,
+        undone
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output(home, &apply, &body)?)?,
+        saved
+    );
+    let snapshot = read(home, &["show"])?;
+    assert_eq!(snapshot["cursor"], undone["cursor"]);
+    assert_eq!(snapshot["items"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["items"][0]["id"], id(&direct));
+    Ok(())
+}
+
+#[test]
+fn explicit_scope_allows_work_commands_but_no_root_administration() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let initial = read(home, &["init", "Research"])?;
+    let root = initial["root"].as_str().unwrap();
+    let project = read(home, &["scope", "Project"])?;
+    let scope = id(&project);
+    let structural = output(home, &["scope", "Another", "--prepare"], b"")?;
+    reject(home, &["--scope", scope, "apply"], &structural)?;
+    reject(home, &["--scope", scope, "scope", "Another"], b"")?;
+    reject(home, &["--scope", scope, "show"], b"")?;
+    let misplaced = [
+        "--scope",
+        scope,
+        "add",
+        "Wrong",
+        "--home",
+        root,
+        "--prepare",
+    ];
+    reject(home, &misplaced, b"")?;
+    let out = mcb(home)
+        .args([
+            "--vault",
+            "data",
+            "--scope",
+            scope,
+            "add",
+            "Wrong",
+            "--to",
+            root,
+            "--prepare",
+        ])
+        .output()?;
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert_eq!(read(home, &["--scope", scope, "head"])?, project["cursor"]);
+
+    // A root-wide structural receipt must not turn the same JSON into a
+    // valid work request, even when the selected scope is the root itself.
+    let created = output(home, &["apply"], &structural)?;
+    reject(home, &["--scope", root, "apply"], &structural)?;
+    assert_eq!(output(home, &["apply"], &structural)?, created);
+
+    let placed = output(
+        home,
+        &["add", "From root", "--home", scope, "--prepare"],
+        b"",
+    )?;
+    output(home, &["apply"], &placed)?;
+    reject(home, &["--scope", root, "apply"], &placed)?;
+
+    let saved = read(home, &["--scope", scope, "add", "Scoped"])?;
+    assert_eq!(saved["actor"]["scope"], scope);
+    let done = read(home, &["--scope", scope, "done", id(&saved)])?;
+    assert_eq!(done["completed"], saved["created"]);
+    let commit = done["commit"].as_str().unwrap();
+    reject(home, &["--scope", root, "undo", commit], b"")?;
+    let undone = read(home, &["--scope", scope, "undo", commit])?;
+    assert_eq!(undone["reopened"], saved["created"]);
+    Ok(())
+}
+
+#[test]
 fn closed_reply_pipe_retry_restart_and_undo() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();

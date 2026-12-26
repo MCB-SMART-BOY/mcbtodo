@@ -12,7 +12,10 @@ use anyhow::{Context, Result, ensure};
 use indexes::{Calendar, Readiness, Subscriber, Titles};
 use mcbtodo_domain::{
     Id,
-    workspace::{Change, Cursor, Receipt, RelationKind, Request, State, WorkItem, service::*},
+    workspace::{
+        Action, Change, Cursor, Previous, Receipt, RelationKind, Request, State, WorkItem,
+        access::Effect, service::*,
+    },
 };
 use mcbtodo_vault::workspace::Publication;
 pub use mcbtodo_vault::workspace::{Timings, Workspace};
@@ -249,7 +252,49 @@ impl Resident {
     pub fn handle(&mut self, command: Command) -> Result<Reply> {
         self.handle_as(Caller::local("cli"), command)
     }
+
     fn dispatch(&mut self, scope: Option<Id>, command: Command) -> Result<Reply> {
+        // Work always selects a single scope. A manager may omit the scope
+        // for root-wide Apply and Daily operations.
+        let scope = match command {
+            Command::Work(_) => Some(scope.unwrap_or(self.workspace.head().root)),
+            _ => scope,
+        };
+        if let Command::Work(req) | Command::Apply(req) | Command::Daily { request: req, .. } =
+            &command
+        {
+            // The action type and explicit home are independent of live targets.
+            for action in &req.actions {
+                if matches!(
+                    action,
+                    Action::RecordPlan { .. }
+                        | Action::Access { .. }
+                        | Action::RenameScope { .. }
+                        | Action::Unlink { .. }
+                ) {
+                    return Err(FailureCode::InvalidRequest)
+                        .context("use a reviewed plan or a management command");
+                }
+                if (action.is_structural_edit() && !matches!(command, Command::Apply(_)))
+                    || matches!(action, Action::Add { home, .. } if scope.is_some_and(|s| s != *home))
+                {
+                    return Err(FailureCode::PermissionDenied)
+                        .context("operation or target outside scope");
+                }
+            }
+            // Only the durable writer can decide a stale submission. An
+            // identical request may refer to targets that no longer exist.
+            let head = self.workspace.head();
+            if &req.base != head {
+                if !matches!(command, Command::Daily { preview: true, .. }) {
+                    return self.submit(req).map(Reply::Receipt);
+                }
+                if (req.base.root, req.base.epoch) != (head.root, head.epoch) {
+                    return Err(FailureCode::RootChanged).context("foreign workspace or epoch");
+                }
+                return Err(FailureCode::Conflict).context("stale workspace cursor");
+            }
+        }
         Ok(match command {
             Command::Admin(cmd) => self.admin(cmd)?,
             Command::Capabilities | Command::Whoami | Command::AdminAt { .. } => {
@@ -288,18 +333,7 @@ impl Resident {
                 use mcbtodo_domain::workspace::Action::*;
                 let actions = match edit {
                     Management::Batch(actions) => {
-                        if !actions.iter().all(|a| {
-                            matches!(
-                                a,
-                                Scope { .. }
-                                    | Project { .. }
-                                    | Collect { .. }
-                                    | Remove { .. }
-                                    | Move { .. }
-                                    | Put { .. }
-                                    | Link { .. }
-                            )
-                        }) {
+                        if actions.is_empty() || !actions.iter().all(Action::is_structural_edit) {
                             return Err(FailureCode::InvalidRequest)
                                 .context("expected structural scope edits");
                         }
@@ -364,9 +398,8 @@ impl Resident {
                 }
                 Reply::Scopes(rows)
             }
-            Command::Work(req) => {
-                let scope = scope.unwrap_or(self.workspace.head().root);
-                self.check_scope(scope, &req)?;
+            Command::Work(req) | Command::Apply(req) => {
+                self.check_work(scope, &req)?;
                 Reply::Receipt(self.submit(&req)?)
             }
             Command::Daily {
@@ -384,19 +417,6 @@ impl Resident {
                 preview,
                 confirm,
             )?,
-            Command::Apply(req) => {
-                ensure!(
-                    !req.actions.iter().any(|a| matches!(
-                        a,
-                        mcbtodo_domain::workspace::Action::RecordPlan { .. }
-                            | mcbtodo_domain::workspace::Action::Access { .. }
-                            | mcbtodo_domain::workspace::Action::RenameScope { .. }
-                            | mcbtodo_domain::workspace::Action::Unlink { .. }
-                    )),
-                    "use a reviewed plan or a management command"
-                );
-                Reply::Receipt(self.submit(&req)?)
-            }
             Command::Plan { timezone, request } => {
                 Reply::Plan(self.planning_in(scope, timezone.parse()?, request)?)
             }
@@ -422,11 +442,13 @@ impl Resident {
                 self.workspace
                     .receipt(request_id)?
                     .filter(|r| {
-                        !self.restricted()
-                            || r.actor
-                                .as_ref()
-                                .zip(self.actor())
-                                .is_some_and(|(old, current)| old.same_session(current))
+                        if self.restricted() {
+                            self.owns_receipt(r)
+                        } else {
+                            // Managers retain root-wide audit access only
+                            // when they did not select a particular scope.
+                            scope.is_none_or(|id| r.actor.as_ref().is_some_and(|a| a.scope == id))
+                        }
                     })
                     .context(FailureCode::ReceiptUnavailable)
                     .context("request has no local receipt")?,
@@ -478,8 +500,29 @@ impl Resident {
             })
     }
 
-    fn check_scope(&self, scope: Id, request: &Request) -> Result<()> {
-        use mcbtodo_domain::workspace::Action::*;
+    /// Check fresh actions once. Return the original decision for a daily
+    /// undo preview, which must review exactly the same targets.
+    fn check_work(&self, scope: Option<Id>, request: &Request) -> Result<Option<Receipt>> {
+        use Action::*;
+        let undo = match request.actions.as_slice() {
+            [Undo { commit }] => {
+                let receipt = self
+                    .workspace
+                    .by_commit(*commit)?
+                    .filter(|r| self.owns_receipt(r))
+                    .context(FailureCode::PermissionDenied)
+                    .context("expected a commit by this user in the selected scope")?;
+                if !receipt.supports_undo() {
+                    return Err(FailureCode::InvalidRequest)
+                        .context("expected a direct edit or completion commit");
+                }
+                Some(receipt)
+            }
+            _ => None,
+        };
+        let Some(scope) = scope else {
+            return Ok(undo);
+        };
         let state = self.workspace.current()?;
         let added = request
             .actions
@@ -493,7 +536,7 @@ impl Resident {
             |id: &Id| added.contains(id) || state.visible(Some(scope), *id, self.restricted());
         for action in &request.actions {
             let allowed = match action {
-                Add { home, requires, .. } => *home == scope && requires.iter().all(included),
+                Add { requires, .. } => requires.iter().all(included),
                 // A collection is not a user directory or an assignment boundary.
                 Assign { id, .. } => state.visible(Some(scope), *id, true),
                 Run { update } => state.visible(Some(scope), update.item(), true),
@@ -504,44 +547,25 @@ impl Resident {
                     id, prerequisite, ..
                 } => included(id) && included(prerequisite),
                 Done { items } | Reopen { items } => items.iter().all(included),
-                Undo { commit } => {
-                    request.actions.len() == 1
-                        && self.workspace.by_commit(*commit)?.is_some_and(|r| {
-                            self.owns_receipt(&r)
-                                && match r.effect {
-                                    Some(mcbtodo_domain::workspace::access::Effect::Direct {
-                                        item,
-                                        previous,
-                                        ..
-                                    }) => {
-                                        included(&item)
-                                            && match previous {
-                                                mcbtodo_domain::workspace::Previous::Absent {
-                                                    dependencies,
-                                                    ..
-                                                } => {
-                                                    dependencies.iter().all(|(id, _)| included(id))
-                                                }
-                                                _ => true,
-                                            }
-                                    }
-                                    _ => {
-                                        !r.completed.is_empty() && r.completed.iter().all(included)
-                                    }
+                Undo { .. } => undo.as_ref().is_some_and(|r| match &r.effect {
+                    Some(Effect::Direct { item, previous, .. }) => {
+                        included(item)
+                            && match previous {
+                                Previous::Absent { dependencies, .. } => {
+                                    dependencies.iter().all(|(id, _)| included(id))
                                 }
-                        })
-                }
+                                _ => true,
+                            }
+                    }
+                    _ => r.completed.iter().all(included),
+                }),
                 _ => false,
             };
             if !allowed {
                 return Err(FailureCode::PermissionDenied)
                     .context("operation or target outside scope");
             }
-            // Replay keeps the original decision and still checks identity,
-            // scope and current write rights. Only a fresh request makes a
-            // new role decision (the original assignment may have changed).
             if matches!(action, Assign { .. } | Run { .. })
-                && &request.base == self.workspace.head()
                 && let Some(actor) = self.actor()
                 && !state.may_record_execution(actor.user, !self.restricted(), action)
             {
@@ -549,7 +573,7 @@ impl Resident {
                     .context("execution role or permission denied");
             }
         }
-        Ok(())
+        Ok(undo)
     }
 
     pub fn changes(&mut self, base: Cursor, limit: usize) -> Result<Page> {

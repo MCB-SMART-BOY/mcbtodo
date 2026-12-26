@@ -411,10 +411,7 @@ impl Workspace {
             // Reopening a session for the same user is not authority to replay
             // the prior session's writes. Check ownership before content.
             if let Some(a) = &actor
-                && !reply
-                    .actor
-                    .as_ref()
-                    .map_or(a.session.is_none(), |p| p.same_session(a))
+                && !reply.actor.as_ref().is_some_and(|p| p.same_session(a))
             {
                 return Err(FailureCode::PermissionDenied)
                     .context("request belongs to a different user, scope or session");

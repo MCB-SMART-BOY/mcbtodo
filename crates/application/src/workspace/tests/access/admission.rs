@@ -9,6 +9,14 @@ fn daily(request: &Request, confirm: Option<&DailyReview>) -> Command {
     }
 }
 
+fn writes(request: &Request) -> [Command; 3] {
+    [
+        daily(request, None),
+        Command::Work(request.clone()),
+        Command::Apply(request.clone()),
+    ]
+}
+
 fn rejected(result: Result<Reply>, expected: FailureCode) {
     let error = result.unwrap_err();
     assert_eq!(
@@ -142,7 +150,7 @@ fn scoped_receipt_hides_unseen_unlocks_even_on_replay() -> Result<()> {
         session: Some((other, "2".repeat(64))),
         input: "shell".into(),
     };
-    grant(&mut app, id, &[Right::Read, Right::Write])?;
+    let writer = grant(&mut app, id, &[Right::Read, Right::Write])?;
     let root = app.workspace.head().root;
     let private = Id::new_v4();
     submit(
@@ -173,8 +181,10 @@ fn scoped_receipt_hides_unseen_unlocks_even_on_replay() -> Result<()> {
         request_id: r.request_id,
     };
     assert_eq!(app.handle_as(named(session), read.clone())?, reply);
-    assert_eq!(app.handle_as(named(session), daily(&finish, None))?, reply);
-    rejected(app.handle_as(peer(), read), FailureCode::ReceiptUnavailable);
+    rejected(
+        app.handle_as(peer(), read.clone()),
+        FailureCode::ReceiptUnavailable,
+    );
     rejected(
         app.handle_as(
             peer(),
@@ -184,17 +194,141 @@ fn scoped_receipt_hides_unseen_unlocks_even_on_replay() -> Result<()> {
         ),
         FailureCode::ReceiptUnavailable,
     );
-    assert!(app.handle_as(peer(), daily(&finish, None)).is_err());
+    for command in writes(&finish) {
+        assert_eq!(app.handle_as(named(session), command.clone())?, reply);
+        rejected(
+            app.handle_as(peer(), command),
+            FailureCode::PermissionDenied,
+        );
+    }
     assert_eq!(app.workspace.head(), &r.cursor);
+    grant(&mut app, id, &[Right::Read])?;
+    app.handle(Command::Admin(Admin::Revoke { id: writer }))?;
+    // Reading one's receipt and resubmitting the write have different rights.
+    assert_eq!(app.handle_as(named(session), read)?, reply);
+    for command in writes(&finish) {
+        rejected(
+            app.handle_as(named(session), command),
+            FailureCode::PermissionDenied,
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn scoped_creation_undo_replays_after_restart_without_its_target() -> Result<()> {
+    let (dir, mut app) = setup(8)?;
+    let home = Id::new_v4();
+    let root = app.workspace.head().root;
+    submit(
+        &mut app,
+        vec![Action::Scope {
+            id: home,
+            home: root,
+            name: "Project".into(),
+            project: None,
+        }],
+    )?;
+    let scoped = |operation| Command::Scoped {
+        scope: home,
+        operation: Box::new(operation),
+    };
+    let outside = request(&app, vec![rename(A, "Outside")]);
+    for command in writes(&outside) {
+        rejected(app.handle(scoped(command)), FailureCode::PermissionDenied);
+    }
+    let id = Id::new_v4();
+    let add = request(
+        &app,
+        vec![Action::Add {
+            id,
+            home,
+            title: "Temporary".into(),
+            requires: vec![],
+        }],
+    );
+    let Reply::Receipt(created) = app.handle(scoped(daily(&add, None)))? else {
+        panic!("expected scoped creation")
+    };
+    let commit = created.commit.unwrap();
+    let undo = request(&app, vec![Action::Undo { commit }]);
+    for command in writes(&undo) {
+        rejected(app.handle(command), FailureCode::PermissionDenied);
+    }
+    let reply = app.handle(scoped(Command::Work(undo.clone())))?;
+    let Reply::Receipt(removed) = &reply else {
+        panic!("expected withdrawal")
+    };
+    assert_eq!(removed.actor.as_ref().unwrap().scope, home);
+    drop(app);
+
+    // The client lost the acknowledgement. Its original base is now stale
+    // and checking the withdrawn item as a fresh target would reject the retry.
+    let mut app = Resident::new(Workspace::open(dir.path())?, 8)?;
+    let read = Command::Receipt {
+        request_id: undo.request_id,
+    };
+    // Unscoped manager lookup retains workspace-wide audit visibility.
+    assert_eq!(app.handle(read.clone())?, reply);
+    rejected(
+        app.handle(Command::Scoped {
+            scope: root,
+            operation: Box::new(read.clone()),
+        }),
+        FailureCode::ReceiptUnavailable,
+    );
+    assert_eq!(app.handle(scoped(read))?, reply);
+    for command in writes(&undo) {
+        rejected(app.handle(command.clone()), FailureCode::PermissionDenied);
+        assert_eq!(app.handle_as(Caller::local("sdk"), scoped(command))?, reply);
+    }
+    let mut altered = undo.clone();
+    altered.actions = vec![rename(id, "Changed")];
+    for command in writes(&altered) {
+        rejected(app.handle(scoped(command)), FailureCode::Conflict);
+    }
+    let fresh = request(&app, undo.actions);
+    for command in writes(&fresh) {
+        rejected(app.handle(scoped(command)), FailureCode::PermissionDenied);
+    }
+    assert!(app.workspace.current()?.item(id).is_none());
+    assert_eq!(app.workspace.head(), &removed.cursor);
+    assert_eq!(
+        app.workspace.audit(undo.base.seq, 2)?,
+        std::slice::from_ref(removed)
+    );
+    assert_eq!(app.status()?.published, 0);
+    Ok(())
+}
+
+#[test]
+fn an_internal_decision_is_auditable_but_has_no_interactive_replay_identity() -> Result<()> {
+    let (_dir, mut app) = setup(8)?;
+    let req = request(&app, vec![rename(A, "Imported")]);
+    let receipt = app.submit(&req)?;
+    assert!(receipt.actor.is_none());
+    for command in writes(&req) {
+        rejected(app.handle(command), FailureCode::PermissionDenied);
+    }
+    assert_eq!(
+        app.handle(Command::Receipt {
+            request_id: req.request_id
+        })?,
+        Reply::Receipt(receipt)
+    );
     Ok(())
 }
 
 #[test]
 fn unchanged_daily_receipt_keeps_actor_and_request_across_reopen() -> Result<()> {
     let (dir, mut app) = setup(8)?;
-    submit(&mut app, vec![Action::Done { items: vec![A] }])?;
-    let same = request(&app, vec![Action::Done { items: vec![A] }]);
-    let reply = app.handle(daily(&same, None))?;
+    let actions = vec![Action::Done { items: vec![A, B] }];
+    submit(&mut app, actions.clone())?;
+    let same = request(&app, actions);
+    let Reply::Review(review) = app.handle(daily(&same, None))? else {
+        panic!("new batch needs review")
+    };
+    let reply = app.handle(daily(&same, Some(&review)))?;
     let Reply::Receipt(r) = &reply else {
         panic!("expected receipt")
     };
@@ -214,8 +348,43 @@ fn unchanged_daily_receipt_keeps_actor_and_request_across_reopen() -> Result<()>
         })?,
         reply
     );
-    assert_eq!(app.handle(daily(&same, None))?, reply);
+    // A no-op leaves the cursor unchanged. Only an explicit preview should
+    // ask for review again once the original batch is durable.
+    let preview = Command::Daily {
+        request: same.clone(),
+        timezone: "UTC".into(),
+        preview: true,
+        confirm: None,
+    };
+    assert!(matches!(app.handle(preview)?, Reply::Review(_)));
+    for command in writes(&same) {
+        assert_eq!(app.handle(command)?, reply);
+    }
+    let mut changed = same.clone();
+    changed.actions = vec![Action::Done { items: vec![A, C] }];
+    for command in writes(&changed) {
+        rejected(app.handle(command), FailureCode::Conflict);
+    }
     assert_eq!(app.workspace.head(), &same.base);
+    Ok(())
+}
+
+#[test]
+fn reopening_has_no_direct_inverse_even_for_its_author() -> Result<()> {
+    let (_dir, mut app) = setup(8)?;
+    submit(&mut app, vec![Action::Done { items: vec![A] }])?;
+    let reopen = request(&app, vec![Action::Reopen { items: vec![A] }]);
+    let Reply::Receipt(r) = app.handle(Command::Work(reopen))? else {
+        panic!("expected reopening")
+    };
+    assert!(!r.supports_undo());
+    let commit = r.commit.unwrap();
+    let undo = request(&app, vec![Action::Undo { commit }]);
+    for command in writes(&undo) {
+        rejected(app.handle(command), FailureCode::InvalidRequest);
+    }
+    assert_eq!(app.workspace.head(), &r.cursor);
+    assert!(app.workspace.receipt(undo.request_id)?.is_none());
     Ok(())
 }
 
@@ -289,7 +458,9 @@ fn page_progress_stops_at_last_batch_and_foreign_epoch_is_refused() -> Result<()
     assert_eq!(next.batches[0].cursor, second);
     let mut wrong = request(&app, vec![Action::Done { items: vec![A] }]);
     wrong.base.epoch = Id::new_v4();
-    rejected(app.handle(daily(&wrong, None)), FailureCode::RootChanged);
+    for command in writes(&wrong) {
+        rejected(app.handle(command), FailureCode::RootChanged);
+    }
     assert_eq!(app.workspace.head(), &second);
     assert!(app.workspace.receipt(wrong.request_id)?.is_none());
     Ok(())

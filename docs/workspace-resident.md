@@ -22,7 +22,7 @@ mcbtodo serve
 | 安排一天 | `due`、`due 目标 --clear`、`schedule`、`move`、`unschedule`。每项工作一个可选时间块，最长 366 天，UTC 左闭右开。截止日是民用日期。`--timezone Asia/Shanghai` 放在命令前 |
 | 看结果 | `today`、`review`、`next`、`workbench`、`calendar --date 2026-12-19 --through 2026-12-20 --daemon`。跨日只切换查询窗口。`review` 包含过期或未排期的活动工作，昨日结束的时间块按最后一个占用时刻判定 |
 | 完成与撤回 | `done`、`done --stdin`、`reopen 目标`、`undo 完成提交UUID`。完成先去重再按拓扑顺序记事件，`--ids` 只列批外解锁项。重开需要保持已完成集合的依赖闭合，撤回追加反向事件并恢复前态 |
-| 审阅与提交 | 写命令加 `--prepare`，核对输出后用 `workspace apply` 读入原始请求。排期的 `--preview` 也只生成请求。最终合法性在提交时检查。用 `workspace receipt 请求UUID` 查原回执 |
+| 审阅与提交 | 写命令加 `--prepare`，核对输出后用 `workspace apply` 读入原始请求。用 `workspace receipt 请求UUID` 查原回执。[显式选择范围](cli-review.md#在同一-scope-提交和重试)时各步沿用同一 `--scope`。`--preview` 只读，返回审阅结果 |
 | 共享说明与范围 | [单根手册](workspace-root.md)覆盖 Scope 嵌套、移动、收录及资源修订。正文通过 `workspace resource put` 显式接纳。`workspace move` 改归属，日常 `move` 调时间 |
 
 `show`、`why`、`done` 的标准输入用 `--stdin`，一行一个目标，最多 1,024 项和 64 KiB 编码目标。未限定范围的纯 UUID 完成只预取头游标，标题在同一次解析中绑定同一观察。`--revision` 接受 `show --json` 的 `cursor.digest`，任何新业务提交都会使旧前提失效。常规视图 JSON 给出 `cursor`、`timezone`、`date` 和 `rows`，`show --summary` 返回游标和选中工作。支持 `--limit` 的 CLI 查询按行或目标限制到 1–100 条，省略时没有这一截断。Markdown 的 `--offset`、`--version` 对单根无效。

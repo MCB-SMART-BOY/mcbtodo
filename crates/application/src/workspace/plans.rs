@@ -8,7 +8,7 @@ use mcbtodo_domain::{
     edit::parse_block,
     planning::*,
     time::DateTimeSpan,
-    workspace::{Action, Proposal, TimeBlock},
+    workspace::{Proposal, TimeBlock},
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -89,26 +89,11 @@ impl Resident {
         preview_only: bool,
         confirm: Option<String>,
     ) -> Result<Reply> {
-        use mcbtodo_domain::workspace::{Previous, access::Effect, service::DailyReview};
         let head = self.workspace.head();
+        let undo = self.check_work(scope, &request)?;
         let scoped = scope.is_some();
         let scope = scope.unwrap_or(head.root);
         let actions = request.actions.as_slice();
-        // A delivery retry after an accepted change must still find its
-        // original receipt, including a creation that has since been withdrawn.
-        if (request.base.root, request.base.epoch) != (head.root, head.epoch) {
-            return Err(FailureCode::RootChanged).context("foreign workspace or epoch");
-        }
-        if &request.base != head {
-            if preview_only || self.workspace.receipt(request.request_id)?.is_none() {
-                return Err(FailureCode::Conflict).context("stale workspace cursor");
-            }
-            return self.submit(&request).map(Reply::Receipt);
-        }
-        if scoped {
-            self.check_scope(scope, &request)?;
-        }
-        let mut undo = None;
         let mut filing = false;
         let slot = match actions {
             [Action::Schedule { id, block }] => block.map(|b| (*id, b)),
@@ -131,21 +116,14 @@ impl Resident {
                 filing = true;
                 Some((*id, *block))
             }
-            [Action::Undo { commit }] => {
-                undo = self.workspace.by_commit(*commit)?;
-                if !undo.as_ref().is_some_and(|r| self.owns_receipt(r)) {
-                    return Err(FailureCode::PermissionDenied)
-                        .context("expected a commit by this user in the selected scope");
-                }
-                match undo.as_ref().and_then(|r| r.effect.as_ref()) {
-                    Some(Effect::Direct {
-                        item,
-                        previous: Previous::Block(Some(b)),
-                        ..
-                    }) => Some((*item, *b)),
-                    _ => None,
-                }
-            }
+            [Action::Undo { .. }] => match undo.as_ref().and_then(|r| r.effect.as_ref()) {
+                Some(Effect::Direct {
+                    item,
+                    previous: Previous::Block(Some(b)),
+                    ..
+                }) => Some((*item, *b)),
+                _ => None,
+            },
             [
                 Action::Add { id, .. },
                 Action::Inbox {
@@ -221,6 +199,12 @@ impl Resident {
             _ => false,
         };
         if preview_only || confirm.is_some() || batch {
+            // A no-op decision keeps the cursor. Do not replace its receipt
+            // with a new review. Normal direct submissions look up the key
+            // only once, in the durable writer.
+            if !preview_only && self.workspace.receipt(request.request_id)?.is_some() {
+                return self.submit(&request).map(Reply::Receipt);
+            }
             let preview = state
                 .plan(&request, &BTreeMap::new(), undo.as_ref(), 0)
                 .map_err(|e| anyhow::Error::new(FailureCode::InvalidRequest).context(e))?;

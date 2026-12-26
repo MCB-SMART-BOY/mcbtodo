@@ -792,6 +792,7 @@ fn desk_replays_fields_and_completion_only_across_its_own_writes() -> Result<()>
     let mut other = open()?;
     other.send("/edit 外部修改")?;
     desk.refresh()?;
+    assert!(!desk.can_redo());
     assert!(desk.send("/redo").is_err());
     assert_eq!(desk.view.rows[0].item.title, "外部修改");
     Ok(())

@@ -26,6 +26,7 @@ use std::{
 #[derive(Clone, Copy)]
 enum Principal {
     Named,
+    NamedScoped,
     Owner,
 }
 
@@ -44,7 +45,7 @@ fn exercise(
     cli.env_clear().env("HOME", home.path());
     let key = mcbtodo_protocol::workspace::secret();
     match principal {
-        Principal::Named => {
+        Principal::Named | Principal::NamedScoped => {
             let Reply::User(user) = owner.handle(Command::Admin(Admin::AddUser {
                 name: "Peer".into(),
             }))?
@@ -64,6 +65,9 @@ fn exercise(
             paths.write_state_file(&file, &ticket)?;
             owner.handle(Command::Admin(Admin::Open { id, user, verifier }))?;
             cli.env("MCB_SESSION", file);
+            if matches!(principal, Principal::NamedScoped) {
+                cli.arg("--scope").arg(head.root.to_string());
+            }
         }
         Principal::Owner => {
             paths.write_state_file(&paths.socket_path().with_extension("owner"), key.as_bytes())?;
@@ -209,6 +213,8 @@ fn cli_rejects_unrelated_daily_and_prepared_receipts_without_resubmitting() -> R
         (Principal::Named, false, false),
         (Principal::Named, true, true),
         (Principal::Named, true, false),
+        (Principal::NamedScoped, true, true),
+        (Principal::NamedScoped, true, false),
         (Principal::Owner, true, false),
         (Principal::Owner, false, false),
     ] {
@@ -250,9 +256,14 @@ fn cli_rejects_unrelated_daily_and_prepared_receipts_without_resubmitting() -> R
 
 #[test]
 fn named_cli_can_query_its_own_mcp_receipt_only() -> Result<()> {
-    for wrong_user in [false, true] {
+    for (principal, wrong_user) in [
+        (Principal::Named, false),
+        (Principal::Named, true),
+        (Principal::NamedScoped, false),
+        (Principal::NamedScoped, true),
+    ] {
         let (out, receipts, _) = exercise(
-            Principal::Named,
+            principal,
             &["workspace", "receipt", &Id::new_v4().to_string()],
             |_| String::new(),
             |r| {

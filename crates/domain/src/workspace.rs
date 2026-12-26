@@ -156,6 +156,22 @@ pub enum Action {
     },
 }
 
+impl Action {
+    /// Structural actions accepted in a management batch or root-wide Apply.
+    pub fn is_structural_edit(&self) -> bool {
+        matches!(
+            self,
+            Self::Scope { .. }
+                | Self::Project { .. }
+                | Self::Collect { .. }
+                | Self::Remove { .. }
+                | Self::Move { .. }
+                | Self::Put { .. }
+                | Self::Link { .. }
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scope {
     pub id: Id,
@@ -272,6 +288,16 @@ pub struct Receipt {
     pub unlocked: Vec<Id>,
     pub reopened: Vec<Id>,
     pub events: Vec<Event>,
+}
+
+impl Receipt {
+    /// Whether this kind of commit has a direct inverse. Applying it still
+    /// requires the original actor, current scope, revisions and dependencies.
+    pub fn supports_undo(&self) -> bool {
+        self.commit.is_some()
+            && (matches!(self.effect, Some(access::Effect::Direct { .. }))
+                || !self.completed.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -945,6 +971,10 @@ impl State {
                         && original.cursor.seq <= req.base.seq,
                     "commit outside workspace history",
                 )?;
+                check(
+                    original.supports_undo(),
+                    "expected a direct edit or completion commit",
+                )?;
                 if let Some(access::Effect::Direct {
                     item,
                     revision,
@@ -953,10 +983,6 @@ impl State {
                 {
                     self.undo_direct(&mut plan, *item, *revision, previous)?;
                 } else {
-                    check(
-                        !original.completed.is_empty(),
-                        "expected a direct edit or completion commit",
-                    )?;
                     let seq = original.cursor.seq;
                     let events = &self.facts.events;
                     let start = events.partition_point(|e| e.seq < seq);

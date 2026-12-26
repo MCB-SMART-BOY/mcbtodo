@@ -135,7 +135,11 @@ impl Resident {
                 Reply::Identity(identity)
             });
         }
-        if !manager && let Command::Apply(req) = command {
+        // Explicit scope selection has the same meaning for a prepared
+        // submission as for a Work command, even with a management ticket.
+        if scope.is_some()
+            && let Command::Apply(req) = command
+        {
             command = Command::Work(req);
         }
         let required = match &command {

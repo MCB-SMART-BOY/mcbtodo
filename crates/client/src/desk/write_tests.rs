@@ -138,6 +138,146 @@ fn desk(paths: &WorkspacePaths) -> Result<Desk> {
 }
 
 #[test]
+fn reopen_does_not_offer_an_undo_but_an_acknowledged_undo_allows_redo() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().to_owned());
+    paths.prepare_state()?;
+    let mut window = desk(&paths)?;
+    let Reply::Receipt(done) = ack(Id::new_v4()) else {
+        unreachable!()
+    };
+    let commit = done.commit.unwrap();
+    window.record_direct(Action::Done { items: vec![A] }, commit, &done, None);
+    window.view = Arc::new(board(2));
+    assert!(window.can_undo());
+    let mut undo = window.clone();
+    let prior = window.history();
+    let mut reopened = done;
+    reopened.request_id = Id::new_v4();
+    reopened.completed.clear();
+    reopened.unlocked.clear();
+    reopened.reopened.push(A);
+    reopened.events[0].before_status = WorkItemStatus::Completed;
+    reopened.events[0].status = WorkItemStatus::Todo;
+    reopened.events[0].rev = 3;
+    reopened.events[0].seq = 3;
+    reopened.cursor = cursor(3);
+    reopened.commit = Some(Id::new_v4());
+    window.record_direct(
+        Action::Reopen { items: vec![A] },
+        reopened.commit.unwrap(),
+        &reopened,
+        None,
+    );
+    window.view = Arc::new(board(3));
+    assert_eq!(window.history(), prior);
+    assert!(!window.can_undo());
+
+    // The same transition, when requested as Undo, moves the existing
+    // completion to the redo stack only after the original receipt arrives.
+    let session = undo.sdk_session()?;
+    let pending = Pending {
+        context: session.context,
+        input: "sdk",
+        id: RequestId(reopened.request_id),
+    };
+    undo.dispatch_write(
+        pending,
+        Some((Action::Undo { commit }, Some(Direction::Undo))),
+        || SubmitOutcome::OutcomeUnknown {
+            pending,
+            reason: ClientError::Unavailable,
+        },
+    )?;
+    assert_eq!(undo.history(), prior);
+    undo.accept_reconciled(pending, session.validate_receipt(pending.id, reopened)?);
+    assert!(undo.can_redo());
+    assert_eq!(undo.redo_label(), Some("完成 · A"));
+    Ok(())
+}
+
+#[test]
+fn scoped_changes_cut_redo_only_on_this_windows_confirmed_commit() -> Result<()> {
+    use mcbtodo_domain::workspace::{Previous, access::Effect};
+
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().to_owned());
+    paths.prepare_state()?;
+    let mut original = desk(&paths)?;
+    original.record_step(Action::Done { items: vec![A] }, A, (A, 1), None, None);
+    original.record_step(
+        Action::Undo { commit: A },
+        B,
+        (A, 2),
+        None,
+        Some(Direction::Undo),
+    );
+    assert!(original.can_redo());
+    let mut stale = original.clone();
+    stale.view = Arc::new(board(4));
+    assert!(!stale.can_redo());
+    let session = original.sdk_session()?;
+    let pending = Pending {
+        context: session.context,
+        input: "sdk",
+        id: RequestId(Id::new_v4()),
+    };
+    let Reply::Receipt(mut raw) = ack(pending.id.0) else {
+        unreachable!()
+    };
+    raw.completed.clear();
+    raw.events.clear();
+    raw.unlocked.clear();
+    raw.effect = Some(Effect::Direct {
+        item: B,
+        revision: 2,
+        previous: Previous::Inbox(true),
+    });
+    let receipt = || session.validate_receipt(pending.id, raw.clone()).unwrap();
+
+    let mut rejected = original.clone();
+    assert!(
+        rejected
+            .dispatch_write(pending, None, || SubmitOutcome::Rejected(
+                ClientError::PermissionDenied
+            ))
+            .is_err()
+    );
+    assert!(rejected.can_redo());
+
+    let mut unchanged = original.clone();
+    let no_change = Receipt {
+        commit: None,
+        effect: None,
+        cursor: cursor(1),
+        ..raw.clone()
+    };
+    let noop = session.validate_receipt(pending.id, no_change)?;
+    unchanged.dispatch_write(pending, None, || SubmitOutcome::Acknowledged(noop))?;
+    assert!(unchanged.can_redo());
+
+    let mut local = original.clone();
+    local.dispatch_write(pending, None, || SubmitOutcome::Acknowledged(receipt()))?;
+    assert!(local.history().is_empty());
+
+    let mut disconnected = original.clone();
+    disconnected.dispatch_write(pending, None, || SubmitOutcome::OutcomeUnknown {
+        pending,
+        reason: ClientError::Unavailable,
+    })?;
+    assert!(disconnected.can_redo());
+    // A second window may pick up the same persisted marker, without the
+    // original window's in-memory intent.
+    original.restore_writes();
+    assert_eq!(original.pending_write(), Some(pending));
+    original.accept_reconciled(pending, receipt());
+    assert!(original.can_redo());
+    disconnected.accept_reconciled(pending, receipt());
+    assert!(disconnected.history().is_empty());
+    Ok(())
+}
+
+#[test]
 fn saved_then_refresh_failed_never_repeats_the_write() -> Result<()> {
     run(false, false, false)
 }

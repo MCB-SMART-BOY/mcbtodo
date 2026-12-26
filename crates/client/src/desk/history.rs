@@ -68,6 +68,10 @@ impl History {
     pub(super) fn cancel(&mut self) {
         self.pending = None;
     }
+    pub(super) fn discard_redo(&mut self) {
+        self.reversed.clear();
+        self.cancel();
+    }
     fn stack(&self, d: Direction) -> &[Arc<Step>] {
         match d {
             Direction::Undo => &self.applied,
@@ -77,8 +81,7 @@ impl History {
     fn append(&mut self, mut step: Step) {
         self.sequence += 1;
         step.entry.seq = self.sequence;
-        self.reversed.clear();
-        self.pending = None;
+        self.discard_redo();
         if self.applied.len() >= 100 {
             self.applied.remove(0);
         }
@@ -150,6 +153,7 @@ impl Desk {
                 } => {
                     self.can_write_work()
                         && (inverse.is_some() || step.revisions.values().next() == Some(revision))
+                        && self.no_newer_revision(step)
                 }
                 Operation::Plan { .. } => self.can_decide(),
             })
@@ -159,9 +163,17 @@ impl Desk {
             .reversed
             .last()
             .is_some_and(|step| match &step.operation {
-                Operation::Direct { .. } => self.can_write_work(),
+                Operation::Direct { .. } => self.can_write_work() && self.no_newer_revision(step),
                 Operation::Plan { .. } => self.can_draft() && self.can_decide(),
             })
+    }
+
+    // The board may lag an acknowledgement or omit completed work. Only a
+    // known newer revision rules out a step before the authoritative check.
+    fn no_newer_revision(&self, step: &Step) -> bool {
+        step.revisions
+            .iter()
+            .all(|(&id, &expected)| self.revision(id).is_none_or(|current| current <= expected))
     }
 
     fn revision(&self, id: Id) -> Option<u64> {
@@ -332,6 +344,11 @@ impl Desk {
         r: &Receipt,
         d: Option<Direction>,
     ) {
+        // A successful Undo advances the existing step. Other edits must
+        // themselves support a later Undo before they can enter the stack.
+        if d != Some(Direction::Undo) && !r.supports_undo() {
+            return;
+        }
         let (id, revision, inverse) = match &r.effect {
             Some(Effect::Direct {
                 item,
@@ -357,7 +374,9 @@ impl Desk {
                 let id = step.entry.item.unwrap();
                 (id, step.revisions[&id] + 1, None)
             }
-            _ if r.events.len() == 1 => (r.events[0].item, r.events[0].rev, None),
+            _ if r.events.len() == 1 && r.completed == [r.events[0].item] => {
+                (r.events[0].item, r.events[0].rev, None)
+            }
             _ => return,
         };
         if revision > 0 {
@@ -400,7 +419,6 @@ impl Desk {
             Action::Schedule { block: None, .. } => format!("取消排期 · {name}"),
             Action::Schedule { .. } => format!("安排时间 · {name}"),
             Action::Due { .. } => format!("调整截止日 · {name}"),
-            Action::Reopen { .. } => format!("重新打开 · {name}"),
             _ => format!("完成 · {name}"),
         };
         self.history.append(Step {

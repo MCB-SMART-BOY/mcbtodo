@@ -1,7 +1,7 @@
 //! Single-root CLI. Each named mutation resolves all inputs together and
 //! submits against that exact cursor. The application computes the views.
 use super::{Action, Format, Output, Target, clean, done, edit};
-use crate::workspace_cli::{Client, delivery_error, timezone};
+use crate::workspace_cli::{Client, delivery_error, timezone, work_home};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -300,6 +300,7 @@ impl Session {
             );
             return json(out, &request);
         }
+        let scope = self.client.scope();
         let receipt = match self
             .client
             .daily(request, self.zone, self.preview, self.confirm)?
@@ -373,7 +374,7 @@ impl Session {
             out.flush()?;
             Ok(())
         };
-        deliver().with_context(|| delivery_error(key))
+        deliver().with_context(|| delivery_error(key, scope))
     }
 }
 
@@ -447,8 +448,8 @@ impl Session {
                 let home = to
                     .map(|s| s.parse::<Id>())
                     .transpose()
-                    .context("expected --to SCOPE_UUID")?
-                    .unwrap_or(self.client.scope().unwrap_or(base.root));
+                    .context("expected --to SCOPE_UUID")?;
+                let home = work_home(&self.client, base.root, home)?;
                 let id = Id::new_v4();
                 let action = Change::Add {
                     id,

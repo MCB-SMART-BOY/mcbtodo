@@ -65,7 +65,7 @@ struct Options<C: Subcommand> {
     /// Do not prompt (daily commands only).
     #[arg(long, global = true)]
     no_input: bool,
-    /// Print raw SQLite input for workspace apply. Use --preview to check conflicts.
+    /// Print input for workspace apply. Repeat --scope when applying or retrying.
     #[arg(long, global = true)]
     prepare: bool,
     #[command(subcommand)]
@@ -511,13 +511,9 @@ fn run(cli: Cli) -> Result<()> {
     } = command
     {
         ensure!(cli.timezone.is_none(), "workspace does not use --timezone");
-        ensure!(
-            cli.work_scope.is_none(),
-            "workspace administration is root-wide, omit --scope"
-        );
         let paths = WorkspacePaths::discover()?;
         let root = mcbtodo_vault::location::resolve(&paths, cli.vault.as_deref())?;
-        return workspace_cli::run(&paths, root, action, cli.prepare);
+        return workspace_cli::run(&paths, root, cli.work_scope, action, cli.prepare);
     }
     ensure!(!cli.prepare, "--prepare requires a SQLite business change");
     if matches!(command, Command::Init) {
@@ -562,6 +558,7 @@ fn run(cli: Cli) -> Result<()> {
             workspace_cli::run(
                 &paths,
                 root.clone(),
+                None,
                 workspace_cli::Command::Init {
                     name: "我的工作".into(),
                 },

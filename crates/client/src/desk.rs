@@ -86,8 +86,6 @@ impl Message {
 mod history;
 mod operations;
 mod snapshot;
-#[cfg(all(test, target_os = "linux", feature = "host"))]
-mod write_tests;
 mod writes;
 pub use operations::*;
 #[cfg(feature = "host")]

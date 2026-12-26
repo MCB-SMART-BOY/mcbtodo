@@ -274,8 +274,14 @@ impl Workspace {
                 .context
                 .check_receipt(RequestId(request_id), &receipt, None)?;
         } else {
-            // The owner also audits other users' receipts.
-            ensure!(receipt.request_id == request_id, "unexpected receipt");
+            // Managers may audit another user, within their selected scope.
+            ensure!(
+                receipt.request_id == request_id
+                    && self
+                        .scope
+                        .is_none_or(|id| receipt.actor.as_ref().is_some_and(|a| a.scope == id)),
+                "unexpected receipt"
+            );
             self.check_cursor(&receipt.cursor)?;
         }
         Ok(receipt)
@@ -390,8 +396,15 @@ impl Workspace {
         let preview = matches!(command, Command::Daily { preview: true, .. });
         let descriptive = matches!(&command, Command::Daily { request, .. } if crate::daily::needs_description(request));
         let result = self.call(command);
+        let lookup = || match self.scope {
+            Some(scope) => format!("mcbtodo --scope {scope} workspace receipt {key}"),
+            None => format!("mcbtodo workspace receipt {key}"),
+        };
         let reply = result.with_context(|| {
-            format!("request {key}. If the outcome is uncertain, check workspace receipt {key}")
+            format!(
+                "request {key}. If the outcome is uncertain, check {}",
+                lookup()
+            )
         })?;
         let (subject, input) = match &self.route {
             Route::Online(session) => (&session.context, session.client.input()),
@@ -421,7 +434,8 @@ impl Workspace {
             }
             _ if preview => Err(crate::ClientError::InvalidResponse.into()),
             _ => Err(ProtocolError::OutcomeUnknown(format!(
-                "unexpected submission result. Check workspace receipt {key}"
+                "unexpected submission result. Check {}",
+                lookup()
             ))
             .into()),
         }
