@@ -56,7 +56,7 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 
 ## Meros 0.4.5 的模型与业务身份
 
-[适配器](../crates/meros-adapter/Cargo.toml)使用 crates.io 的 `meros 0.4.5`，启用 `runtime`，Store 和编号来自同一份 `libmeros 0.1.2`。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.1.1`，关闭 `meros-graph` 后仍能独立校验 DAG。无需安装额外服务、转换 Markdown 或重写投影文件。
+[适配器](../crates/meros-adapter/Cargo.toml)使用 crates.io 的 `meros 0.4.5`，启用 `runtime`，Store 和编号来自同一份 `libmeros 0.1.3`。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.1.2`，关闭 `meros-graph` 后仍能独立校验 DAG。无需安装额外服务、转换 Markdown 或重写投影文件。
 
 [适配器模型](../crates/meros-adapter/src/model.rs)把六类对象和五种引用声明在同一个 `adapter_model()` 中。实时图、单次快照和候选检查用 `.store()?` 创建普通 Store。投影消费者用 `.bound(store_id)?` 创建带代次标识的 Store。已有调用方仍可通过 `register_adapter` 向自己的 Store 注册同一组声明。
 

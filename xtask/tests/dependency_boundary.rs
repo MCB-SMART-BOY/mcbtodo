@@ -78,7 +78,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
                     owner == "mcbtodo-domain"
                         && dep["kind"].is_null()
                         && dep["source"] == REGISTRY
-                        && dep["req"] == "^0.1.1"
+                        && dep["req"] == "^0.1.2"
                         && dep["optional"] == false
                         && dep["path"].is_null(),
                     "only the domain may use the standalone DAG utility"

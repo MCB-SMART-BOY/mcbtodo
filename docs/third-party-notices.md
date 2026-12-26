@@ -62,8 +62,8 @@ The following packages are resolved from crates.io by Cargo.lock. All declare
 | Package | Version |
 | --- | --- |
 | `meros` | 0.4.5 |
-| `libmeros` | 0.1.2 |
-| `meros-dag` | 0.1.1 |
+| `libmeros` | 0.1.3 |
+| `meros-dag` | 0.1.2 |
 
 The facade depends on [libmeros](https://github.com/MCB-SMART-BOY/libmeros)
 for its storage, types and transaction implementation. The standalone SDK
