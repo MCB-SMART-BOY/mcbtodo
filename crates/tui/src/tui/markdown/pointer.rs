@@ -29,7 +29,7 @@ pub(in crate::tui) struct Pointer {
     last: RefCell<Option<(NaiveDate, Instant)>>,
 }
 impl Pointer {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn point(&self, d: Destination) -> (u16, u16) {
         let (r, _) = self
             .hits
