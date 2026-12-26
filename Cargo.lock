@@ -1335,9 +1335,9 @@ dependencies = [
 
 [[package]]
 name = "meros"
-version = "0.4.5"
+version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfab0f925c484e3cd7ae07183199738fd9b56a9cc9ee92af0b65ac006a87cde9"
+checksum = "a55f525a1a74cf49acf2f211b21bd55454c489ac55864e4c19ca91dfa690fd91"
 dependencies = [
  "libmeros",
  "meros-dag",

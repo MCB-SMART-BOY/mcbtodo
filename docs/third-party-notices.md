@@ -61,7 +61,7 @@ The following packages are resolved from crates.io by Cargo.lock. All declare
 
 | Package | Version |
 | --- | --- |
-| `meros` | 0.4.5 |
+| `meros` | 0.4.6 |
 | `libmeros` | 0.1.3 |
 | `meros-dag` | 0.1.2 |
 
