@@ -145,7 +145,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
 }
 
 // A second registry or git copy can introduce an incompatible second set of
-// ObjectId/Store types. The standalone SDK only needs the DAG utility.
+// ObjectId/Store types. Standalone clients only need the same DAG utility.
 const GRAPH_PACKAGES: [&str; 3] = ["meros", "libmeros", "meros-dag"];
 
 fn validate_lock(packages: &[TomlValue], expected: &[&str]) -> Result<()> {
@@ -171,19 +171,53 @@ fn validate_lock(packages: &[TomlValue], expected: &[&str]) -> Result<()> {
     Ok(())
 }
 
+fn dag(packages: &[TomlValue]) -> Result<&TomlValue> {
+    packages
+        .iter()
+        .find(|p| p["name"].as_str() == Some("meros-dag"))
+        .context("missing DAG utility")
+}
+
+fn validate_client_lock(packages: &[TomlValue], expected: &TomlValue) -> Result<()> {
+    validate_lock(packages, &["meros-dag"])?;
+    ensure!(
+        dag(packages)? == expected,
+        "DAG release differs from the main workspace"
+    );
+    Ok(())
+}
+
 #[test]
 fn meros_adapter_dependency_boundary_baseline_passes() -> Result<()> {
     validate_metadata(&packages())?;
-    for (path, required) in [
-        ("Cargo.lock", GRAPH_PACKAGES.as_slice()),
-        ("examples/sdk-daily/Cargo.lock", ["meros-dag"].as_slice()),
+    let primary: TomlValue = toml::from_str(&fs::read_to_string(root().join("Cargo.lock"))?)?;
+    let packages = primary["package"].as_array().context("missing packages")?;
+    validate_lock(packages, &GRAPH_PACKAGES)?;
+    let expected = dag(packages)?;
+    for path in [
+        "examples/sdk-daily/Cargo.lock",
+        "apps/android/native/Cargo.lock",
+        "apps/android-owner/Cargo.lock",
     ] {
         let lock: TomlValue = toml::from_str(&fs::read_to_string(root().join(path))?)?;
-        validate_lock(
+        validate_client_lock(
             lock["package"].as_array().context("missing packages")?,
-            required,
+            expected,
         )
         .with_context(|| format!("checking {path}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn standalone_clients_must_share_the_same_registry_dag() -> Result<()> {
+    let lock: TomlValue = toml::from_str(&fs::read_to_string(root().join("Cargo.lock"))?)?;
+    let expected = dag(lock["package"].as_array().context("missing packages")?)?;
+    validate_client_lock(std::slice::from_ref(expected), expected)?;
+    for field in ["version", "checksum"] {
+        let mut changed = expected.clone();
+        changed[field] = "different".into();
+        assert!(validate_client_lock(&[changed], expected).is_err());
     }
     Ok(())
 }
