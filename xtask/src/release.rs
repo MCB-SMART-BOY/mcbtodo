@@ -56,7 +56,7 @@ pub(crate) fn checkout(root: &Path, tagged: bool) -> Result<String> {
     }
     ensure!(
         git(&["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
-        "release checkout must be clean"
+        "release checkout must be clean. Inspect with git status --porcelain --untracked-files=all"
     );
     Ok(head)
 }
