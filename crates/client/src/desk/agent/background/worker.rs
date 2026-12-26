@@ -176,9 +176,22 @@ impl BackgroundJob {
 }
 
 impl Desk {
+    /// Check the role before offering a background dispatch. A separate
+    /// worker can authenticate a local owner or an ordinary member. A named
+    /// management session cannot be delegated as an ordinary member.
+    /// This does not replace the worker's own file and grant verification.
+    pub fn verify_background_login(&self) -> Result<()> {
+        ensure!(
+            !(self.is_owner() && self.session_id().is_some()),
+            "管理会话无法交给后台进程。请用有读写权限的普通成员会话重新打开。"
+        );
+        Ok(())
+    }
+
     /// The frontend executable must call background_worker() for the hidden
     /// worker flag before opening any GUI resources.
     pub fn start_background(&mut self, jobs: &[BackgroundJob]) -> Result<()> {
+        self.verify_background_login()?;
         ensure!(
             (1..=8).contains(&jobs.len()) && self.write_status() == WriteStatus::Ready,
             "请选择 1 至 8 项工作并先核对回执"
