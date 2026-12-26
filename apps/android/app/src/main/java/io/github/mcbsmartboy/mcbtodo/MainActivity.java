@@ -26,6 +26,7 @@ import java.util.Locale;
 
 public final class MainActivity extends Activity {
     private Workspace workspace;
+    private LocalData data;
     private Workspace.State board = new Workspace.State();
     private TaskList tasks;
     private RadioGroup filters;
@@ -36,12 +37,15 @@ public final class MainActivity extends Activity {
     private String editCursor;
     private String draftId;
     private boolean busy;
+    private boolean transferring;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         setContentView(R.layout.board);
         fitWindow();
         workspace = new Workspace(this);
+        data = new LocalData(this, saved);
+        findViewById(R.id.data).setOnClickListener(view -> data.menu());
         title = findViewById(R.id.title);
         submit = findViewById(R.id.submit);
         retry = findViewById(R.id.retry);
@@ -68,7 +72,12 @@ public final class MainActivity extends Activity {
         findViewById(R.id.refresh).setOnClickListener(view -> run(null, false));
         findViewById(R.id.cancel).setOnClickListener(view -> reset());
         submit.setOnClickListener(view -> save());
-        retry.setOnClickListener(view -> run(board.pending, board.pending != null));
+        retry.setOnClickListener(view -> {
+            if (board.upgrade) data.menu();
+            else if (board.retired != null) data.review();
+            else if (board.wrongWorkspace) run(null, false);
+            else run(board.pending, board.pending != null);
+        });
         run(null, false);
     }
 
@@ -80,6 +89,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle saved) {
         super.onSaveInstanceState(saved);
+        data.save(saved);
         saved.putString("editing", editing);
         saved.putString("base", editCursor);
         saved.putString("submitted", draftId);
@@ -172,7 +182,7 @@ public final class MainActivity extends Activity {
         controls();
         workspace.run(change, replay, state -> {
             if (isFinishing() || isDestroyed()) return;
-            busy = false;
+            busy = transferring;
             board = state;
             if (draftId != null && draftId.equals(state.acknowledged)) {
                 if (editing == null && filters.getCheckedRadioButtonId() == R.id.completed) {
@@ -190,9 +200,37 @@ public final class MainActivity extends Activity {
         });
     }
 
+    @SuppressWarnings("deprecation")
+    @Override protected void onActivityResult(int request, int result, android.content.Intent intent) {
+        super.onActivityResult(request, result, intent);
+        data.onResult(request, result, intent);
+    }
+
+    Workspace.State observed() { return board; }
+
+    boolean dataReady() {
+        if (busy) return false;
+        // An unresolved old request can still have a saved draft. These two
+        // recovery operations preserve it while normal editing is disabled.
+        if (board.upgrade || board.retired != null) return true;
+        if (editing != null || title.length() != 0) {
+            Toast.makeText(this, R.string.draft, Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        return true;
+    }
+
+    void transferring(boolean active) {
+        transferring = active;
+        busy = active;
+        if (active) controls();
+        else run(null, false);
+    }
+
     private void controls() {
         boolean live = !busy && board.writable();
         visible(R.id.busy, busy);
+        findViewById(R.id.data).setEnabled(!busy);
         title.setEnabled(live);
         submit.setEnabled(live);
         submit.setAlpha(live ? 1f : 0.45f);
@@ -204,7 +242,9 @@ public final class MainActivity extends Activity {
             message.setText(board.error);
             visible(R.id.retry, !board.writable());
             retry.setEnabled(!busy);
-            retry.setText(board.pending == null ? R.string.retry : R.string.check_result);
+            retry.setText(board.upgrade ? R.string.review_upgrade
+                    : board.retired != null ? R.string.review_retired
+                    : board.pending == null || board.wrongWorkspace ? R.string.retry : R.string.check_result);
         }
     }
 

@@ -134,6 +134,10 @@ SOFTWARE.
 ## Android native bridge
 
 The Android application uses the Apache-2.0 option for
+[tar 0.4.47](https://crates.io/crates/tar/0.4.47),
+[filetime 0.2.30](https://crates.io/crates/filetime/0.2.30),
+[hex 0.4.3](https://crates.io/crates/hex/0.4.3),
+[sha2 0.11.3](https://crates.io/crates/sha2/0.11.3),
 [jni 0.22.5](https://crates.io/crates/jni/0.22.5),
 [jni-macros 0.22.5](https://crates.io/crates/jni-macros/0.22.5),
 [jni-sys 0.4.1](https://crates.io/crates/jni-sys/0.4.1),

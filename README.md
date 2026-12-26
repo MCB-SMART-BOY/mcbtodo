@@ -22,7 +22,7 @@
 
 **Windows** 可从[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)选择对应架构的 Desktop MSI。默认安装私有核心，已有核心时可以在安装界面取消该组件。[安装选项与 WinGet](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/windows)
 
-**Android** 提供[原生离线预览](apps/android/README.md)，一个 APK 包含 ARM64 和 x86_64 核心。支持增改任务、完成、重开和筛选。工作区保存在手机上，暂不支持跨设备同步与导出。卸载应用会移除数据。
+**Android** 提供[原生离线预览](apps/android/README.md)，一个 APK 包含 ARM64 和 x86_64 核心。支持增改任务、完成、重开和筛选。已发行的 0.2.1 工作区保存在手机上，卸载会移除数据。这个分支的本地候选版可预览旧库升级、导出备份、恢复或切回。测试包使用独立应用编号，无法直接读取已发行应用的私有目录。两版均不自动跨设备同步。
 
 ## 试用单根工作区
 

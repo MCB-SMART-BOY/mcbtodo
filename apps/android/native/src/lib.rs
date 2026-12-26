@@ -2,6 +2,8 @@
 //! the desktop's private workspace owner. Only the app's own Java bridge calls
 //! this API. It never accepts a caller identity or an arbitrary core command.
 
+mod transfer;
+
 use std::{fs, path::Path, sync::Mutex};
 
 use chrono::NaiveDate;
@@ -61,6 +63,7 @@ enum Failure {
     Conflict,
     Unknown,
     Unavailable,
+    Upgrade,
 }
 
 impl Failure {
@@ -69,6 +72,7 @@ impl Failure {
             Self::Invalid => "无法执行这项操作。请检查任务、标题和前置条件。",
             Self::Conflict => "工作区或请求已变化。请刷新后重新核对。",
             Self::Unknown => "暂时无法确认结果。请保留原请求并重试。",
+            Self::Upgrade => "旧工作区需要先转换副本，原始数据将保留。",
             Self::Unavailable => "暂时无法打开工作区。请保留数据并重试。",
         };
         json!({"ok":false, "code":self, "error":message, "items":[]}).to_string()
@@ -170,6 +174,13 @@ fn run(root: &Path, request: &str) -> Result<String, Failure> {
     if !root.is_absolute() || root.is_symlink() {
         return Err(Failure::Invalid);
     }
+    // Calls from successive activities can overlap. Release the SQLite owner
+    // between calls, including after a panic or an uncertain commit.
+    static GATE: Mutex<()> = Mutex::new(());
+    let _guard = GATE.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Ok(operation) = serde_json::from_str::<transfer::Transfer>(request) {
+        return transfer::run(root, operation).map_err(|_| Failure::Unavailable);
+    }
     let input: Input = serde_json::from_str(request).map_err(|_| Failure::Invalid)?;
     let zone = input.timezone.unwrap_or(chrono_tz::UTC);
     let date = input.date;
@@ -186,10 +197,18 @@ fn run(root: &Path, request: &str) -> Result<String, Failure> {
         Failure::Unavailable
     };
 
-    // Calls from successive activities can overlap. Release the SQLite owner
-    // between calls, including after a panic or an uncertain commit.
-    static GATE: Mutex<()> = Mutex::new(());
-    let _guard = GATE.lock().unwrap_or_else(|poison| poison.into_inner());
+    let selected = transfer::selection(root)
+        .and_then(|s| s.root(root))
+        .map_err(|_| unavailable)?;
+    let root = selected.as_path();
+    if write.is_none()
+        && matches!(
+            mcbtodo_platform::workspace::manifest::requires_upgrade(root),
+            Ok(true)
+        )
+    {
+        return Err(Failure::Upgrade);
+    }
     let mut owner = open(root, write.is_none()).map_err(|_| unavailable)?;
     if let Some(request) = write {
         submit(&mut owner, request, zone)?;

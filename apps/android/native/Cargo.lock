@@ -253,6 +253,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -472,7 +482,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "mcbtodo-application"
-version = "0.11.0-rc.1"
+version = "0.11.0-rc.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -492,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-domain"
-version = "0.11.0-rc.1"
+version = "0.11.0-rc.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -504,22 +514,26 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-mobile"
-version = "0.10.0"
+version = "0.11.0-rc.2"
 dependencies = [
  "anyhow",
  "chrono",
  "chrono-tz",
+ "hex",
  "jni",
  "mcbtodo-application",
  "mcbtodo-domain",
+ "mcbtodo-platform",
  "serde",
  "serde_json",
+ "sha2",
+ "tar",
  "tempfile",
 ]
 
 [[package]]
 name = "mcbtodo-platform"
-version = "0.11.0-rc.1"
+version = "0.11.0-rc.2"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -538,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-ports"
-version = "0.11.0-rc.1"
+version = "0.11.0-rc.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -553,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-storage-sqlite"
-version = "0.11.0-rc.1"
+version = "0.11.0-rc.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -574,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-vault"
-version = "0.11.0-rc.1"
+version = "0.11.0-rc.2"
 dependencies = [
  "anyhow",
  "blake3",
@@ -595,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-workflow"
-version = "0.11.0-rc.1"
+version = "0.11.0-rc.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -941,6 +955,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
 ]
 
 [[package]]

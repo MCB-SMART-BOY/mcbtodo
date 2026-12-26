@@ -19,8 +19,8 @@ import java.util.function.Consumer;
 
 /** One queue for every Activity instance, including rotation during a commit. */
 final class Workspace {
-    private static final Executor IO = Executors.newSingleThreadExecutor();
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    static final Executor IO = Executors.newSingleThreadExecutor();
+    static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final String PENDING = "pending";
     private static final String ACK = "acknowledged";
     private final Context context;
@@ -49,6 +49,10 @@ final class Workspace {
         String pending;
         String acknowledged;
         int error;
+        boolean upgrade;
+        Boolean retired;
+        boolean wrongWorkspace;
+        String archived;
 
         boolean writable() {
             return cursor != null && pending == null;
@@ -85,6 +89,13 @@ final class Workspace {
         }
     }
 
+    private static boolean sameEpoch(String change, String cursor) throws JSONException {
+        JSONObject before = new JSONObject(new JSONObject(change).getString("cursor"));
+        JSONObject now = new JSONObject(cursor);
+        return before.getString("root").equals(now.getString("root"))
+                && before.getString("epoch").equals(now.getString("epoch"));
+    }
+
     void run(String change, boolean replay, Consumer<State> receive) {
         IO.execute(() -> {
             State state = new State();
@@ -104,11 +115,18 @@ final class Workspace {
     private void execute(State state, String change, boolean replay) throws JSONException {
         SharedPreferences journal = context.getSharedPreferences("decisions", Context.MODE_PRIVATE);
         state.pending = journal.getString(PENDING, null);
+        state.archived = journal.getString("retired", null);
         state.acknowledged = journal.getString(ACK, null);
         String root = new File(context.getFilesDir(), "workspace").getAbsolutePath();
 
         // On restart, show the board but never silently replay a pending change.
         // A stale retry button must not submit a different request.
+        if (replay && change != null && change.equals(state.pending)) {
+            JSONObject current = new JSONObject(NativeBridge.dispatch(root, "{\"op\":\"list\"}"));
+            if (!current.getBoolean("ok") || !sameEpoch(change, current.getString("cursor"))) {
+                change = null; // Keep the journal if the selected root changed.
+            }
+        }
         if (change != null && (replay ? change.equals(state.pending) : state.pending == null)) {
             if (!journal.edit().putString(PENDING, change).commit()) {
                 state.error = R.string.write_error;
@@ -138,6 +156,22 @@ final class Workspace {
         JSONObject board = new JSONObject(NativeBridge.dispatch(root, "{\"op\":\"list\"}"));
         if (board.getBoolean("ok")) {
             state.accept(board);
+            if (state.pending != null) {
+                if (!sameEpoch(state.pending, state.cursor)) {
+                    JSONObject check = new JSONObject().put("op", "pending").put("change", state.pending);
+                    JSONObject answer = new JSONObject(NativeBridge.dispatch(root, check.toString()));
+                    if (answer.getBoolean("ok")) {
+                        state.retired = answer.getBoolean("receipt");
+                        state.error = R.string.retired;
+                    } else {
+                        state.wrongWorkspace = true;
+                        state.error = R.string.wrong_workspace;
+                    }
+                }
+            }
+        } else if (board.optString("code").equals("upgrade")) {
+            state.upgrade = true;
+            state.error = R.string.upgrade;
         } else if (state.pending == null) {
             state.error = R.string.read_error;
         }

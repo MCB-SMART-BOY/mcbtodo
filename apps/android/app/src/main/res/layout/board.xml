@@ -13,8 +13,9 @@
         <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
             android:layout_marginStart="10dp" android:text="@string/app_name"
             android:textSize="19sp" android:textStyle="bold" android:textColor="@color/ink"/>
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="@string/local" android:textColor="@color/muted" android:textSize="13sp"/>
+        <Button android:id="@+id/data" android:layout_width="wrap_content" android:layout_height="48dp"
+            android:text="@string/local" android:textColor="@color/ink" android:textSize="14sp"
+            android:background="?android:attr/selectableItemBackground"/>
         <ImageButton android:id="@+id/refresh"
             android:layout_width="48dp" android:layout_height="48dp"
             android:src="@drawable/refresh" android:contentDescription="@string/refresh"

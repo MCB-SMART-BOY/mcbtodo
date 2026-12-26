@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">mcbtodo</string>
-    <string name="local">本机工作区</string>
+    <string name="local">本机数据</string>
     <string name="refresh">刷新任务</string>
     <string name="heading">我的任务</string>
     <string name="progress">已完成 %1$d / %2$d 项</string>
@@ -32,4 +32,34 @@
     <string name="invalid">未能保存，请检查任务内容。</string>
     <string name="engine_error">本机核心无法启动，请检查应用安装。</string>
     <string name="draft">请先保存或取消当前编辑</string>
+    <string name="upgrade">旧版数据仍在本机。请先核对并启用升级副本。</string>
+    <string name="review_upgrade">核对升级</string>
+    <string name="review_retired">核对旧请求</string>
+    <string name="retired">升级前有待确认的操作。请先核对旧回执。</string>
+    <string name="upgrade_choice">检查旧库并创建升级副本</string>
+    <string name="backup_choice">导出完整备份</string>
+    <string name="restore_choice">从备份恢复到新副本</string>
+    <string name="previous_choice">切回上一个工作区</string>
+    <string name="resume_choice">继续上次核对</string>
+    <string name="location">任务存在本应用私有目录。卸载后将被删除。备份是未加密的 tar 文件，包含工作历史与回执，请仅保存在可信位置。切换只影响这台设备，原库保留，不会合并。</string>
+    <string name="provider_missing">找不到可以打开文件的应用。</string>
+    <string name="transfer_failed">操作未确认。请刷新工作区。若选择了文件，请检查文件是否完整、位置可用且存储空间充足。不要删除原始数据。</string>
+    <string name="preview_missing">没有可继续的有效预览。若工作已变更，请重新核对。</string>
+    <string name="previous_missing">未找到可切回的工作区。请检查当前工作区。</string>
+    <string name="exported">已读回并验证文件，共 %1$d 项工作。\n\nSHA-256\n%2$s</string>
+    <string name="checked">核对数据</string>
+    <string name="review">当前工作区\n%1$s\n\n准备使用\n%2$s\n\n共 %3$d 项工作。请先确认来源。启用副本将切换本机工作区并保留原库，不会同步或合并。</string>
+    <string name="fingerprint">\n\n文件 SHA-256\n%1$s</string>
+    <string name="identity">%1$s\n世代 %2$s · 版本 %3$d</string>
+    <string name="activate">确认切换</string>
+    <string name="activated">已切换工作区</string>
+    <string name="wrong_workspace">原请求属于另一份工作区或回执不能核对。已保留请求，暂停写入。</string>
+    <string name="pending_found">旧库有这条请求编号的回执。请核对下方原请求和目前的任务，避免重复提交。</string>
+    <string name="pending_absent">旧库中未查到这条请求编号。请核对下方原请求和目前的任务，必要时手动补录。</string>
+    <string name="pending_close">已核对并保留原请求</string>
+    <string name="pending_detail">%1$s\n\n%2$s\n\n确认后会在本机保留旧请求记录，不会再次发送。</string>
+    <string name="pending_archive">查看已核对的旧请求</string>
+    <string name="pending_warning">请先核对上次操作。</string>
+    <string name="backup_warning">备份含工作内容和历史，未加密。具有文件读取权限的人也可以查看。请使用一个新的可信文件位置。</string>
+    <string name="choose_file">选择位置</string>
 </resources>
