@@ -130,6 +130,10 @@ fn open(root: &Path, initialize: bool) -> anyhow::Result<Resident> {
     // a new workspace. Only the first list may initialize an absent/empty root.
     let empty = initialize && (!root.try_exists()? || fs::read_dir(root)?.next().is_none());
     if empty {
+        anyhow::ensure!(
+            !handoff::has_selection_data(root)?,
+            "missing selected workspace"
+        );
         // A process kill during creation must not strand .mcb-init at the
         // live path. Build the empty store next to it and publish in one
         // rename. The app never accepts user writes in a staging directory.
@@ -199,16 +203,6 @@ fn run(root: &Path, request: &str) -> Result<String, Failure> {
         Failure::Unavailable
     };
 
-    if write.is_none()
-        && !root.try_exists().map_err(|_| unavailable)?
-        && !root
-            .with_added_extension("selected")
-            .try_exists()
-            .map_err(|_| unavailable)?
-        && handoff::legacy_exists(root).map_err(|_| unavailable)?
-    {
-        return Err(unavailable);
-    }
     let selected = transfer::selection(root)
         .and_then(|s| s.root(root))
         .map_err(|_| unavailable)?;

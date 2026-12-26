@@ -59,6 +59,13 @@ fn fresh_requires_no_history_or_stranded_selection() {
         assert_eq!(run(h, prepare())["ok"], false, "{name}");
         fs::remove_file(h.join(name)).unwrap();
     }
+    let root = h.join("workspace");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(h.join("workspace.copy-orphan")).unwrap();
+    let reply: Value = serde_json::from_str(&dispatch(&root, r#"{"op":"list"}"#)).unwrap();
+    assert_eq!(reply["ok"], false);
+    fs::remove_dir(&root).unwrap();
+    fs::remove_dir(h.join("workspace.copy-orphan")).unwrap();
     symlink(h.join("missing"), h.join("workspace")).unwrap();
     assert_eq!(run(h, prepare())["ok"], false);
     assert!(!h.join(".mcbtodo/vault").exists());
@@ -105,6 +112,11 @@ fn native_confirmation_binds_source_journal_and_staged_workspace() {
     assert_eq!(run(h, req)["ok"], false);
     assert!(!h.join(".mcbtodo/vault").exists());
     assert_eq!(list(&root), addition);
+    let refreshed = ok(h, json!({"op":"prepare","pending":change.to_string()}));
+    assert_ne!(refreshed["token"], view["token"]);
+    assert_eq!(refreshed["count"], 2);
+    assert_eq!(refreshed["pending"], change.to_string());
+    assert_eq!(refreshed["receipt"]["matched"], change["request_id"]);
 }
 
 #[test]
@@ -298,4 +310,112 @@ fn create_device_samples() {
             writeln!(file, r#"<?xml version="1.0" encoding="utf-8"?><map><string name="pending">{text}</string></map>"#).unwrap();
         }
     }
+}
+
+#[test]
+fn damaged_or_swapped_bundle_does_not_publish_or_replay() {
+    let source = tempfile::tempdir().unwrap();
+    let root = source.path().join("workspace");
+    let change = add(&list(&root), "sent");
+    let written = mobile(&root, change.clone());
+    let mut forged = change.clone();
+    forged["title"] = json!("different");
+    for pending in [forged.to_string(), "broken request".to_owned()] {
+        mobile(
+            &root,
+            json!({"op":"export_preview","pending":pending,"retired":null,"acknowledged":null}),
+        );
+        let scratch = tempfile::tempdir().unwrap();
+        let h = scratch.path();
+        let mut bytes = fs::read(root.with_added_extension("out.tar")).unwrap();
+        let path = h.join("workspace.in.tar");
+        let pos = bytes
+            .windows(7)
+            .position(|window| window == b"pending")
+            .unwrap();
+        bytes[pos] ^= 1;
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(run(h, import())["ok"], false);
+        assert!(!h.join(".mcbtodo/vault").exists());
+        fs::copy(root.with_added_extension("out.tar"), &path).unwrap();
+        let view = ok(h, import());
+        assert_eq!(view["receipt"], "unverified");
+        assert_eq!(view["pending"], pending);
+        let stage = h.join(".mcbtodo/android-handoff/candidate");
+        mobile(&stage, add(&list(&stage), "changed after review"));
+        assert_eq!(run(h, confirm(&view))["ok"], false);
+        assert!(!h.join(".mcbtodo/vault").exists());
+        assert_eq!(list(&root), written);
+    }
+    // Ordinary archives do not include pending decisions. Do not guess.
+    mobile(&root, json!({"op":"export","cursor":written["cursor"]}));
+    let dest = tempfile::tempdir().unwrap();
+    fs::copy(
+        root.with_added_extension("out.tar"),
+        dest.path().join("workspace.in.tar"),
+    )
+    .unwrap();
+    assert_eq!(run(dest.path(), import())["ok"], false);
+}
+
+#[test]
+fn no_publication_over_an_existing_destination_or_damaged_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path();
+    let root = h.join("workspace");
+    let old = mobile(&root, add(&list(&root), "旧库"));
+    let selected = root.with_added_extension("selected");
+    let nil = Id::nil();
+    fs::write(
+        &selected,
+        json!({"current":"Initial","history":[],"activated":nil}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(run(h, prepare())["ok"], false);
+    fs::remove_file(selected).unwrap();
+    let review = ok(h, prepare());
+    let dst = h.join(".mcbtodo/vault");
+    let other = mobile(&dst, add(&list(&dst), "正式库"));
+    assert_eq!(run(h, confirm(&review))["ok"], false);
+    assert_eq!(run(h, prepare())["ok"], false);
+    assert_eq!(list(&dst), other);
+    assert_eq!(list(&root), old);
+}
+
+#[test]
+#[ignore = "run only inside the isolated 8 MiB tmpfs described in the Android README"]
+fn no_space_during_review_leaves_the_original_retryable() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path();
+    let space = rustix::fs::statvfs(h).unwrap();
+    assert_eq!(space.f_blocks * space.f_frsize, 8 * 1024 * 1024);
+    let root = h.join("workspace");
+    let change = add(&list(&root), "故障恢复");
+    let original = mobile(&root, change.clone());
+    let req = json!({"op":"prepare","pending":change.to_string()});
+    let filler = tempfile::NamedTempFile::new_in(h).unwrap();
+    let error = filler
+        .as_file()
+        .write_all(&vec![0; 8 * 1024 * 1024])
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+    assert_eq!(run(h, req.clone())["ok"], false);
+    assert!(!h.join(".mcbtodo/vault").exists());
+    drop(filler);
+    let view = ok(h, req);
+    assert_eq!(view["receipt"]["matched"], change["request_id"]);
+    let mut request = confirm(&view);
+    request["pending"] = json!(change.to_string());
+    let filler = tempfile::NamedTempFile::new_in(h).unwrap();
+    let error = filler
+        .as_file()
+        .write_all(&vec![0; 8 * 1024 * 1024])
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+    assert_eq!(run(h, request.clone())["ok"], false);
+    assert!(!h.join(".mcbtodo/vault").exists());
+    drop(filler);
+    assert_eq!(ok(h, request)["status"], "ready");
+    assert_eq!(list(&root), original);
 }

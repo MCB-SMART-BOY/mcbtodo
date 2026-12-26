@@ -3,6 +3,10 @@ package io.github.mcbsmartboy.mcbtodo;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import android.content.Context;
+import android.content.SharedPreferences;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -12,6 +16,8 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 /** Run through the packaged JNI bridge without touching the Activity's own board. */
@@ -35,6 +41,76 @@ public final class TransferTest {
         JSONObject request = new JSONObject().put("op", "activate").put("token", preview.getString("token"));
         ok(root, request.toString());
         ok(root, request.toString());
+    }
+
+    @Test public void damagedPreferencesMustNotLookLikeFirstLaunch() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File data = Files.createTempDirectory(context.getCacheDir().toPath(), "prefs").toFile();
+        File dir = new File(data, "shared_prefs");
+        assertTrue(dir.mkdir());
+        File xml = new File(dir, "decisions.xml");
+        SharedPreferences empty = context.getSharedPreferences(data.getName(), Context.MODE_PRIVATE);
+        Decisions.verify(data, empty);
+        Files.write(xml.toPath(), "<map/>\n".getBytes(StandardCharsets.UTF_8));
+        Decisions.verify(data, empty);
+        for (String damaged : new String[]{"", "<map>", "<map><string name=\"pending\">原请求</string></map>",
+                "<map/>broken", "<map/><map/>"}) {
+            Files.write(xml.toPath(), damaged.getBytes(StandardCharsets.UTF_8));
+            try {
+                Decisions.verify(data, empty);
+                fail("unexpectedly accepted a damaged or mismatched journal");
+            } catch (IOException expected) {
+                assertTrue(xml.isFile());
+            }
+        }
+        assertTrue(xml.renameTo(new File(dir, "decisions.xml.bak")));
+        try {
+            Decisions.verify(data, empty);
+            fail("unresolved preference backup was ignored");
+        } catch (IOException expected) {
+            assertFalse(xml.exists());
+        }
+    }
+
+    @Test public void staleReviewAndDamagedRequestRemainRecoverable() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File dir = Files.createTempDirectory(context.getCacheDir().toPath(), "review").toFile();
+        File root = new File(dir, "workspace");
+        String path = root.getPath();
+        SharedPreferences journal = context.getSharedPreferences(dir.getName(), Context.MODE_PRIVATE);
+        String cursor = command(path, "list").getString("cursor");
+        String pending = Workspace.change("add", cursor, null, "唯一一次");
+        assertTrue(journal.edit().putString("pending", pending).commit());
+        assertFalse(Decisions.lookup(root, journal, pending));
+        assertEquals(cursor, command(path, "list").getString("cursor"));
+        String current = ok(path, pending).getString("cursor");
+        try {
+            Decisions.archive(root, journal, pending, false);
+            fail("stale review archived a newly committed request");
+        } catch (IOException expected) {
+            assertEquals(pending, journal.getString("pending", null));
+        }
+        assertTrue(Decisions.lookup(root, journal, pending));
+        String mismatch = new JSONObject(pending).put("title", "另一个请求").toString();
+        assertTrue(journal.edit().putString("pending", mismatch).commit());
+        for (String change : new String[]{pending, mismatch}) {
+            try {
+                Decisions.archive(root, journal, change, true);
+                fail("stale journal or mismatched intent was acknowledged");
+            } catch (IOException expected) {
+                assertEquals(mismatch, journal.getString("pending", null));
+            }
+        }
+        String damaged = "{原文未写完\n🔎";
+        assertTrue(journal.edit().putString("pending", damaged).putString("retired", pending).commit());
+        JSONObject handoff = Decisions.exportPreview(journal);
+        assertEquals(damaged, handoff.getString("pending"));
+        assertEquals(pending, handoff.getString("retired"));
+        assertTrue(handoff.has("acknowledged") && handoff.isNull("acknowledged"));
+        assertEquals(1, ok(path, handoff.toString()).getInt("count"));
+        assertTrue(new File(dir, "workspace.out.tar").length() > 0);
+        assertEquals(damaged, journal.getString("pending", null));
+        assertEquals(current, command(path, "list").getString("cursor"));
     }
 
     @Test public void restoreRequiresExplicitChoiceAndRetainsOriginal() throws Exception {

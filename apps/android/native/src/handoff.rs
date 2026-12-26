@@ -242,7 +242,8 @@ struct Record {
 
 fn confirmation(root: &Path) -> Result<String> {
     let seal = root.join(".mcb/confirmed");
-    ensure!(seal.symlink_metadata()?.is_file(), "missing confirmation");
+    let meta = seal.symlink_metadata()?;
+    ensure!(meta.is_file() && meta.len() <= 8192, "invalid confirmation");
     Ok(digest(&fs::read(seal)?))
 }
 
@@ -278,6 +279,13 @@ impl Record {
             "pending":self.source.decisions.pending, "receipt":self.receipt,
             "selection":self.source.selection})
     }
+}
+
+#[derive(PartialEq, Eq)]
+enum Stage {
+    Native,
+    Refresh,
+    Import,
 }
 
 struct Install {
@@ -341,10 +349,10 @@ impl Install {
         Ok(record)
     }
 
-    fn stage(&self, pending: Option<String>, import: bool) -> Result<Value> {
+    fn stage(&self, pending: Option<String>, mode: Stage) -> Result<Value> {
         let temp = tempfile::tempdir_in(&self.data)?;
         let staged = temp.path().join("candidate");
-        let (source, sha256, source_seal) = if import {
+        let (source, sha256, source_seal) = if mode == Stage::Import {
             let (sha, note, snapshot) = archive::restore(&self.input, &staged, true)?;
             let envelope: Envelope = serde_json::from_slice(&note.context("missing handoff")?)?;
             (envelope.verified(&snapshot)?, Some(sha), None)
@@ -387,8 +395,15 @@ impl Install {
         drop(db);
         write_record(&temp.path().join(JOURNAL), &record)?;
         // Never expose half of an import: publish the record with its copy.
-        publish(temp.path(), &self.review)?;
-        let _ = temp.keep();
+        if mode == Stage::Refresh {
+            // Exchange only our own superseded, unapproved same-package copy.
+            // On a crash either complete review is usable, never half of each.
+            renameat_with(CWD, temp.path(), CWD, &self.review, RenameFlags::EXCHANGE)?;
+            File::open(&self.data)?.sync_all()?;
+        } else {
+            publish(temp.path(), &self.review)?;
+            let _ = temp.keep();
+        }
         Ok(record.view())
     }
 
@@ -442,10 +457,13 @@ impl Install {
             } else {
                 Workspace::open(&root)?.head().clone()
             };
-            ensure!(
-                current == source.cursor && record.source_seal == Some(confirmation(&root)?),
-                "source changed"
-            );
+            if current != source.cursor || record.source_seal != Some(confirmation(&root)?) {
+                ensure!(
+                    token.is_none() && !record.approved && current.root == source.cursor.root,
+                    "source changed"
+                );
+                return self.stage(pending, Stage::Refresh);
+            }
         }
         let db = Workspace::open(&staged)?;
         ensure!(
@@ -485,10 +503,19 @@ impl Install {
     }
 
     fn run(&self, operation: Operation) -> Result<Value> {
-        let lock = open_private_file(&self.data.join("android-handoff.lock"))?;
+        let lock = open_private_file(&self.data.join("state/android-open.lock"))?;
         lock.lock()?;
         match operation {
-            Operation::Review {} => Ok(self.record()?.view()),
+            Operation::Review {} => {
+                let record = self.record()?;
+                ensure!(
+                    !record.approved
+                        || (self.vault.symlink_metadata()?.is_dir()
+                            && workspace_id(&self.vault)? == record.target.root),
+                    "publication incomplete"
+                );
+                Ok(record.view())
+            }
             Operation::Cancel { token } => self.cancel(token),
             Operation::ExportLab {} => export(
                 &self.vault,
@@ -518,7 +545,7 @@ impl Install {
                         && !legacy_exists(&self.base)?,
                     "workspace already exists"
                 );
-                self.stage(None, true)
+                self.stage(None, Stage::Import)
             }
             Operation::Prepare {
                 pending,
@@ -530,7 +557,7 @@ impl Install {
                 }
                 if legacy_exists(&self.base)? {
                     ensure!(!exists(&self.vault)?, "ambiguous workspaces");
-                    return self.stage(pending, false);
+                    return self.stage(pending, Stage::Native);
                 }
                 ensure!(
                     !has_history && pending.is_none(),
@@ -545,7 +572,7 @@ impl Install {
                     return Ok(status("ready"));
                 }
                 if exists(&self.input)? {
-                    return self.stage(None, true);
+                    return self.stage(None, Stage::Import);
                 }
                 Ok(status("fresh"))
             }
@@ -553,9 +580,12 @@ impl Install {
     }
 }
 
-pub(super) fn legacy_exists(base: &Path) -> Result<bool> {
-    if exists(base)?
-        || exists(&base.with_added_extension("selected"))?
+fn legacy_exists(base: &Path) -> Result<bool> {
+    Ok(exists(base)? || has_selection_data(base)?)
+}
+
+pub(super) fn has_selection_data(base: &Path) -> Result<bool> {
+    if exists(&base.with_added_extension("selected"))?
         || exists(&base.with_added_extension("preview"))?
     {
         return Ok(true);

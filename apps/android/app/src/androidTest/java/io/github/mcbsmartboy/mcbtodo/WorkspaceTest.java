@@ -1,14 +1,17 @@
 package io.github.mcbsmartboy.mcbtodo;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ListView;
@@ -91,6 +94,28 @@ public final class WorkspaceTest {
         click(R.id.submit);
     }
 
+    private void answerReview(int status, int button, String pending) {
+        String text = context.getString(status);
+        String answer = context.getString(button);
+        long limit = SystemClock.uptimeMillis() + 15000;
+        do {
+            AccessibilityNodeInfo window = device.getUiAutomation().getRootInActiveWindow();
+            if (window != null && context.getPackageName().contentEquals(window.getPackageName())
+                    && !window.findAccessibilityNodeInfosByText(text).isEmpty()) {
+                for (AccessibilityNodeInfo option : window.findAccessibilityNodeInfosByText(answer)) {
+                    if (!option.isClickable() || !option.isEnabled()) continue;
+                    assertEquals(pending, context.getSharedPreferences("decisions", Context.MODE_PRIVATE)
+                            .getString("pending", null));
+                    assertTrue(option.performAction(AccessibilityNodeInfo.ACTION_CLICK));
+                    device.waitForIdleSync();
+                    return;
+                }
+            }
+            SystemClock.sleep(50);
+        } while (SystemClock.uptimeMillis() < limit);
+        fail("receipt review missing");
+    }
+
     private void expect(String title, boolean done) throws Exception {
         await("expected task state", () -> {
             ListView list = activity.findViewById(R.id.tasks);
@@ -144,16 +169,43 @@ public final class WorkspaceTest {
         // first Activity removed its pending request from private storage.
         JSONObject current = new JSONObject(NativeBridge.dispatch(root.getPath(), "{\"op\":\"list\"}"));
         String change = Workspace.change("add", current.getString("cursor"), null, "整理车票");
-        assertTrue(context.getSharedPreferences("decisions", Context.MODE_PRIVATE).edit()
-                .putString("pending", change).commit());
+        SharedPreferences journal = context.getSharedPreferences("decisions", Context.MODE_PRIVATE);
+        assertTrue(journal.edit().putString("pending", change).commit());
         assertTrue(new JSONObject(NativeBridge.dispatch(root.getPath(), change)).getBoolean("ok"));
         start();
         await("request confirmation", () -> activity.findViewById(R.id.retry).isShown()
                 && !activity.findViewById(R.id.submit).isEnabled());
         click(R.id.retry);
+        answerReview(R.string.pending_found, R.string.pending_close, change);
         await("known receipt", () -> activity.findViewById(R.id.submit).isEnabled()
                 && !activity.findViewById(R.id.notice).isShown());
+        assertFalse(journal.contains("pending"));
+        assertEquals(change, journal.getString("retired", null));
+        assertEquals(Workspace.requestId(change), journal.getString("acknowledged", null));
         JSONObject after = new JSONObject(NativeBridge.dispatch(root.getPath(), "{\"op\":\"list\"}"));
         assertEquals(2, after.getJSONArray("items").length());
+        finish();
+
+        // A crash before submission leaves a perfectly valid request whose
+        // cursor is still current. Looking it up must never create that task.
+        String missing = Workspace.change("add", after.getString("cursor"), null, "不能重发");
+        assertTrue(journal.edit().putString("pending", missing).commit());
+        start();
+        await("unsubmitted request", () -> activity.findViewById(R.id.retry).isShown());
+        click(R.id.retry);
+        answerReview(R.string.pending_absent, android.R.string.cancel, missing);
+        assertEquals(missing, journal.getString("pending", null));
+        finish();
+        start();
+        await("still pending", () -> activity.findViewById(R.id.retry).isShown());
+        click(R.id.retry);
+        answerReview(R.string.pending_absent, R.string.pending_close, missing);
+        await("explicitly archived", () -> activity.findViewById(R.id.submit).isEnabled());
+        assertFalse(journal.contains("pending"));
+        assertEquals(change + "\n\n" + missing, journal.getString("retired", null));
+        assertEquals(Workspace.requestId(change), journal.getString("acknowledged", null));
+        JSONObject unchanged = new JSONObject(NativeBridge.dispatch(root.getPath(), "{\"op\":\"list\"}"));
+        assertEquals(after.getString("cursor"), unchanged.getString("cursor"));
+        assertEquals(2, unchanged.getJSONArray("items").length());
     }
 }

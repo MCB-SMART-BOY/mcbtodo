@@ -69,16 +69,15 @@ public final class MainActivity extends Activity {
             save();
             return true;
         });
-        findViewById(R.id.refresh).setOnClickListener(view -> run(null, false));
+        findViewById(R.id.refresh).setOnClickListener(view -> run(null));
         findViewById(R.id.cancel).setOnClickListener(view -> reset());
         submit.setOnClickListener(view -> save());
         retry.setOnClickListener(view -> {
             if (board.upgrade) data.menu();
-            else if (board.retired != null) data.review();
-            else if (board.wrongWorkspace) run(null, false);
-            else run(board.pending, board.pending != null);
+            else if (board.pending != null) data.review();
+            else run(null);
         });
-        run(null, false);
+        run(null);
     }
 
     @Override protected void onResume() {
@@ -161,7 +160,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, R.string.draft, Toast.LENGTH_SHORT).show();
             return;
         }
-        run(Workspace.change(item.done ? "reopen" : "complete", board.cursor, item.id, null), false);
+        run(Workspace.change(item.done ? "reopen" : "complete", board.cursor, item.id, null));
     }
 
     private void save() {
@@ -173,18 +172,18 @@ public final class MainActivity extends Activity {
         }
         String change = Workspace.change(editing == null ? "add" : "edit", board.cursor, editing, value);
         draftId = Workspace.requestId(change);
-        run(change, false);
+        run(change);
     }
 
-    private void run(String change, boolean replay) {
+    private void run(String change) {
         if (busy) return;
         busy = true;
         controls();
-        workspace.run(change, replay, state -> {
+        workspace.run(change, state -> {
             if (isFinishing() || isDestroyed()) return;
             busy = transferring;
             board = state;
-            if (draftId != null && draftId.equals(state.acknowledged)) {
+            if (state.pending == null && draftId != null && draftId.equals(state.acknowledged)) {
                 if (editing == null && filters.getCheckedRadioButtonId() == R.id.completed) {
                     filters.check(R.id.all);
                 }
@@ -210,9 +209,9 @@ public final class MainActivity extends Activity {
 
     boolean dataReady() {
         if (busy) return false;
-        // An unresolved old request can still have a saved draft. These two
-        // recovery operations preserve it while normal editing is disabled.
-        if (board.upgrade || board.retired != null) return true;
+        // Recovery (including preview export) must stay accessible even
+        // when an unresolved operation has left a disabled draft.
+        if (!board.writable()) return true;
         if (editing != null || title.length() != 0) {
             Toast.makeText(this, R.string.draft, Toast.LENGTH_SHORT).show();
             return false;
@@ -224,7 +223,7 @@ public final class MainActivity extends Activity {
         transferring = active;
         busy = active;
         if (active) controls();
-        else run(null, false);
+        else run(null);
     }
 
     private void controls() {
@@ -243,8 +242,7 @@ public final class MainActivity extends Activity {
             visible(R.id.retry, !board.writable());
             retry.setEnabled(!busy);
             retry.setText(board.upgrade ? R.string.review_upgrade
-                    : board.retired != null ? R.string.review_retired
-                    : board.pending == null || board.wrongWorkspace ? R.string.retry : R.string.check_result);
+                    : board.pending == null ? R.string.retry : R.string.check_result);
         }
     }
 

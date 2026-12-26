@@ -10,6 +10,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -50,8 +51,6 @@ final class Workspace {
         String acknowledged;
         int error;
         boolean upgrade;
-        Boolean retired;
-        boolean wrongWorkspace;
         String archived;
 
         boolean writable() {
@@ -89,19 +88,12 @@ final class Workspace {
         }
     }
 
-    private static boolean sameEpoch(String change, String cursor) throws JSONException {
-        JSONObject before = new JSONObject(new JSONObject(change).getString("cursor"));
-        JSONObject now = new JSONObject(cursor);
-        return before.getString("root").equals(now.getString("root"))
-                && before.getString("epoch").equals(now.getString("epoch"));
-    }
-
-    void run(String change, boolean replay, Consumer<State> receive) {
+    void run(String change, Consumer<State> receive) {
         IO.execute(() -> {
             State state = new State();
             try {
-                execute(state, change, replay);
-            } catch (JSONException | RuntimeException e) {
+                execute(state, change);
+            } catch (IOException | JSONException | RuntimeException e) {
                 state.items.clear();
                 state.cursor = null;
                 state.error = state.pending == null ? R.string.read_error : R.string.unknown;
@@ -112,22 +104,26 @@ final class Workspace {
         });
     }
 
-    private void execute(State state, String change, boolean replay) throws JSONException {
+    private void execute(State state, String change) throws IOException, JSONException {
         SharedPreferences journal = context.getSharedPreferences("decisions", Context.MODE_PRIVATE);
+        Decisions.verify(context.getDataDir(), journal);
         state.pending = journal.getString(PENDING, null);
         state.archived = journal.getString("retired", null);
         state.acknowledged = journal.getString(ACK, null);
-        String root = new File(context.getFilesDir(), "workspace").getAbsolutePath();
-
-        // On restart, show the board but never silently replay a pending change.
-        // A stale retry button must not submit a different request.
-        if (replay && change != null && change.equals(state.pending)) {
-            JSONObject current = new JSONObject(NativeBridge.dispatch(root, "{\"op\":\"list\"}"));
-            if (!current.getBoolean("ok") || !sameEpoch(change, current.getString("cursor"))) {
-                change = null; // Keep the journal if the selected root changed.
-            }
+        File workspace = new File(context.getFilesDir(), "workspace");
+        // A journal surviving a missing root is recovery evidence. A first
+        // list would otherwise initialize an empty replacement at this path.
+        if ((state.pending != null || state.archived != null || state.acknowledged != null)
+                && !new File(context.getFilesDir(), "workspace.selected").isFile()
+                && !new File(workspace, ".mcb").isDirectory()) {
+            state.error = R.string.missing_workspace;
+            return;
         }
-        if (change != null && (replay ? change.equals(state.pending) : state.pending == null)) {
+        String root = workspace.getAbsolutePath();
+
+        // Recovery is always a receipt lookup in LocalData. Only a new user
+        // action with no outstanding request can enter the submission path.
+        if (change != null && state.pending == null) {
             if (!journal.edit().putString(PENDING, change).commit()) {
                 state.error = R.string.write_error;
                 return;
@@ -140,6 +136,9 @@ final class Workspace {
                 SharedPreferences.Editor edit = journal.edit().remove(PENDING);
                 if (saved) edit.putString(ACK, requestId(change));
                 if (!edit.commit()) {
+                    // A failed commit can already have removed the request
+                    // from the in-process map. Restore it before any refresh.
+                    journal.edit().putString(PENDING, change).putString(ACK, state.acknowledged).commit();
                     state.error = R.string.unknown;
                     return;
                 }
@@ -156,19 +155,6 @@ final class Workspace {
         JSONObject board = new JSONObject(NativeBridge.dispatch(root, "{\"op\":\"list\"}"));
         if (board.getBoolean("ok")) {
             state.accept(board);
-            if (state.pending != null) {
-                if (!sameEpoch(state.pending, state.cursor)) {
-                    JSONObject check = new JSONObject().put("op", "pending").put("change", state.pending);
-                    JSONObject answer = new JSONObject(NativeBridge.dispatch(root, check.toString()));
-                    if (answer.getBoolean("ok")) {
-                        state.retired = answer.getBoolean("receipt");
-                        state.error = R.string.retired;
-                    } else {
-                        state.wrongWorkspace = true;
-                        state.error = R.string.wrong_workspace;
-                    }
-                }
-            }
         } else if (board.optString("code").equals("upgrade")) {
             state.upgrade = true;
             state.error = R.string.upgrade;
