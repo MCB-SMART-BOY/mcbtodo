@@ -211,6 +211,8 @@ fn process_bounds_cover_both_output_and_waiting_for_exit() -> Result<()> {
         .into(),
         timeout_ms: Some(3_000),
         model: None,
+        env: vec![],
+        tools: false,
         endpoint: None,
     };
     let oversized = agent
@@ -287,4 +289,34 @@ fn malformed_or_incomplete_reports_cannot_authorize_a_draft() {
         )
         .is_err()
     );
+}
+
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
+#[test]
+fn interactive_terminals_are_never_chat_or_job_recipients() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let (mut desk, config) = configured_desk(&home)?;
+    fs::write(
+        &config,
+        "[agents.console]\nprogram='/usr/bin/cat'\nprotocol='tui'\n[agents.edit]\nprogram='/usr/bin/cat'\nprotocol='cli'\n[agents.peer]\nprogram='/usr/bin/cat'\nprotocol='acp'",
+    )?;
+    let programs = desk.agent_programs()?;
+    for (name, mode) in [("console", "tui"), ("edit", "cli"), ("peer", "acp")] {
+        assert!(
+            programs
+                .iter()
+                .any(|p| p.name == name && p.protocol == mode)
+        );
+        assert_eq!(
+            desk.agent_choices().iter().any(|n| n == name),
+            mode != "tui"
+        );
+    }
+    desk.send("/agent edit")?;
+    assert!(desk.send("/agent console").is_err());
+    assert_eq!(desk.agent_name(), "edit");
+    assert!(desk.send("/agent peer --existing").is_err());
+    desk.send("/agent peer")?;
+    assert!(!desk.agent_access().tools);
+    Ok(())
 }

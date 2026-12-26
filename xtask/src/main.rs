@@ -247,6 +247,14 @@ enum Scenario {
     Cluster,
     /// Scoped User sessions, delegation, provider changes, revocation and restart.
     Shell,
+    /// Exercise the offline agent_acp and local_brief examples over ACP, stdin and a terminal.
+    #[cfg(target_os = "linux")]
+    Agents {
+        #[arg(long)]
+        acp: PathBuf,
+        #[arg(long)]
+        brief: PathBuf,
+    },
     /// Drive installed Codex and OpenCode against local deterministic model responses.
     Native,
     /// SQLite root, two civil days, retry after a killed daemon, replay and undo.
@@ -385,6 +393,7 @@ fn main() -> Result<()> {
                 Scenario::Resident => journeys::resident(&bin),
                 Scenario::Sdk => journeys::sdk(root, &bin),
                 Scenario::Shell => journeys::shell::run(&bin),
+                Scenario::Agents { acp, brief } => journeys::native::agents::run(&bin, &acp, &brief),
                 Scenario::Native => journeys::native::run(&bin),
                 Scenario::Daily => journeys::daily(&bin),
                 Scenario::Tui => journeys::tui(&bin),

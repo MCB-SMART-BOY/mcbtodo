@@ -2,7 +2,7 @@
 //! principal, then use only the operation the consumer needs. Discovery
 //! never replaces authorisation on the actual request.
 //!
-//! A selected resource borrows its provider. It carries no transferable
+//! A selected resource retains its original provider. It carries no transferable
 //! authority and cannot be reopened by passing a provider-local ID elsewhere.
 //!
 //! A consumer using only the catalog and an explicitly selected resource
@@ -13,7 +13,7 @@
 //!
 //! fn choose_text(
 //!     source: &dyn Vault,
-//!     choose: impl FnOnce(&ResourcePage<'_>) -> Option<usize>,
+//!     choose: impl FnOnce(&ResourcePage) -> Option<usize>,
 //! ) -> anyhow::Result<Option<String>> {
 //!     let operations = source.operations()?;
 //!     let page = operations.catalog.require()?.resources(Page::default())?;
@@ -32,7 +32,21 @@ use mcbtodo_domain::Id;
 
 #[cfg(all(target_os = "linux", feature = "msgvault"))]
 pub mod msgvault;
+#[cfg(all(target_os = "linux", feature = "vault-service"))]
+mod service;
+#[cfg(all(target_os = "linux", feature = "vault-service"))]
+pub use service::Service;
+#[cfg(all(target_os = "linux", feature = "vault-service"))]
+mod sources;
+pub use mcbtodo_protocol::vault::Identity as VaultIdentity;
+use mcbtodo_protocol::vault::{Intent, Rights};
+#[cfg(all(target_os = "linux", feature = "vault-service"))]
+pub use sources::Source;
+mod citation;
 mod native;
+pub use citation::{Address, Resolution};
+pub use mcbtodo_domain::workspace::{Binding, TargetKind};
+use std::sync::Arc;
 
 /// Absence of an implementation differs from an insufficient current grant.
 /// A failed discovery returns an error instead of guessing either state.
@@ -60,7 +74,10 @@ impl<T> Ability<T> {
     }
 }
 
-pub trait Vault {
+pub trait Vault: Send + Sync {
+    fn identity(&self) -> Result<VaultIdentity>;
+    /// Re-authorize a saved endpoint. Never infer deletion from absence.
+    fn resolve(&self, address: &Address) -> Result<Resolution>;
     fn operations(&self) -> Result<Operations<'_>>;
 }
 
@@ -93,7 +110,7 @@ pub trait Reconcile {
 }
 
 pub trait Catalog {
-    fn resources(&self, page: Page) -> Result<ResourcePage<'_>>;
+    fn resources(&self, page: Page) -> Result<ResourcePage>;
 }
 
 /// A window into one query. Offsets do not certify a common snapshot.
@@ -146,9 +163,9 @@ pub enum Position {
     },
 }
 
-pub struct ResourcePage<'a> {
+pub struct ResourcePage {
     pub position: Position,
-    pub resources: Vec<Resource<'a>>,
+    pub resources: Vec<Resource>,
     pub next: Option<Page>,
     /// Known omissions beyond pagination, e.g. the scope's notes budget.
     /// Zero does not establish completeness of a live result.
@@ -172,25 +189,36 @@ pub enum Selection {
     },
 }
 
-pub struct Resource<'a> {
-    selection: Selection,
+type ResourceReader = dyn Fn(Intent) -> Result<(String, Option<String>)> + Send + Sync;
+#[derive(Clone)]
+pub struct Resource {
+    selection: Arc<Selection>,
     pub label: String,
     pub media: String,
-    reader: Box<dyn Fn() -> Result<String> + 'a>,
+    reader: Arc<ResourceReader>,
+    rights: Rights,
+    pub(crate) address: Option<Address>,
 }
 
-impl<'a> Resource<'a> {
+impl Resource {
     pub fn new(
         selection: Selection,
         label: String,
         media: String,
-        reader: impl Fn() -> Result<String> + 'a,
+        reader: impl Fn() -> Result<String> + Send + Sync + 'static,
     ) -> Self {
         Self {
-            selection,
+            selection: Arc::new(selection),
             label,
             media,
-            reader: Box::new(reader),
+            reader: Arc::new(move |_| Ok((reader()?, None))),
+            rights: Rights {
+                catalog: true,
+                text: true,
+                cite: true,
+                agent: true,
+            },
+            address: None,
         }
     }
     pub fn selection(&self) -> &Selection {
@@ -198,6 +226,17 @@ impl<'a> Resource<'a> {
     }
     /// Untrusted input. This call authorises no subsequent model request.
     pub fn read_text(&self) -> Result<String> {
-        (self.reader)()
+        (self.reader)(Intent::Read).map(|v| v.0)
+    }
+    pub fn can_pin(&self) -> bool {
+        self.rights.allows(Intent::Cite)
+            && (self.address.is_some() || matches!(self.selection(), Selection::Revision { .. }))
+    }
+    pub fn can_ask(&self) -> bool {
+        self.rights.allows(Intent::Agent)
+    }
+    #[cfg(feature = "native-agent")]
+    pub(crate) fn read_for_agent(&self) -> Result<String> {
+        (self.reader)(Intent::Agent).map(|v| v.0)
     }
 }

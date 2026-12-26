@@ -304,6 +304,132 @@ fn single_items(ws: &Workspace) -> Result<()> {
     t.quit()
 }
 
+fn workstation(ws: &Workspace) -> Result<()> {
+    ws.cli(&["workspace", "init", "校园影展"])?;
+    let _daemon = ws.start()?;
+    let test = ws.cli(&["add", "联调", "--ids"])?;
+    let review = ws.cli(&["add", "校字幕", "--ids"])?;
+    let (test, review) = (test.trim(), review.trim());
+    ws.cli(&["schedule", test, "2026-12-18T23:30", "2026-12-19T00:30"])?;
+    ws.cli(&["due", test, mcp::DATE])?;
+    ws.cli(&["add", "送审", "--after", test, "--after", review])?;
+    let before = ws.cli(&["workspace", "head"])?;
+    let mut week = open(ws, &["--week", "--date", "2026-12-26"], 148, 34)?;
+    week.step("", "周六 26")?;
+    week.step("/联调\r", "1/1  / 联调")?;
+    week.step("\x1b[17~", "周历 2026-12-18")?;
+    week.step("\x0f", "1/1  / 联调")?;
+    week.step("", "工作项 2026-12-26")?;
+    week.quit()?;
+    let mut t = open(ws, &["--date", mcp::DATE], 148, 34)?;
+    t.step("", "今日工作台")?;
+    // Wait for page-specific content. A label in the rail alone would let
+    // this test pass even when the binding did not change the active page.
+    let week = t.step("\x1b[17~", "周六 19")?;
+    ensure!(
+        week.contains("联调") && week.contains("截止"),
+        "missing overnight work"
+    );
+    t.step("\x1b[18~", "›19!")?;
+    t.step("\x1b[19~", "排期 / 截止")?;
+    t.step("/送审\r", "1/1  / 送审")?;
+    let graph = t.step("\x1b[20~", "前置 1/2")?;
+    ensure!(
+        ["联调", "校字幕", "送审"]
+            .into_iter()
+            .all(|title| graph.contains(title)),
+        "graph dropped the scheduled or unscheduled prerequisite"
+    );
+    t.step("V", "依赖分层 · 3 项")?;
+    t.step("i", "关系清单 · 3 项")?;
+    t.step("i", "前置 1/2")?;
+    t.step("\x0f", "1/1  / 送审")?;
+    ensure!(
+        ws.cli(&["workspace", "head"])? == before,
+        "navigation wrote to the workspace"
+    );
+    t.step("/联调\r", "1/1  / 联调")?;
+    t.step("x", "已完成")?;
+    let item = &ws.json(&["show", test])?["rows"][0]["item"];
+    ensure!(
+        item["status"] == "completed"
+            && item["block"]["start"] == "2026-12-18T23:30:00Z"
+            && item["block"]["end"] == "2026-12-19T00:30:00Z"
+            && ws.cli(&["why", "送审", "--ids"])?.trim() == review,
+        "completion changed the interval or unblocked the wrong work"
+    );
+    t.step("\x1b[17~", "周六 19")?;
+    t.step("\t", "✓联调")?;
+    t.step("B", "待整理  0")?;
+    t.step("a邀请嘉宾\r", "已收进收件箱")?;
+    let captured = ws.cli(&["inbox", "--ids"])?;
+    ensure!(captured.lines().count() == 1, "wrong inbox after capture");
+    t.step("f", "转为工作 · 邀请嘉宾")?;
+    ensure!(
+        ws.cli(&["inbox", "--ids"])? == captured,
+        "filed before confirmation"
+    );
+    t.step("\r", "已转为工作")?;
+    ensure!(
+        ws.cli(&["inbox", "--ids"])?.is_empty()
+            && ws.cli(&["show", "邀请嘉宾", "--ids"])? == captured,
+        "filing did not preserve the captured work ID"
+    );
+    t.step("J", "按 e 开始书写")?;
+    t.step("e场地已确认", "Ctrl+S 保存")?;
+    t.step("\x13", "已保存。")?;
+    let inventory = shell::cli(ws, &["workspace", "show"])?;
+    let resources = list(&inventory["resources"])?;
+    ensure!(resources.len() == 1, "journal did not create one document");
+    let id = text(&resources[0]["id"])?;
+    ensure!(ws.cli(&["workspace", "resource", "read", id])? == "场地已确认");
+    t.step("L", "1 文档 1")?;
+    t.step("\r", "文档 1/1")?;
+    t.step("", "场地已确认")?;
+    t.step("0", "今日工作台")?;
+    t.quit()
+}
+
+fn selection_and_windows(ws: &Workspace) -> Result<()> {
+    ws.cli(&["workspace", "init", "批量安排"])?;
+    let _daemon = ws.start()?;
+    ws.cli(&["add", "试映"])?;
+    ws.cli(&["add", "撤场"])?;
+    let mut t = open(ws, &["--date", mcp::DATE], 148, 34)?;
+    t.step("", "今日工作台")?;
+    t.step("\x0e", "窗口 2/2")?;
+    t.step("\x1b[19~", "排期 / 截止")?;
+    t.step("\x17", "今日工作台 2026-12-19")?;
+    t.step("\x1bOQ", "本机库主")?;
+    t.step("n灯光\r", "不会自动获得任何项目权限")?;
+    t.step("y", "已创建账号")?;
+    t.step("\x1b", "今日工作台 2026-12-19")?;
+    t.step("\x0b试映", "› 工作")?;
+    t.step("\x1b", "今日工作台 2026-12-19")?;
+    t.step("\x1b[19~", "排期 / 截止")?;
+    t.step("%", "已选 2 项")?;
+    t.step("\r09:00 09:30", "10:00")?;
+    let before = ws.json(&["show", "试映"])?["rows"][0]["item"].clone();
+    t.step("\r", "共享计划 · 草稿 2/2")?;
+    ensure!(
+        ws.json(&["show", "试映"])?["rows"][0]["item"] == before,
+        "draft modified the live schedule"
+    );
+    t.step("\r", "y 确认提交")?;
+    t.step("y", "共享计划 · 已提交")?;
+    let mut starts = Vec::new();
+    for title in ["试映", "撤场"] {
+        let work = ws.json(&["show", title])?;
+        starts.push(text(&work["rows"][0]["item"]["block"]["start"])?.to_owned());
+    }
+    starts.sort();
+    ensure!(
+        starts == ["2026-12-19T09:00:00Z", "2026-12-19T09:30:00Z"],
+        "unexpected batch slots {starts:?}"
+    );
+    t.quit()
+}
+
 fn scoped_chat(ws: &Workspace) -> Result<()> {
     use serde_json::json;
 
@@ -400,17 +526,98 @@ pub(crate) fn first_tui(bin_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn chooser_and_materials(ws: &Workspace) -> Result<()> {
+    let root = ws.paths.home_dir().join("studio");
+    let backup = ws.paths.home_dir().join("backup");
+    let selection = ws.paths.state_dir().join("workspace.json");
+    let mut t = open(
+        ws,
+        &[
+            "--choose",
+            "--vault",
+            root.to_str().unwrap(),
+            "--timezone",
+            "UTC",
+        ],
+        132,
+        26,
+    )?;
+    t.step("", "创建「我的工作」")?;
+    ensure!(!root.exists() && !selection.exists());
+    t.step("\r", "今日工作台")?;
+    t.step("a核对排片\r", "未排期")?;
+    t.step("O", "另开工作区")?;
+    t.step(&format!("{}\r", root.display()), "仅在新窗口打开")?;
+    t.step("\r", "窗口 2/2")?;
+    t.step("\x17", "核对排片")?;
+    t.step("c", "当前工作 · 核对排片")?;
+    t.step("@", "0 项材料")?;
+    t.step(" ", "1 项材料")?;
+    t.step("\r", "Ctrl+X 移除全部")?;
+    t.step("这是本机记录\x0f", "发送预览与权限")?;
+    t.step("\x1b", "Ctrl+X 移除全部")?;
+    t.step("\r", "已记在本次会话")?;
+    t.step("", "【工作 · 核对排片】")?;
+    t.step("\x02", "今日工作台")?;
+    t.quit()?;
+    let old = fs::read(&selection)?;
+    let from = serde_json::from_str::<Value>(&ws.cli(&["workspace", "head"])?)?;
+    ws.cli(&["backup", backup.to_str().unwrap()])?;
+    let mut t = open(
+        ws,
+        &["--vault", backup.to_str().unwrap(), "--timezone", "UTC"],
+        132,
+        26,
+    )?;
+    t.step("", "验证并恢复到新目录")?;
+    t.step("\r", "已生成新副本")?;
+    ensure!(
+        old == fs::read(&selection)?,
+        "preparation switched the selected root"
+    );
+    t.step("\r", "核对排片")?;
+    t.quit()?;
+    let to = serde_json::from_str::<Value>(&ws.cli(&["workspace", "head"])?)?;
+    ensure!(
+        old != fs::read(&selection)?
+            && to["root"] == from["root"]
+            && to["epoch"] != from["epoch"]
+            && to["seq"].as_u64() == from["seq"].as_u64().map(|n| n + 1),
+        "restored workspace identity or generation mismatch"
+    );
+    Ok(())
+}
+
 pub(crate) fn tui(bin_dir: &Path) -> Result<()> {
     first_tui(bin_dir)?;
     let scratch = private_dir(Path::new("/tmp"))?;
+    chooser_and_materials(&Workspace::new(bin_dir, &scratch.path().join("choose"))?)
+        .context("SQLite TUI setup, secondary window, attachments and verified restore")?;
+    println!("SQLite TUI setup, materials and two-step restore passed");
     single_items(&Workspace::new(bin_dir, &scratch.path().join("single"))?)
         .context("SQLite TUI direct edits, parallel schedules and reconnect")?;
     println!("SQLite TUI single-item day and restart passed");
+    workstation(&Workspace::new(
+        bin_dir,
+        &scratch.path().join("workstation"),
+    )?)
+    .context("SQLite TUI calendar, graph, inbox and journal")?;
+    println!("SQLite TUI calendar, graph, inbox and journal passed");
+    selection_and_windows(&Workspace::new(bin_dir, &scratch.path().join("selection"))?)
+        .context("SQLite TUI windows, members, search and scheduling")?;
+    println!("SQLite TUI windows, members, search and scheduling passed");
     shell::interactive(
         &Workspace::new(bin_dir, &scratch.path().join("user"))?,
         |peer| {
             let mut ui = open(peer, &["--chat", "--date", mcp::DATE], 116, 26)?;
             ui.step("", "当前工作 · 校对报告")?;
+            ui.step("/to", "Tab 补全 /today")?;
+            ui.step("\t", "/today")?;
+            ui.step("\x15", "输入消息或 / 命令")?;
+            // The reader fixture rejects anything beyond the typed question.
+            // Its slash-prefixed answer must stay a message.
+            ui.step("/agent reader\r", "已选择 reader")?;
+            ui.step("read\r", "/done")?;
             ui.step("/agent writer\r", "已选择 writer")?;
             let proposal = ui.step("/ask --focus rewrite\r", "校对报告 → 校对月报")?;
             ensure!(proposal.contains("共享草稿 · 尚未提交"));

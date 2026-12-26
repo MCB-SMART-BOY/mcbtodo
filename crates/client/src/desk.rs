@@ -29,7 +29,7 @@ fn workbench_socket(paths: &WorkspacePaths, access: &Access) -> PathBuf {
 mod access;
 pub use access::{AgentAccess, AgentCapability};
 mod grants;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod task_center;
 pub use crate::ScopeMember;
 #[cfg(target_os = "linux")]
@@ -54,17 +54,32 @@ pub mod journal;
 pub use batch::{place_block, shift_block};
 pub use environment::Environment;
 #[cfg(all(
-    any(target_os = "linux", target_os = "macos", windows),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android",
+        windows
+    ),
     feature = "host"
 ))]
 mod startup;
 #[cfg(all(
-    any(target_os = "linux", target_os = "macos", windows),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android",
+        windows
+    ),
     feature = "host"
 ))]
 pub use startup::RemoteLogin;
 #[cfg(all(
-    any(target_os = "linux", target_os = "macos", windows),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android",
+        windows
+    ),
     feature = "host"
 ))]
 pub mod workspace;
@@ -124,13 +139,23 @@ use writes::Writes;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Frontend {
     Shell,
+    Terminal,
     Desktop,
 }
 impl Frontend {
+    #[cfg(target_os = "linux")]
+    fn can_switch_account(self) -> bool {
+        matches!(self, Self::Desktop | Self::Terminal)
+    }
+
+    fn calendar(self) -> bool {
+        matches!(self, Self::Terminal | Self::Desktop)
+    }
+
     fn input(self) -> &'static str {
         match self {
             Self::Desktop => "sdk",
-            Self::Shell => "shell",
+            Self::Shell | Self::Terminal => "shell",
         }
     }
 }
@@ -143,7 +168,12 @@ pub struct Desk {
     #[cfg(target_os = "linux")]
     login: grants::WindowLogin,
     #[cfg(all(
-        any(target_os = "linux", target_os = "macos", windows),
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android",
+            windows
+        ),
         feature = "host"
     ))]
     service: Option<Arc<startup::SessionService>>,
@@ -208,7 +238,12 @@ impl Desk {
             #[cfg(target_os = "linux")]
             login: self.login.independent(),
             #[cfg(all(
-                any(target_os = "linux", target_os = "macos", windows),
+                any(
+                    target_os = "linux",
+                    target_os = "macos",
+                    target_os = "android",
+                    windows
+                ),
                 feature = "host"
             ))]
             service: self.service.clone(),
@@ -264,7 +299,12 @@ impl Desk {
             #[cfg(target_os = "linux")]
             login: Default::default(),
             #[cfg(all(
-                any(target_os = "linux", target_os = "macos", windows),
+                any(
+                    target_os = "linux",
+                    target_os = "macos",
+                    target_os = "android",
+                    windows
+                ),
                 feature = "host"
             ))]
             service: None,
@@ -333,6 +373,36 @@ impl Desk {
     ) -> Result<Self> {
         Self::open_projection(paths, target, zone, date, scope, Frontend::Shell)
     }
+
+    /// The terminal needs the full calendar and relationship projection, but
+    /// keeps the shell identity, conversation and outstanding write receipts.
+    pub fn terminal(
+        paths: &WorkspacePaths,
+        target: Target,
+        zone: Tz,
+        date: Option<NaiveDate>,
+        scope: Option<Id>,
+    ) -> Result<Self> {
+        #[cfg(all(target_os = "linux", feature = "host"))]
+        {
+            use std::io::{self, IsTerminal};
+            if !target.is_named()
+                && io::stdin().is_terminal()
+                && io::stdout().is_terminal()
+                && let Some(root) = target.local_path()
+            {
+                return Self::connect_interactive(
+                    paths,
+                    root.to_owned(),
+                    zone,
+                    date,
+                    scope,
+                    Frontend::Terminal,
+                );
+            }
+        }
+        Self::open_projection(paths, target, zone, date, scope, Frontend::Terminal)
+    }
     fn open_projection(
         paths: &WorkspacePaths,
         target: Target,
@@ -378,7 +448,7 @@ impl Desk {
         let root = sdk.root_path().to_owned();
         let scope = scope.unwrap_or(info.scope);
         let binding = sdk.bound_session(Some(crate::ScopeId(scope)))?;
-        let update = binding.workbench_board(zone, date, frontend == Frontend::Desktop, None)?;
+        let update = binding.workbench_board(zone, date, frontend.calendar(), None)?;
         let mut desk = Self::from_view(socket, root, zone, date, update.view);
         desk.sdk = Some(sdk);
         desk.paths = Some(paths.clone());
@@ -451,7 +521,26 @@ impl Desk {
         self.sdk_session()
     }
 
-    fn sdk_session(&self) -> Result<crate::Session> {
+    #[cfg(all(target_os = "linux", feature = "vault-service"))]
+    pub fn sources(&self) -> Result<Vec<crate::vault::Source>> {
+        crate::vault::Source::configured(self.source_paths())
+    }
+    #[cfg(all(target_os = "linux", feature = "vault-service"))]
+    pub(crate) fn source_paths(&self) -> Option<(WorkspacePaths, std::path::PathBuf)> {
+        let paths = self.paths.as_ref()?;
+        let file = if self.is_owner() && self.session_id().is_none() && !self.access.is_remote() {
+            "sources.toml".to_owned()
+        } else {
+            format!(
+                "sources.{}.{}.{}.toml",
+                self.view.cursor.root,
+                self.view.cursor.epoch,
+                self.user_id()
+            )
+        };
+        Some((paths.clone(), paths.config_path().with_file_name(file)))
+    }
+    pub(crate) fn sdk_session(&self) -> Result<crate::Session> {
         let session = self
             .sdk
             .as_ref()
@@ -549,8 +638,7 @@ impl Desk {
             .sdk_session()?
             .client
             .bound_session(Some(crate::ScopeId(id)))?;
-        let update =
-            session.workbench_board(self.zone, date, self.frontend == Frontend::Desktop, None)?;
+        let update = session.workbench_board(self.zone, date, self.frontend.calendar(), None)?;
         let plans = update.plans.unwrap_or_default();
         let plan_id = match saved {
             Some(s) => s.plan.filter(|id| plans.iter().any(|p| p.id == *id)),
@@ -636,7 +724,7 @@ impl Desk {
         self.sdk_session()?.workbench_board(
             self.zone,
             self.date,
-            self.frontend == Frontend::Desktop,
+            self.frontend.calendar(),
             Some((&self.view.cursor, self.view.date)),
         )
     }
@@ -1129,6 +1217,8 @@ impl Desk {
             }
             "/notes" => Op::Notes,
             "/whoami" => Op::Whoami,
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
+            "/agent-tui" => return self.terminal_command(arg),
             "/agent" => return self.select_chat_agent(arg),
             "/agent-access" => return self.agent_access_command(arg),
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
@@ -1319,10 +1409,11 @@ const HELP: &str = concat!(
     "/write-status 查看最近一次写入状态。手动核实后 /dismiss-write 请求ID 停止核对，原请求仍可能生效。\n",
     "/recover 查看上次未完成的提问，不自动重发。\n",
     "/agent [名称|local] 选择输入。/ask 问题 不附加当前工作。\n",
+    "/agent-tui [名称] 查看或打开独立终端，使用个人账号，不发送工作或对话。\n",
     "/agent-access [send|focus|draft|tools on|off] 查看或限制本机当前范围的 Agent 能力。\n",
     "/agent-cli [read|write|off] 在可信根范围启用原生 CLI，写入逐次审批，附上工作时只读。\n",
     "/agent-root [trust|off] 查看、信任或关闭本机原生 Agent 的 Vault 根目录只读访问（Linux，根范围所有者）。\n",
-    "/ask --focus 问题 附上当前工作和日期，可生成共享草稿。终端普通文字留在本地，图形会话普通文字发给已选程序。"
+    "/ask --focus 问题 附上当前工作和日期，可生成共享草稿。mcbtodo shell 普通文字留在本地。TUI 和图形会话选用 Agent 后，普通文字发给所选程序。"
 );
 
 fn number(value: &str) -> Result<usize> {

@@ -5,6 +5,7 @@ use mcbtodo_protocol::ErrorCode;
 
 fn draft(kind: Kind, value: &str) -> Draft {
     Draft {
+        fields: Default::default(),
         kind,
         day: "2026-12-18".parse().unwrap(),
         timezone: chrono_tz::Asia::Shanghai,
@@ -360,5 +361,48 @@ fn capture_and_undo_keep_the_daily_and_native_intents_distinct() -> Result<()> {
         assert_eq!(prompt(&mut state, command), Action::Continue);
         assert!(state.message.contains("Nothing to undo"));
     }
+    Ok(())
+}
+
+#[test]
+fn desktop_fields_preserve_the_chosen_segment_and_original_revision() -> Result<()> {
+    let mut d = draft(Kind::Move, "");
+    d.fields.desktop = true;
+    let first = input_block("09:00 10:00", d.day, d.timezone)?;
+    let second = input_block("23:30 2026-12-19T00:20:00+08:00", d.day, d.timezone)?;
+    d.fields.choices = vec![first, second];
+    let mut p = panel(d, Stage::Input);
+    assert!(p.block_picker().is_some());
+    p.handle(KeyCode::Down.into());
+    assert_eq!(p.handle(KeyCode::Enter.into()), Some(Action::Continue));
+    assert!(p.block_picker().is_none());
+    assert_eq!(p.draft.block()?, second);
+    p.handle(KeyCode::PageDown.into());
+    let next = p.draft.block()?;
+    assert_eq!(next.start() - second.start(), chrono::TimeDelta::hours(1));
+    assert_eq!(next.end() - second.end(), chrono::TimeDelta::hours(1));
+    let target = p.draft.target.as_ref().unwrap();
+    assert_eq!(target.revision, "at-open");
+    assert_eq!(target.replace, Some(second));
+    Ok(())
+}
+#[test]
+fn desktop_new_work_uses_a_task_and_multiple_prerequisites() -> Result<()> {
+    let mut d = draft(Kind::Add, "新稿");
+    d.target = None;
+    d.fields.desktop = true;
+    let mut p = panel(d, Stage::Input);
+    p.handle(KeyCode::Tab.into());
+    p.paste_value("前置甲，前置乙, 前置丙");
+    p.handle(KeyCode::Tab.into());
+    p.paste_value("归属任务");
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let Stage::Review(Edit::Add { title, to, after }, _) = p.draft.prepare(&paths)? else {
+        panic!()
+    };
+    assert_eq!(title, "新稿");
+    assert_eq!(to.as_deref(), Some("归属任务"));
+    assert_eq!(after, ["前置甲", "前置乙", "前置丙"]);
     Ok(())
 }

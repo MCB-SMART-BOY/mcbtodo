@@ -14,6 +14,7 @@
     "project":["id","active?","due?","clear_active","clear_due"],
     "collect":["scope","item"], "remove":["scope","item"], "move":["id","home"],
     "put":["id","home","media","text"], "link":["id","item","resource"],
+    "cite":["id","item","target","binding"],
     "edit":["id","title"], "due":["id","due?"], "schedule":["id","block?"],
     "inbox":["id","present"], "require":["id","prerequisite","present"],
     "done":["items"], "reopen":["items"], "undo":["commit"]
@@ -22,7 +23,7 @@
   "effect": ["user_added","roster(team,remove?,add?,session?)","session_opened","session_closed","granted","revoked","plan(id,status)","restored(from)","direct(item,revision,previous)","withdrawn(item,home,dependencies)"],
   "previous": ["absent(home,dependencies[(target,relation)])","title","due?","block?","inbox"],
   "actor": ["user","session?","scope","grant?","input"],
-  "rights": ["read","notes","draft","decide","write","delegate","tool","manage"],
+  "rights": ["read","notes","draft","decide","write","delegate","tool","manage","citations"],
   "changes": {
     "restored":["from","local?"],
     "user":["id","name"],
@@ -33,12 +34,13 @@
     "scope":["id","home?","rev","name","project?"],
     "item":["id","home","rev","title","status","inbox","due?","block?"],
     "removed_item":["id","home","rev","title","status","inbox","due?","block?"],
-    "relation":["id","home","rev","kind","source","target"],
-    "removed_relation":["id","home","rev","kind","source","target"],
+    "relation":["id","home","rev","kind","source","target","binding?"],
+    "removed_relation":["id","home","rev","kind","source","target","binding?"],
     "resource":["id","home","rev","media","revision","hash","len"],
     "membership":["member(scope,item)","present"],
     "event":["id","item","home","rev","before_status","status","seq","ordinal","at_micros"]
   },
+  "binding":["vault","epoch","kind","pin?"],
   "invariants": [
     "an offline restore starts a new epoch at the next sequence, closes sessions and revokes ordinary grants, preserving management grants. Earlier receipts remain immutable.",
     "genesis issues the first user a personal Manage grant (UUIDv5 root, mcbtodo/bootstrap-manage). An imported roster can receive an ordinary team grant in the same decision and retire this bootstrap grant. A roster ticket selection is historical evidence of explicit admission only. A loss of all management grants permanently retires management credentials. At least one current manager with a local binding or live management ticket must remain. Actor attribution records the supporting grant.",
@@ -53,6 +55,8 @@
     "due is a civil date, block is a half-open start,end UTC interval up to 366 days. Years 1..9999, no leap seconds. Clear with explicit null",
     "completed work requires completed predecessors. Reopen in reverse dependency order to todo",
     "describes: scope or work to resource, unique pair, homed in scope or with work",
+    "cites: local scope or work to another vault's resource, work_item or scope. Only cites requires and permits a binding. Unique (source,vault,epoch,kind,target) regardless of pin. No local target object, dependency or grant. Optional SHA-256 pin fixes a version, absence follows the target in that epoch. Replacement retires the complete old relation and creates a new identity in one decision.",
+    "ordinary citation visibility requires an active citations grant for the exact home and direct collection of that relation by that home. This does not grant access to the target. Moving must not activate a collection at the destination.",
     "one immutable content revision per resource per decision, SHA-256 of exact bytes",
     "complete todo, in_progress or waiting_review in dependency order, undo in reverse at unchanged revisions and restore each before_status",
     "one immutable result per request, no-op retains cursor, unknown contract rejected"

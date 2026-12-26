@@ -13,7 +13,7 @@ impl Frontend {
             "{}-daily-{}-{}-{}-{}-{}",
             match self {
                 Self::Desktop => "desktop",
-                Self::Shell => "shell",
+                Self::Shell | Self::Terminal => "shell",
             },
             c.root,
             c.epoch,

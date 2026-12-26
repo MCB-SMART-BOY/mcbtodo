@@ -3,7 +3,7 @@ use super::*;
 use mcbtodo_domain::Id;
 use serde::Serialize;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentProgram {
     pub name: String,
     pub protocol: String,
@@ -37,31 +37,7 @@ impl Desk {
     pub fn agent_programs(&self) -> Result<Vec<AgentProgram>> {
         #[cfg(all(target_os = "linux", feature = "native-agent"))]
         {
-            let mut programs = Vec::new();
-            for (name, profile) in self.profiles()? {
-                if profile.executable().is_err()
-                    || (profile.protocol == Protocol::Pi && profile.pi_settings().is_err())
-                    || (profile.protocol != Protocol::Json
-                        && !std::path::Path::new("/usr/bin/bwrap").is_file())
-                {
-                    continue;
-                }
-                let protocol = match name.as_str() {
-                    "codex" | "opencode" => {
-                        if self.native_program(&name).is_err() {
-                            continue;
-                        }
-                        name.clone()
-                    }
-                    _ => profile.protocol.label().to_string(),
-                };
-                programs.push(AgentProgram {
-                    name,
-                    protocol,
-                    program: profile.program,
-                });
-            }
-            Ok(programs)
+            AgentProgram::installed(self.paths.as_ref().context("请先打开工作区")?)
         }
         #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
         Ok(vec![])

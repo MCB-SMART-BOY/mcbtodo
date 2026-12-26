@@ -36,7 +36,7 @@ enum Operation {
         action: Action,
         commit: Id,
         revision: u64,
-        inverse: Option<Action>,
+        inverse: Option<Box<Action>>,
     },
     Plan {
         edits: Vec<Edit>,
@@ -247,7 +247,10 @@ impl Desk {
                     Direction::Undo if step.revisions[&id] == *revision => {
                         Action::Undo { commit: *commit }
                     }
-                    Direction::Undo => inverse.clone().context("工作已有后续变更，不能直接撤回")?,
+                    Direction::Undo => inverse
+                        .as_deref()
+                        .cloned()
+                        .context("工作已有后续变更，不能直接撤回")?,
                     Direction::Redo => match action {
                         Action::Add {
                             title,
@@ -410,7 +413,7 @@ impl Desk {
                     action,
                     commit,
                     revision,
-                    inverse,
+                    inverse: inverse.map(Box::new),
                 };
             }
             self.history.advance(d, step);
@@ -443,7 +446,7 @@ impl Desk {
                 action,
                 commit,
                 revision,
-                inverse,
+                inverse: inverse.map(Box::new),
             },
             revisions: BTreeMap::from([(id, revision)]),
             back: BTreeMap::from([(id, revision - 1)]),

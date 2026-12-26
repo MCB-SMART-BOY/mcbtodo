@@ -36,6 +36,11 @@ pub enum ResourceEdit {
         item: Id,
         resource: Id,
     },
+    Cite {
+        item: Id,
+        address: crate::vault::Address,
+        replace: Option<Id>,
+    },
     Unlink {
         id: Id,
     },
@@ -146,6 +151,39 @@ impl Desk {
                 item,
                 resource,
             },
+            Cite {
+                item,
+                address,
+                replace,
+            } => {
+                let crate::vault::Address { target, binding } = address;
+                let id = new_id();
+                if let Some(previous) = replace {
+                    let current = self.environment()?;
+                    ensure!(
+                        current.cursor == base
+                            && current.relations.iter().any(|r| r.id == previous
+                                && r.source == item
+                                && r.binding.is_some()),
+                        "待替换的引用或所在对象已经变化"
+                    );
+                    return self.manage_edit(
+                        base,
+                        Management::ReplaceCitation {
+                            id: previous,
+                            replacement: id,
+                            target,
+                            binding,
+                        },
+                    );
+                }
+                Action::Cite {
+                    id,
+                    item,
+                    target,
+                    binding,
+                }
+            }
             Unlink { id } => return self.unlink(base, id),
             Extract {
                 id,

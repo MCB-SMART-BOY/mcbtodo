@@ -14,7 +14,7 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
-pub(super) fn private(path: &Path) -> Result<()> {
+pub(in crate::desk::agent) fn private(path: &Path) -> Result<()> {
     match fs::DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
@@ -48,12 +48,29 @@ impl Drop for Running {
 pub(super) fn start(
     base: &Path,
     adapter: &Adapter,
-    selection: &Selection,
+    selection: Option<&Selection>,
     tools: bool,
     trusted_root: Option<&fs::File>,
     cli: Option<&super::cli::Channel>,
     before_spawn: impl FnOnce() -> Result<()>,
 ) -> Result<Running> {
+    let Some(selection) = selection else {
+        // Generic ACP gets a per-conversation home, an empty /work and no
+        // implicit access to the Vault, the CLI socket or personal settings.
+        ensure!(
+            adapter.profile.protocol == super::Protocol::Acp
+                && trusted_root.is_none()
+                && cli.is_none(),
+            "通用 ACP 不允许挂载工作区"
+        );
+        let home = base.join("home");
+        private(&home)?;
+        let mut command = adapter
+            .profile
+            .isolated(adapter.profile.executable()?, &home)?;
+        command.stderr(Stdio::null());
+        return spawn(command, None, before_spawn);
+    };
     let endpoint = &selection.endpoint;
     let model = &selection.model;
     let personal = !selection.label.is_empty();
@@ -203,6 +220,14 @@ stream_max_retries=0"#
             .arg(program)
             .args(["acp", "--log-level", "error"]);
     }
+    spawn(command, projection, before_spawn)
+}
+
+fn spawn(
+    mut command: Command,
+    projection: Option<tempfile::TempDir>,
+    before_spawn: impl FnOnce() -> Result<()>,
+) -> Result<Running> {
     before_spawn()?;
     Ok(Running {
         child: command

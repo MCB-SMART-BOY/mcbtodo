@@ -1,18 +1,34 @@
 //! Direct offline import of released workspace contracts. Only touch an
 //! unpublished private copy. Normal recovery never accepts the old format.
+#[cfg(test)]
+mod tests;
 use super::*;
+use mcbtodo_platform::workspace::manifest::{
+    LOCAL_RELATIONS_SOURCE, PERSONAL_SOURCE, PRIVATE_CITATIONS_SOURCE, ROSTER_SOURCE,
+    SINGLE_SOURCE, TEAM_SOURCE,
+};
 use serde::Deserialize;
 use std::{fs::File, os::unix::fs::FileExt};
 
 // SHA-256 of the released sqlite_schema.sql entries in lexical order, joined by LF.
-use mcbtodo_platform::workspace::manifest::{
-    ROSTER_SOURCE, SINGLE_SOURCE, TEAM_SOURCE, UPGRADE_SOURCES,
-};
+const PRIVATE_CITATIONS_DDL: &str =
+    "6607f75fd9c68e2c858aad345cc0614287a883e78c2ca967aa8cc878f04880c6";
+const LOCAL_RELATIONS_DDL: &str =
+    "61724962e62a88bf52fced62ebbeddcbeef53de78f546663e87c722c578efab1";
 const ROSTER_DDL: &str = "edec4bf13390965ee3b124a580af7a64334f2954d4bfcf03d06096799460a039";
 const SINGLE_DDL: &str = "5c375139a07affd41ad31828709d460e0fef419b2f0a269ed336b6a835548dd0";
+const TEAM_DDL: &str = "2f4f911da210d613e7bdadcea2cc9b06baf359265eea7ece7c6f0128383f916c";
+const PERSONAL_DDL: &str = "2090153f25d5ac9e12140e7f96265378dc253d3c48562ceea03ab8e0c5cd059a";
+const SOURCE_DDL: &str = "364fc84eb0d298accf3f600dc813a996b595edffefcb8322c20dc279acf20058";
 
 fn legacy_team(root: Id) -> Id {
     Id::new_v5(&root, b"mcbtodo/root-managers")
+}
+
+// These sources already had the same grant graph and management tickets.
+// No older source could ever grant a scoped reader access to citations.
+fn current_authority(source: &str) -> bool {
+    matches!(source, PRIVATE_CITATIONS_SOURCE | LOCAL_RELATIONS_SOURCE)
 }
 
 // These two spellings exist only while verifying the former singleton
@@ -75,10 +91,6 @@ fn convert_handoff(
     Ok((old.body, edit))
 }
 
-const TEAM_DDL: &str = "2f4f911da210d613e7bdadcea2cc9b06baf359265eea7ece7c6f0128383f916c";
-const PERSONAL_DDL: &str = "2090153f25d5ac9e12140e7f96265378dc253d3c48562ceea03ab8e0c5cd059a";
-const SOURCE_DDL: &str = "364fc84eb0d298accf3f600dc813a996b595edffefcb8322c20dc279acf20058";
-
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum Input {
@@ -107,6 +119,14 @@ fn convert(bytes: &[u8], source: &str, genesis: bool) -> Result<Vec<Change>> {
         bytes.len() <= CHANGE_BATCH_BYTES,
         "oversized source payload"
     );
+    if current_authority(source) {
+        let changes: Vec<Change> = serde_json::from_slice(bytes)?;
+        ensure!(
+            serde_json::to_vec(&changes)? == bytes,
+            "noncanonical source payload"
+        );
+        return Ok(changes);
+    }
     let changes: Vec<Input> = serde_json::from_slice(bytes)?;
     ensure!(
         serde_json::to_vec(&changes)? == bytes,
@@ -322,6 +342,18 @@ fn rebind(
             } else {
                 let converted = convert(&bytes, source, pos == 1)?;
                 ensure!(
+                    !converted.iter().any(|c| matches!(c,
+                        Change::Grant(g) if g.rights.contains(&access::Right::Citations))),
+                    "unexpected citation grant in source"
+                );
+                ensure!(
+                    source == PRIVATE_CITATIONS_SOURCE
+                        || !converted.iter().any(|c| matches!(c,
+                        Change::Relation(r) | Change::RemovedRelation(r)
+                        if r.kind == RelationKind::Cites || r.binding.is_some())),
+                    "unexpected citation in local-only source"
+                );
+                ensure!(
                     source != SINGLE_SOURCE
                         || !converted.iter().any(
                             |c| matches!(c,Change::Roster(e) if e.team==legacy_team(old.root))
@@ -332,7 +364,7 @@ fn rebind(
             };
             if let [Change::Restored { from, local }] = changes.as_slice() {
                 ensure!(
-                    source == ROSTER_SOURCE || local.is_none(),
+                    source == ROSTER_SOURCE || current_authority(source) || local.is_none(),
                     "unexpected recovery binding"
                 );
                 bound = None;
@@ -366,13 +398,15 @@ fn rebind(
         prior_seal = seal;
         seal = decision_seal(&prior_seal, &hash, &result)?;
         let hash = new_hash.unwrap_or(hash);
-        authority.translate(
-            source,
-            old.root,
-            receipt.actor.as_mut(),
-            &mut changes,
-            pos == 1,
-        )?;
+        if !current_authority(source) {
+            authority.translate(
+                source,
+                old.root,
+                receipt.actor.as_mut(),
+                &mut changes,
+                pos == 1,
+            )?;
+        }
         receipt.cursor.digest.clone_from(&parent);
         let new = Decision::encode(&digest, &parent, &hash, &mut receipt, &changes)?;
         if let Some(id) = receipt.commit {
@@ -438,7 +472,7 @@ fn wal_tail(file: &File) -> Result<[u8; 28]> {
 
 impl Store {
     /// Only for a freshly staged database and WAL pair, never a published
-    /// workspace. No manifest or confirmation may exist yet. Re-open through
+    /// workspace. Copy the original confirmation where required. Re-open through
     /// the ordinary reader to verify every typed row before publication.
     pub fn upgrade_copy(
         control: &Path,
@@ -446,26 +480,61 @@ impl Store {
         index: Option<&File>,
         source: &str,
     ) -> Result<Cursor> {
-        ensure!(
-            UPGRADE_SOURCES.contains(&source),
-            "unsupported source contract"
-        );
+        Ok(Self::convert_copy(control, owner, index, source, None)?.0)
+    }
+
+    /// A verified previous-release backup uses its exact cursor and decision
+    /// seal in place of the live owner's confirmation file. Only a private,
+    /// unpublished standalone copy may be converted.
+    pub fn upgrade_backup(
+        control: &Path,
+        owner: &OwnerLock,
+        source: &str,
+        cursor: &Cursor,
+        seal: &str,
+    ) -> Result<(Cursor, String)> {
+        ensure!(current_authority(source), "unsupported backup contract");
+        let (head, digest, converted) =
+            Self::convert_copy(control, owner, None, source, Some((cursor, seal)))?;
+        Ok((Cursor { digest, ..head }, converted))
+    }
+
+    fn convert_copy(
+        control: &Path,
+        owner: &OwnerLock,
+        index: Option<&File>,
+        source: &str,
+        backup: Option<(&Cursor, &str)>,
+    ) -> Result<(Cursor, String, String)> {
+        let expected_ddl = match source {
+            PRIVATE_CITATIONS_SOURCE => PRIVATE_CITATIONS_DDL,
+            LOCAL_RELATIONS_SOURCE => LOCAL_RELATIONS_DDL,
+            ROSTER_SOURCE => ROSTER_DDL,
+            SINGLE_SOURCE => SINGLE_DDL,
+            TEAM_SOURCE => TEAM_DDL,
+            PERSONAL_SOURCE => PERSONAL_DDL,
+            UPGRADE_SOURCE => SOURCE_DDL,
+            _ => anyhow::bail!("unsupported source contract"),
+        };
         let personal = source != UPGRADE_SOURCE;
-        let roster = source == ROSTER_SOURCE;
-        let single = source == SINGLE_SOURCE;
-        let team = source == TEAM_SOURCE || single || roster;
+        let confirmed = personal && backup.is_none();
         owner.check(control)?;
         ensure!(
             !control.join("manifest.toml").try_exists()?
-                && control.join("confirmed").try_exists()? == personal,
+                && control.join("confirmed").try_exists()? == confirmed,
             "expected unpublished conversion directory"
         );
         ensure!(
             !control.join("workspace.sqlite3-shm").try_exists()?,
             "expected no staged WAL index"
         );
-        let guard = personal.then(|| Confirmation::read(control)).transpose()?;
-        let (mut db, path, _) = connect(control, false)?;
+        let guard = confirmed.then(|| Confirmation::read(control)).transpose()?;
+        if backup.is_some() {
+            let path = control.join("workspace.sqlite3");
+            identity(&path)?;
+            crate::workspace_snapshot::check_standalone(&path)?;
+        }
+        let (mut db, path, _) = connect(control, backup.is_some())?;
         let (busy, frames): (i64, i64) =
             db.query_row("PRAGMA main.wal_checkpoint(NOOP)", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -493,126 +562,28 @@ impl Store {
         db.pragma_update(None, "foreign_keys", false)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure!(
-            digest(schema(&tx)?.join("\n").as_bytes())
-                == if roster {
-                    ROSTER_DDL
-                } else if single {
-                    SINGLE_DDL
-                } else if team {
-                    TEAM_DDL
-                } else if personal {
-                    PERSONAL_DDL
-                } else {
-                    SOURCE_DDL
-                },
+            digest(schema(&tx)?.join("\n").as_bytes()) == expected_ddl,
             "unexpected upgrade source schema"
         );
 
         let (old, seal) = inspect_head(&tx, source)?;
+        if let Some((expected, decision)) = backup {
+            ensure!(
+                &old == expected && seal == decision,
+                "backup cursor or decision mismatch"
+            );
+        }
         let Rebound {
             position,
             hash,
             seal: converted,
             authority,
         } = rebind(&tx, &old, &seal, source, guard, control, owner)?;
-        let founder = authority.founder.context("missing source genesis")?;
-        if !personal {
-            tx.execute_batch(
-                "CREATE TEMP TABLE original AS SELECT * FROM scopes; DROP TABLE scopes;",
-            )?;
-            let scopes = rows::SCHEMA
-                .split(';')
-                .map(str::trim)
-                .find(|s| s.starts_with("CREATE TABLE scopes("))
-                .context("missing scope DDL")?;
-            tx.execute_batch(scopes)?;
-            tx.execute_batch("INSERT INTO scopes(id,name,project) SELECT id,name,project FROM original; DROP TABLE original;")?;
+        if source != PRIVATE_CITATIONS_SOURCE {
+            create_table(&tx, "CREATE TABLE citations(")?;
         }
-        let create = |prefix: &str| -> Result<()> {
-            let ddl = rows::SCHEMA
-                .split(';')
-                .map(str::trim)
-                .find(|s| s.starts_with(prefix))
-                .context("missing access DDL")?;
-            tx.execute_batch(ddl)?;
-            Ok(())
-        };
-        if team {
-            tx.execute_batch(
-                "CREATE TEMP TABLE old_roster AS SELECT * FROM roster; DROP TABLE roster;",
-            )?;
-        }
-        create("CREATE TABLE roster(")?;
-        create("CREATE TABLE local_binding(")?;
-        if roster {
-            ensure!(
-                !tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM old_roster WHERE local=1 AND scope<>?1)",
-                    [legacy_team(old.root).as_bytes()],
-                    |r| r.get::<_, bool>(0),
-                )?,
-                "invalid source local binding"
-            );
-            tx.execute_batch(
-                "INSERT INTO local_binding SELECT 1,user FROM old_roster WHERE local=1;",
-            )?;
-        } else if single {
-            tx.execute_batch(
-                "INSERT INTO roster SELECT scope,member FROM root_managers;
-                 INSERT INTO local_binding SELECT 1,member FROM root_managers WHERE session IS NULL;
-                 DROP TABLE root_managers;",
-            )?;
-        } else {
-            tx.execute_batch(
-                "CREATE TEMP TABLE old_grants AS SELECT * FROM grants; DROP TABLE grants;
-                CREATE TEMP TABLE prior_users AS SELECT * FROM users; DROP TABLE users;",
-            )?;
-            create("CREATE TABLE users(")?;
-            create("CREATE TABLE grants(")?;
-            tx.execute_batch("INSERT INTO users SELECT id,name FROM prior_users;")?;
-            let inserted = tx.execute(
-                "INSERT INTO local_binding SELECT 1,id FROM prior_users WHERE owner=1",
-                [],
-            )?;
-            ensure!(inserted == 1, "missing manager");
-            if team {
-                tx.execute_batch("INSERT INTO grants SELECT * FROM old_grants;")?;
-            } else {
-                tx.execute_batch(
-                    "INSERT INTO grants(id,issuer,user,scope,rights,parent,revoked)
-                    SELECT id,issuer,user,scope,rights,parent,revoked FROM old_grants;",
-                )?;
-            }
-            tx.execute_batch("DROP TABLE old_grants; DROP TABLE prior_users;")?;
-        }
-        if team {
-            tx.execute_batch(
-                "INSERT INTO roster SELECT scope,user FROM old_roster; DROP TABLE old_roster;",
-            )?;
-        }
-        tx.execute_batch(
-            "CREATE TEMP TABLE old_sessions AS SELECT * FROM sessions; DROP TABLE sessions;",
-        )?;
-        create("CREATE TABLE sessions(")?;
-        tx.execute_batch(
-            "INSERT INTO sessions SELECT *,0 FROM old_sessions; DROP TABLE old_sessions;",
-        )?;
-        for id in authority.tickets {
-            ensure!(
-                tx.prepare_cached("UPDATE sessions SET management=1 WHERE id=?1")?
-                    .execute([id.as_bytes()])?
-                    == 1,
-                "missing source management session"
-            );
-        }
-        rows::write(&tx, &Change::Grant(access::bootstrap(old.root, founder)))?;
-        if roster || single {
-            let [scope, _, team_grant, retirement] =
-                initial_team(old.root, founder, legacy_team(old.root));
-            // Current roster rows came from the original head, not genesis.
-            for change in [scope, team_grant, retirement] {
-                rows::write(&tx, &change)?;
-            }
+        if !current_authority(source) {
+            translate_authority(&tx, source, old.root, authority)?;
         }
         tx.execute(
             "UPDATE vault SET contract=?1, head_hash=?2, seal=?3",
@@ -621,12 +592,116 @@ impl Store {
         tx.commit()?;
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         db.close().map_err(|(_, e)| e)?;
-        if personal {
+        if confirmed {
             fs::remove_file(control.join("confirmed"))?;
         }
         Confirmation::install(control, owner, position, &converted)?;
-        Ok(old)
+        Ok((old, hash, converted))
     }
+}
+
+fn create_table(db: &Connection, prefix: &str) -> Result<()> {
+    let ddl = rows::SCHEMA
+        .split(';')
+        .map(str::trim)
+        .find(|s| s.starts_with(prefix))
+        .context("missing workspace DDL")?;
+    db.execute_batch(ddl)?;
+    Ok(())
+}
+
+fn translate_authority(
+    tx: &Connection,
+    source: &str,
+    root: Id,
+    authority: Authority,
+) -> Result<()> {
+    let personal = source != UPGRADE_SOURCE;
+    let roster = source == ROSTER_SOURCE;
+    let single = source == SINGLE_SOURCE;
+    let team = source == TEAM_SOURCE || single || roster;
+    let founder = authority.founder.context("missing source genesis")?;
+    if !personal {
+        tx.execute_batch("CREATE TEMP TABLE original AS SELECT * FROM scopes; DROP TABLE scopes;")?;
+        create_table(tx, "CREATE TABLE scopes(")?;
+        tx.execute_batch("INSERT INTO scopes(id,name,project) SELECT id,name,project FROM original; DROP TABLE original;")?;
+    }
+    let create = |prefix: &str| create_table(tx, prefix);
+    if team {
+        tx.execute_batch(
+            "CREATE TEMP TABLE old_roster AS SELECT * FROM roster; DROP TABLE roster;",
+        )?;
+    }
+    create("CREATE TABLE roster(")?;
+    create("CREATE TABLE local_binding(")?;
+    if roster {
+        ensure!(
+            !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM old_roster WHERE local=1 AND scope<>?1)",
+                [legacy_team(root).as_bytes()],
+                |r| r.get::<_, bool>(0),
+            )?,
+            "invalid source local binding"
+        );
+        tx.execute_batch("INSERT INTO local_binding SELECT 1,user FROM old_roster WHERE local=1;")?;
+    } else if single {
+        tx.execute_batch(
+            "INSERT INTO roster SELECT scope,member FROM root_managers;
+                 INSERT INTO local_binding SELECT 1,member FROM root_managers WHERE session IS NULL;
+                 DROP TABLE root_managers;",
+        )?;
+    } else {
+        tx.execute_batch(
+            "CREATE TEMP TABLE old_grants AS SELECT * FROM grants; DROP TABLE grants;
+                CREATE TEMP TABLE prior_users AS SELECT * FROM users; DROP TABLE users;",
+        )?;
+        create("CREATE TABLE users(")?;
+        create("CREATE TABLE grants(")?;
+        tx.execute_batch("INSERT INTO users SELECT id,name FROM prior_users;")?;
+        let inserted = tx.execute(
+            "INSERT INTO local_binding SELECT 1,id FROM prior_users WHERE owner=1",
+            [],
+        )?;
+        ensure!(inserted == 1, "missing manager");
+        if team {
+            tx.execute_batch("INSERT INTO grants SELECT * FROM old_grants;")?;
+        } else {
+            tx.execute_batch(
+                "INSERT INTO grants(id,issuer,user,scope,rights,parent,revoked)
+                    SELECT id,issuer,user,scope,rights,parent,revoked FROM old_grants;",
+            )?;
+        }
+        tx.execute_batch("DROP TABLE old_grants; DROP TABLE prior_users;")?;
+    }
+    if team {
+        tx.execute_batch(
+            "INSERT INTO roster SELECT scope,user FROM old_roster; DROP TABLE old_roster;",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE TEMP TABLE old_sessions AS SELECT * FROM sessions; DROP TABLE sessions;",
+    )?;
+    create("CREATE TABLE sessions(")?;
+    tx.execute_batch(
+        "INSERT INTO sessions SELECT *,0 FROM old_sessions; DROP TABLE old_sessions;",
+    )?;
+    for id in authority.tickets {
+        ensure!(
+            tx.prepare_cached("UPDATE sessions SET management=1 WHERE id=?1")?
+                .execute([id.as_bytes()])?
+                == 1,
+            "missing source management session"
+        );
+    }
+    rows::write(tx, &Change::Grant(access::bootstrap(root, founder)))?;
+    if roster || single {
+        let [scope, _, team_grant, retirement] = initial_team(root, founder, legacy_team(root));
+        // Current roster rows came from the original head, not genesis.
+        for change in [scope, team_grant, retirement] {
+            rows::write(tx, &change)?;
+        }
+    }
+    Ok(())
 }
 
 #[test]

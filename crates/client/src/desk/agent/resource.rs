@@ -18,7 +18,7 @@ use std::cell::Cell;
 /// ```no_run
 /// use mcbtodo_client::{desk::{Desk, ResourceTurn}, vault::Resource};
 ///
-/// fn ask_once(desk: &Desk, item: &Resource<'_>, question: &str,
+/// fn ask_once(desk: &Desk, item: &Resource, question: &str,
 ///             approve: impl FnOnce(&ResourceTurn<'_>, &str) -> bool)
 ///             -> anyhow::Result<Option<String>> {
 ///     let turn = desk.review_for_agent(item)?;
@@ -30,13 +30,13 @@ use std::cell::Cell;
 #[must_use]
 pub struct ResourceTurn<'a> {
     desk: &'a Desk,
-    selected: &'a Resource<'a>,
+    selected: &'a Resource,
     text: String,
     access: AgentAccess,
 }
 
 impl Desk {
-    fn check_resource_origin(&self, selected: &Resource<'_>) -> Result<()> {
+    fn check_resource_origin(&self, selected: &Resource) -> Result<()> {
         // Device send rules belong to one user, root, epoch and scope.
         // An owner's global catalog may include documents from other homes.
         if let Selection::Revision { origin, home, .. } = selected.selection() {
@@ -53,14 +53,14 @@ impl Desk {
 
     /// Display the exact text and the destination before calling `ask`.
     /// This step only reads the two services and never contacts a model.
-    pub fn review_for_agent<'a>(&'a self, selected: &'a Resource<'a>) -> Result<ResourceTurn<'a>> {
+    pub fn review_for_agent<'a>(&'a self, selected: &'a Resource) -> Result<ResourceTurn<'a>> {
         ensure!(!self.agent_running(), "当前对话正在回复");
         self.check_resource_origin(selected)?;
         let mut access = self.authorize_agent(true)?;
         self.verify_dispatch()?;
         access.tools = false;
         access.draft = false;
-        let text = selected.read_text()?;
+        let text = selected.read_for_agent()?;
         ensure!(
             !text.trim().is_empty() && text.len() <= LIMIT,
             "正文不能为空，正文与提问编码后合计不超过 64 KiB"
@@ -91,7 +91,7 @@ impl ResourceTurn<'_> {
     pub(super) fn recheck(&self) -> Result<()> {
         self.desk.check_resource_origin(self.selected)?;
         ensure!(
-            self.selected.read_text()? == self.text,
+            self.selected.read_for_agent()? == self.text,
             "资料已变化，请重新核对"
         );
         self.desk.verify_dispatch()?;
@@ -117,7 +117,7 @@ impl ResourceTurn<'_> {
             .context("正文与提问编码后合计不能超过 64 KiB")?;
         let adapter = desk.agent.as_ref().context("请选择 Agent")?;
         let _turn = desk.start_turn()?;
-        let (reply, tools) = if matches!(self.agent_name(), "codex" | "opencode") {
+        let (reply, tools) = if adapter.profile.protocol.conversational() {
             native::run(
                 desk,
                 adapter,
@@ -130,7 +130,7 @@ impl ResourceTurn<'_> {
             // The custom process checks before spawning and then periodically.
             // Only read external text at dispatch, never on each output chunk.
             let first = Cell::new(true);
-            adapter.custom(desk, &payload, false, true, || {
+            adapter.custom(desk, &payload, false, true, false, || {
                 if first.replace(false) {
                     self.recheck()?;
                 } else {
@@ -140,8 +140,7 @@ impl ResourceTurn<'_> {
                 Ok(())
             })?
         };
-        // A source may have been revoked while an external provider was
-        // composing its reply. Never surface a late result in that case.
+        // Access to the selected text can change while a provider replies.
         self.recheck()?;
         ensure!(
             reply.edits.is_empty() && tools.is_empty(),

@@ -14,8 +14,9 @@ use transport::Transport;
 const SELF: &str = "/api/v1/agent-tokens/self";
 const MASK: &str = "[verification content masked]";
 
+#[derive(Clone)]
 pub struct MsgVault {
-    http: Transport,
+    http: Arc<Transport>,
     mount: Id,
     grant: String,
     source: Source,
@@ -143,7 +144,7 @@ impl MsgVault {
         let account = account_id(&http, &source)?;
         Ok(Self {
             account,
-            http,
+            http: Arc::new(http),
             mount: Id::new_v4(),
             grant: grant.id,
             source,
@@ -196,6 +197,15 @@ impl MsgVault {
 }
 
 impl Vault for MsgVault {
+    // The HTTP API exposes live selections, without a durable root or epoch.
+    fn identity(&self) -> Result<VaultIdentity> {
+        Err(ClientError::Incompatible.into())
+    }
+
+    fn resolve(&self, _address: &Address) -> Result<Resolution> {
+        Err(ClientError::Incompatible.into())
+    }
+
     fn operations(&self) -> Result<Operations<'_>> {
         let grant = self.current()?;
         Ok(Operations {
@@ -209,7 +219,7 @@ impl Vault for MsgVault {
 }
 
 impl Catalog for MsgVault {
-    fn resources(&self, page: Page) -> Result<ResourcePage<'_>> {
+    fn resources(&self, page: Page) -> Result<ResourcePage> {
         ensure!(
             self.current()?.permits("search.read"),
             ClientError::PermissionDenied
@@ -250,11 +260,12 @@ impl Catalog for MsgVault {
                     &message.sent_at,
                 ))?,
             };
+            let source = self.clone();
             resources.push(Resource::new(
                 selection,
                 message.subject.clone(),
                 "text/plain".into(),
-                move || self.open(&message),
+                move || source.open(&message),
             ));
         }
         Ok(ResourcePage {

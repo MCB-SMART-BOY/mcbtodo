@@ -7,7 +7,7 @@ use ratatui::{
 
 /// Shared visual tokens for every TUI renderer.
 ///
-/// Palettes use named terminal colors or the terminal's default colors.
+/// Use RGB for the workstation, with ANSI and monochrome fallbacks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Theme {
     pub(super) background: Color,
@@ -48,6 +48,66 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// The workbench uses the desktop's graphite surfaces on true-colour
+    /// terminals. Keep the user's ANSI palette on consoles and multiplexers.
+    pub(super) fn workstation(no_color: bool) -> Self {
+        if no_color
+            || !matches!(
+                std::env::var("COLORTERM").as_deref(),
+                Ok("truecolor" | "24bit")
+            )
+        {
+            return Self::for_session(TuiTheme::Default, no_color);
+        }
+        Self {
+            background: Color::Rgb(30, 31, 30),
+            surface: Color::Rgb(23, 24, 23),
+            surface_active: Color::Rgb(51, 54, 52),
+            border: Color::Rgb(72, 76, 73),
+            border_focus: Color::Rgb(163, 202, 177),
+            text_primary: Color::Rgb(236, 238, 233),
+            text_secondary: Color::Rgb(201, 206, 199),
+            text_muted: Color::Rgb(169, 177, 168),
+            accent: Color::Rgb(166, 212, 184),
+            success: Color::Rgb(139, 209, 160),
+            warning: Color::Rgb(245, 195, 120),
+            error: Color::Rgb(250, 147, 140),
+            selection: Color::Rgb(218, 229, 220),
+            disabled: Color::Rgb(121, 129, 122),
+        }
+    }
+
+    /// Keep ANSI and monochrome sessions on their chosen palette.
+    pub(super) fn with_light_surface(self, light: bool) -> Self {
+        if !light || !matches!(self.background, Color::Rgb(..)) {
+            return self;
+        }
+        Self {
+            background: Color::Rgb(250, 250, 248),
+            surface: Color::Rgb(239, 241, 237),
+            surface_active: Color::Rgb(224, 232, 224),
+            border: Color::Rgb(183, 192, 184),
+            border_focus: Color::Rgb(41, 110, 76),
+            text_primary: Color::Rgb(31, 37, 33),
+            text_secondary: Color::Rgb(63, 72, 65),
+            text_muted: Color::Rgb(86, 99, 91),
+            accent: Color::Rgb(23, 103, 68),
+            success: Color::Rgb(21, 105, 61),
+            warning: Color::Rgb(141, 77, 9),
+            error: Color::Rgb(181, 54, 48),
+            selection: Color::Rgb(166, 211, 183),
+            disabled: Color::Rgb(106, 119, 110),
+        }
+    }
+
+    pub(super) fn terminal(preference: TuiTheme, no_color: bool) -> Self {
+        if preference == TuiTheme::Default {
+            Self::workstation(no_color)
+        } else {
+            Self::for_session(preference, no_color)
+        }
+    }
+
     pub(super) fn for_session(preference: TuiTheme, no_color: bool) -> Self {
         Self::with_palette(if no_color {
             TuiTheme::Monochrome
@@ -125,7 +185,7 @@ impl Theme {
 
     pub(super) fn muted(self) -> Style {
         let style = Style::new().fg(self.text_muted);
-        if self.text_muted == Color::Reset {
+        if matches!(self.text_muted, Color::Reset | Color::Rgb(..)) {
             style
         } else {
             style.add_modifier(Modifier::DIM)
@@ -160,6 +220,22 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_surfaces_respect_ansi_and_monochrome() {
+        for theme in [Theme::default(), Theme::workstation(true)] {
+            assert_eq!(theme.with_light_surface(true), theme);
+        }
+        let dark = Theme {
+            background: Color::Rgb(30, 31, 30),
+            ..Theme::default()
+        };
+        assert_eq!(dark.with_light_surface(false), dark);
+        let light = dark.with_light_surface(true);
+        assert_ne!(light.background, dark.background);
+        assert_ne!(light.surface, light.surface_active);
+        assert_ne!(light.accent, light.warning);
+    }
 
     #[test]
     fn default_theme_has_distinct_semantic_tokens() {

@@ -426,7 +426,9 @@ mod member_windows {
         /// Keep in the original UI only. Independent member views have a
         /// different anchor and cannot mint or accept this capability.
         pub fn window_owner(&self) -> Option<WindowOwner> {
-            if self.frontend != Frontend::Desktop || !self.is_owner() || self.session_id().is_some()
+            if !self.frontend.can_switch_account()
+                || !self.is_owner()
+                || self.session_id().is_some()
             {
                 return None;
             }
@@ -447,7 +449,7 @@ mod member_windows {
             (access, sdk, identity): (Access, crate::Client, Identity),
         ) -> Result<Self> {
             ensure!(
-                self.frontend == Frontend::Desktop
+                self.frontend.can_switch_account()
                     && self.view.cursor.root == identity.cursor.root
                     && self.view.cursor.epoch == identity.cursor.epoch,
                 "原工作区已变化，请重新打开"
@@ -458,7 +460,7 @@ mod member_windows {
                 self.zone,
                 self.date,
                 Some(scope),
-                Frontend::Desktop,
+                self.frontend,
                 access,
                 (sdk, identity),
             )?;
@@ -475,14 +477,18 @@ mod member_windows {
         pub fn switch_owner(&self, owner: &WindowOwner) -> Result<Self> {
             ensure!(
                 Arc::ptr_eq(&self.login.anchor, &owner.anchor)
-                    && self.frontend == Frontend::Desktop
+                    && self.frontend.can_switch_account()
                     && self.view.cursor.root == owner.root
                     && self.view.cursor.epoch == owner.epoch,
                 "仅原库主窗口可返回本机账号"
             );
-            let access = Access::local("sdk");
-            let (sdk, identity) =
-                crate::Client::open_workbench(&self.socket, &self.root, &access, "sdk")?;
+            let access = Access::local(self.frontend.input());
+            let (sdk, identity) = crate::Client::open_workbench(
+                &self.socket,
+                &self.root,
+                &access,
+                self.frontend.input(),
+            )?;
             ensure!(
                 identity.cursor.root == owner.root
                     && identity.cursor.epoch == owner.epoch
@@ -676,22 +682,23 @@ mod member_windows {
         }
 
         fn connect_member(&self, ticket_path: &Path) -> Result<(Access, crate::Client, Identity)> {
-            ensure!(
-                self.frontend == super::super::Frontend::Desktop,
-                "需要桌面工作区"
-            );
+            ensure!(self.frontend.can_switch_account(), "需要交互式工作台");
             let _ = self.sdk_session()?;
             // Never use Access::load here. Absence or invalidity of the chosen
             // file is a hard error even in a window with owner credentials.
-            let access = super::super::Access::from_file(ticket_path, "sdk")
+            let access = super::super::Access::from_file(ticket_path, self.frontend.input())
                 .map_err(|_| anyhow::anyhow!("请选择有效的私有成员凭证文件（仅本人可读写）"))?;
             ensure!(
                 !access.is_remote() && !self.access.is_remote(),
                 "请在独立的远程工作区窗口中打开远程会话。"
             );
-            let (sdk, identity) =
-                crate::Client::open_workbench(&self.socket, &self.root, &access, "sdk")
-                    .map_err(|_| anyhow::anyhow!("凭证不可用，请核对当前库、会话和服务连接"))?;
+            let (sdk, identity) = crate::Client::open_workbench(
+                &self.socket,
+                &self.root,
+                &access,
+                self.frontend.input(),
+            )
+            .map_err(|_| anyhow::anyhow!("凭证不可用，请核对当前库、会话和服务连接"))?;
             let session = validate_login(&self.view.cursor, &identity)?;
             ensure!(
                 access.session_id() == Some(session) && access.scope() == Some(identity.scope),
@@ -829,7 +836,7 @@ mod member_windows {
             temporary: bool,
         ) -> Result<(SessionGuard, Identity)> {
             ensure!(
-                self.frontend == super::super::Frontend::Desktop && authorized(observed, user),
+                self.frontend.can_switch_account() && authorized(observed, user),
                 "请先给此成员授予当前范围的查看权限"
             );
             let owner = self.reviewed_owner(observed)?;
@@ -887,6 +894,10 @@ mod member_windows {
             identity: &Identity,
             guard: Option<SessionGuard>,
         ) -> Result<()> {
+            ensure!(
+                self.frontend == Frontend::Desktop,
+                "终端工作台使用独立窗口切换账号"
+            );
             let session = validate_login(&self.view.cursor, identity)?;
             let mut command = Command::new("/proc/self/exe");
             command

@@ -1,3 +1,4 @@
+use crate::tui::markdown::pointer::Pointer;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -18,7 +19,7 @@ use crate::tui::{
 
 const WIDE_SPLIT_MIN_WIDTH: u16 = 76;
 const WIDE_SPLIT_MIN_HEIGHT: u16 = 12;
-const SCOPE_RAIL_MIN_WIDTH: u16 = 108;
+pub(super) const SCOPE_RAIL_MIN_WIDTH: u16 = 108;
 
 fn is_wide_calendar(area: Rect) -> bool {
     area.width >= WIDE_SPLIT_MIN_WIDTH && area.height >= WIDE_SPLIT_MIN_HEIGHT
@@ -103,7 +104,13 @@ fn draw_date_bar(frame: &mut Frame<'_>, area: Rect, bar: &DateBarModel, theme: T
     frame.render_widget(Paragraph::new(right_line).right_aligned(), right_area);
 }
 
-pub(super) fn month(frame: &mut Frame<'_>, area: Rect, model: &MonthScreenModel, theme: Theme) {
+pub(super) fn month(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    model: &MonthScreenModel,
+    theme: Theme,
+    pointer: Option<&Pointer>,
+) {
     if area.width < 23 || usize::from(area.height) < model.weeks + 4 {
         let items = model
             .cells
@@ -134,12 +141,12 @@ pub(super) fn month(frame: &mut Frame<'_>, area: Rect, model: &MonthScreenModel,
     if is_wide_calendar(area) {
         let body = split_date_bar(frame, area, model.date_bar.as_ref(), theme);
         let (month_area, agenda_area) = split_month_workspace(frame, body, &model.scope, theme);
-        draw_month_grid(frame, month_area, model, true, theme);
+        draw_month_grid(frame, month_area, model, true, theme, pointer);
         draw_day_agenda_pane(frame, agenda_area, &model.day_agenda, false, true, theme);
         return;
     }
 
-    draw_month_grid(frame, area, model, false, theme);
+    draw_month_grid(frame, area, model, false, theme, pointer);
 }
 
 fn split_month_workspace(
@@ -195,6 +202,7 @@ fn draw_month_grid(
     model: &MonthScreenModel,
     focused_split: bool,
     theme: Theme,
+    pointer: Option<&Pointer>,
 ) {
     let wide_cells = area.width >= 44;
     let compact = area.width < 50;
@@ -239,6 +247,9 @@ fn draw_month_grid(
     } else {
         theme.panel(model.title.as_str())
     };
+    if let Some(p) = pointer {
+        p.month(block.inner(grid), model, tall);
+    }
     let table = Table::new(rows, [Constraint::Ratio(1, 7); 7])
         .column_spacing(0)
         .header(Row::new(headings).style(theme.title()))
@@ -341,7 +352,7 @@ pub(super) fn agenda(
     let body = split_date_bar(frame, area, model.date_bar.as_ref(), theme);
     if let Some(month_pane) = &model.month_pane {
         let (month_area, right_area) = split_month_workspace(frame, body, &month_pane.scope, theme);
-        draw_month_grid(frame, month_area, month_pane, false, theme);
+        draw_month_grid(frame, month_area, month_pane, false, theme, None);
         let day_agenda = model.day_agenda.as_ref().unwrap_or(&month_pane.day_agenda);
         if let Some(detail) = &model.detail {
             let [agenda_area, detail_area] =
@@ -430,7 +441,13 @@ pub(super) fn day(frame: &mut Frame<'_>, area: Rect, model: &DayScreenModel, the
     );
 }
 
-pub(super) fn week(frame: &mut Frame<'_>, area: Rect, week: &WeekScreenModel, theme: Theme) {
+pub(super) fn week(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    week: &WeekScreenModel,
+    theme: Theme,
+    pointer: Option<&Pointer>,
+) {
     let area = split_date_bar(frame, area, week.date_bar.as_ref(), theme);
     if area.width < 72 || area.height < 8 {
         let focus = week.compact_focus.as_deref();
@@ -480,7 +497,13 @@ pub(super) fn week(frame: &mut Frame<'_>, area: Rect, week: &WeekScreenModel, th
     );
     let [grid, preview] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
     let visible = usize::from(grid.height.saturating_sub(6));
-    let offset = (week.selected_hour + 1).saturating_sub(visible);
+    let offset = if pointer.is_some() {
+        week.selected_hour
+            .saturating_sub(visible / 2)
+            .min(week.timed_rows.len().saturating_sub(visible))
+    } else {
+        (week.selected_hour + 1).saturating_sub(visible)
+    };
     let rows = week
         .fixed_rows
         .iter()
@@ -496,6 +519,9 @@ pub(super) fn week(frame: &mut Frame<'_>, area: Rect, week: &WeekScreenModel, th
                     week_row(row, Style::default(), active, theme)
                 }),
         );
+    if let Some(p) = pointer {
+        p.week(theme.panel("").inner(grid), offset, week);
+    }
     let table = Table::new(
         rows,
         std::iter::once(Constraint::Length(8)).chain([Constraint::Fill(1); 7]),

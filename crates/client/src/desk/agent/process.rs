@@ -27,12 +27,16 @@ impl Protocol {
             Self::Json => "json",
             Self::Text => "text",
             Self::Pi => "pi",
+            Self::Codex => "codex",
+            Self::OpenCode => "opencode",
+            Self::Acp => "acp",
+            Self::Cli => "cli",
+            Self::Tui => "tui",
         }
     }
 }
 
 impl Adapter {
-    #[cfg(feature = "host")]
     pub(super) fn binding(&self) -> Result<mcbtodo_domain::Id> {
         use mcbtodo_domain::Id;
         let path = self.profile.executable()?;
@@ -59,12 +63,25 @@ impl Adapter {
         payload: &[u8],
         focus: bool,
         background: bool,
+        draft: bool,
         check: impl Fn() -> Result<()>,
     ) -> Result<(Response, Vec<Tool>)> {
         let mut decoder = stream::Decoder::default();
-        let plain = self.profile.protocol != Protocol::Json;
+        let mode = self.profile.protocol;
+        ensure!(
+            !mode.conversational() && mode != Protocol::Tui,
+            "该程序不能作为单轮命令运行"
+        );
+        let plain = mode != Protocol::Json;
         let input;
-        let payload = if plain {
+        let payload = if mode == Protocol::Cli {
+            input = format!(
+                "{}\n",
+                super::native::prompt(payload, focus || background, draft)?
+            );
+            ensure!(input.len() <= LIMIT, "发送内容超过 64 KiB");
+            input.as_bytes()
+        } else if plain {
             input = plain_input(payload)?;
             input.as_bytes()
         } else {
@@ -91,7 +108,10 @@ impl Adapter {
             background || !self.skills.is_empty() || plain,
             &check,
         )?;
-        if plain {
+        if mode == Protocol::Cli {
+            let (reply, _) = decoder.finish_text()?;
+            Ok((super::native::response(&reply.message, focus)?, vec![]))
+        } else if plain {
             decoder.finish_text()
         } else {
             decoder.finish(focus)
@@ -146,7 +166,7 @@ impl Profile {
             self.isolated(program, scratch.path())?
         } else {
             let mut command = Command::new(program);
-            command.args(&self.args);
+            command.env_clear().args(&self.args);
             command
         };
         control.check()?;
@@ -167,7 +187,6 @@ impl Profile {
         };
         let deadline = Instant::now() + Duration::from_millis(self.timeout_ms.unwrap_or(default));
         let mut child = command
-            .env_clear()
             .current_dir(scratch.path())
             .process_group(0)
             .stdin(Stdio::piped())
@@ -248,8 +267,28 @@ fn wait(
 }
 
 impl Profile {
-    fn isolated(&self, program: PathBuf, home: &std::path::Path) -> Result<Command> {
+    pub(super) fn isolated(&self, program: PathBuf, home: &std::path::Path) -> Result<Command> {
         let mut command = Command::new("/usr/bin/bwrap");
+        command.env_clear();
+        if matches!(self.protocol, Protocol::Acp | Protocol::Cli) {
+            // Only explicitly named model credentials enter the sandbox.
+            // Do not put their values on bwrap's command line.
+            for key in &self.env {
+                let value = std::env::var_os(key)
+                    .filter(|s| !s.is_empty())
+                    .with_context(|| format!("未设置模型环境变量 {key}，未启动程序"))?;
+                command.env(key, value);
+            }
+            for file in [
+                "/etc/resolv.conf",
+                "/etc/hosts",
+                "/etc/ssl/certs/ca-certificates.crt",
+            ] {
+                if let Ok(source) = fs::canonicalize(file) {
+                    command.arg("--ro-bind").arg(source).arg(file);
+                }
+            }
+        }
         command
             .args([
                 "--unshare-all",

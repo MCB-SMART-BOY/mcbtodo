@@ -17,6 +17,8 @@ use super::{
     review::{ReviewViewport, append_review_line},
 };
 
+mod fields;
+use fields::Fields;
 mod resume;
 pub(super) use resume::{Resume, ResumeScreen};
 
@@ -93,6 +95,9 @@ pub(super) enum Step {
     Review,
     Show,
     Open(Kind, String),
+    Desktop(Kind),
+    Drag(FocusIdentity, DateTimeSpan),
+    ClearDue,
     Prepare,
     Confirm,
     Follow(Id),
@@ -107,6 +112,7 @@ struct Target {
 }
 
 struct Draft {
+    fields: Fields,
     kind: Kind,
     day: NaiveDate,
     timezone: Tz,
@@ -151,7 +157,7 @@ pub(super) fn escaped(text: &str) -> String {
     result
 }
 
-fn span_label(span: DateTimeSpan, zone: Tz) -> String {
+pub(super) fn span_label(span: DateTimeSpan, zone: Tz) -> String {
     let start = span.start().with_timezone(&zone);
     let end = span.end().with_timezone(&zone);
     let end_format = if start.date_naive() == end.date_naive() {
@@ -173,6 +179,7 @@ impl Draft {
         paths: &WorkspacePaths,
         kind: Kind,
         value: String,
+        desktop: bool,
     ) -> Result<Self> {
         ensure!(
             matches!(vault, Workspace::Daemon { .. }),
@@ -182,6 +189,10 @@ impl Draft {
             .workspace_zone
             .context("Workspace timezone unavailable")?;
         let mut day = state.day;
+        let mut fields = Fields {
+            desktop,
+            ..Default::default()
+        };
         let target = match (kind, &state.overlay) {
             (Kind::Add | Kind::Capture, _) => None,
             (Kind::File, _) => {
@@ -206,12 +217,9 @@ impl Draft {
             }
             (_, Overlay::Resume(panel)) => Some(panel.target(kind)?),
             _ => {
-                let focus = match &state.overlay {
-                    Overlay::Inspect(panel) => panel.schedulable().map(FocusIdentity::Document),
-                    Overlay::Workbench(panel) => Some(FocusIdentity::Document(panel.work()?.0)),
-                    _ => state.selected_focus(vault),
-                }
-                .context("Select work in Graph, Outline, Day or Agenda")?;
+                let focus = state
+                    .markdown_focus(vault)
+                    .context("Select work in Graph, Outline, Day or Agenda")?;
                 let id = focus.document_id();
                 let (item, revision, blocks) = daemon_client::edit_target(paths, id)?;
                 if let Overlay::Workbench(panel) = &state.overlay {
@@ -251,9 +259,15 @@ impl Draft {
                     );
                 }
                 let replace = if matches!(kind, Kind::Move | Kind::Unschedule) {
-                    let span = selected_span(focus, &blocks)?;
-                    day = span.start().with_timezone(&timezone).date_naive();
-                    Some(span)
+                    if desktop && matches!(focus, FocusIdentity::Document(_)) && blocks.len() > 1 {
+                        fields.choices = blocks.iter().map(|b| b.when).collect();
+                        None
+                    } else {
+                        let span = selected_span(focus, &blocks)?;
+                        ensure!(blocks.iter().any(|b| b.when == span), "时段已更新，请刷新");
+                        day = span.start().with_timezone(&timezone).date_naive();
+                        Some(span)
+                    }
                 } else {
                     None
                 };
@@ -267,6 +281,7 @@ impl Draft {
             }
         };
         Ok(Self {
+            fields,
             kind,
             day,
             timezone,
@@ -276,7 +291,17 @@ impl Draft {
     }
 
     fn block(&self) -> Result<DateTimeSpan> {
-        input_block(&self.value, self.day, self.timezone)
+        if self.fields.desktop && !self.fields.end.is_empty() {
+            let start = self.value.trim();
+            let from = if start.contains(['T', ' ']) {
+                start.to_owned()
+            } else {
+                format!("{} {start}", self.day)
+            };
+            parse_block(&from, self.fields.end.trim(), self.timezone).map_err(anyhow::Error::msg)
+        } else {
+            input_block(&self.value, self.day, self.timezone)
+        }
     }
 }
 
@@ -307,8 +332,21 @@ impl Draft {
             Kind::Add | Kind::After => (
                 Edit::Add {
                     title: value.to_owned(),
-                    to: None,
-                    after: self.target.iter().map(|t| t.id.to_string()).collect(),
+                    to: (!self.fields.to.trim().is_empty())
+                        .then(|| self.fields.to.trim().to_owned()),
+                    after: self
+                        .target
+                        .iter()
+                        .map(|t| t.id.to_string())
+                        .chain(
+                            self.fields
+                                .after
+                                .split([',', '，'])
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned),
+                        )
+                        .collect(),
                 },
                 format!("New work  {}", escaped(value)),
             ),
@@ -483,12 +521,49 @@ impl Panel {
         std::mem::take(&mut self.previous)
     }
 
+    pub(super) fn control(&mut self, key: KeyCode) -> Action {
+        use KeyCode::*;
+        match (&self.stage, key) {
+            (Stage::Review(..), Char('e')) if self.draft.kind.has_value() => {
+                self.change(Stage::Input)
+            }
+            (Stage::Input, Char('u')) => self.draft.active_mut().clear(),
+            (Stage::Input, Char('d')) if self.draft.kind == Kind::Due => {
+                self.draft.value = "clear".into();
+                return Action::Daily(Step::Prepare);
+            }
+            (Stage::Unlocked(_), Char('l')) => return Action::Continue,
+            _ => {}
+        }
+        Action::Continue
+    }
     pub(super) fn handle(&mut self, key: KeyEvent) -> Option<Action> {
         let pressed = key.kind == KeyEventKind::Press;
         if key.code == KeyCode::Esc {
             return None;
         }
+        if !self.draft.fields.choices.is_empty() {
+            if key.code == KeyCode::Enter && pressed {
+                let draft = &mut self.draft;
+                let span = draft.fields.choices[draft.fields.chosen];
+                draft.day = span.start().with_timezone(&draft.timezone).date_naive();
+                draft.target.as_mut().unwrap().replace = Some(span);
+                draft.fields.choices.clear();
+                if draft.kind == Kind::Unschedule {
+                    return Some(Action::Daily(Step::Prepare));
+                }
+                draft.fill_time();
+            } else {
+                super::workbench::move_cursor(
+                    &mut self.draft.fields.chosen,
+                    self.draft.fields.choices.len(),
+                    key.code,
+                );
+            }
+            return Some(Action::Continue);
+        }
         match &self.stage {
+            Stage::Input if self.draft.field_key(key.code) => {}
             Stage::Input => match key.code {
                 KeyCode::Enter if pressed => return Some(Action::Daily(Step::Prepare)),
                 KeyCode::Backspace => {
@@ -498,12 +573,18 @@ impl Panel {
                 code => self.viewport.scroll(code),
             },
             Stage::Review(..) | Stage::Complete => match key.code {
-                KeyCode::Char('y') if pressed => return Some(Action::Daily(Step::Confirm)),
+                KeyCode::Char('y') | KeyCode::Enter
+                    if pressed && (key.code != KeyCode::Enter || self.draft.fields.desktop) =>
+                {
+                    return Some(Action::Daily(Step::Confirm));
+                }
                 KeyCode::Char('n') => return None,
                 KeyCode::Backspace if self.draft.kind.has_value() => self.change(Stage::Input),
                 code => self.viewport.scroll(code),
             },
-            Stage::Unlocked(receipt) if key.code == KeyCode::Enter && pressed => {
+            Stage::Unlocked(receipt)
+                if matches!(key.code, KeyCode::Enter | KeyCode::Char('u' | 'U')) && pressed =>
+            {
                 return receipt
                     .unlocked
                     .first()
@@ -572,10 +653,34 @@ impl State {
             self.message = format!("Enter for dependencies · {back} to return");
             return Ok(());
         }
+        let desktop = matches!(step, Step::Desktop(_) | Step::ClearDue | Step::Drag(..));
+        let mut proposal = None;
+        if let Step::Drag(source, span) = step {
+            ensure!(
+                self.markdown_focus(vault) == Some(source),
+                "所选时段已变化，请重新拖动"
+            );
+            step = Step::Open(Kind::Move, span.start().to_rfc3339());
+            proposal = Some(span);
+        }
+        if step == Step::ClearDue {
+            step = Step::Open(Kind::Due, "clear".into());
+        }
+
+        if let Step::Desktop(kind) = step {
+            step = Step::Open(kind, String::new());
+        }
         if let Step::Open(kind, value) = step {
             let has_input = !value.is_empty();
-            let draft = Draft::open(self, vault, paths, kind, value)?;
-            let stage = if kind.has_value() {
+            let mut draft = Draft::open(self, vault, paths, kind, value, desktop)?;
+            if desktop {
+                draft.initialize(paths)?;
+                if let Some(span) = proposal {
+                    draft.value = span.start().to_rfc3339();
+                    draft.fields.end = span.end().to_rfc3339();
+                }
+            }
+            let stage = if kind.has_value() || !draft.fields.choices.is_empty() {
                 Stage::Input
             } else {
                 draft.prepare(paths)?
@@ -597,7 +702,15 @@ impl State {
         };
         let kind = panel.draft.kind;
         match (step, &panel.stage) {
-            (Step::Prepare, Stage::Input) => panel.change(panel.draft.prepare(paths)?),
+            (Step::Prepare, Stage::Input) => {
+                let stage = panel.draft.prepare(paths)?;
+                let direct = panel.draft.fields.desktop
+                    && matches!(kind, Kind::Add | Kind::After | Kind::Capture);
+                panel.change(stage);
+                if direct {
+                    return self.run_daily(Step::Confirm, vault, paths);
+                }
+            }
             (Step::Confirm, Stage::Review(edit, _)) => {
                 match daemon_client::edit(paths, edit.clone()) {
                     Ok(receipt) => self.edited(vault, kind, receipt),
@@ -790,7 +903,7 @@ impl Panel {
         let hints = match &self.stage {
             Stage::Input => {
                 heading = " Edit ";
-                input = Some(draft.value.as_str());
+                input = Some(draft.active());
                 match draft.kind {
                     Kind::Add | Kind::After => text.push_str("Work title"),
                     Kind::Rename => text.push_str("New title"),
@@ -799,12 +912,28 @@ impl Panel {
                     Kind::Due => text.push_str("YYYY-MM-DD or clear"),
                     _ => text.push_str("[YYYY-MM-DD] HH:MM HH:MM"),
                 }
-                ["Enter review  Esc cancel", "Enter review  Esc"]
+                if draft.fields.desktop {
+                    draft.describe(&mut text);
+                    if draft.schedule() {
+                        [
+                            "Tab 切换 · ←→ 15 分 · PgUp/PgDn 1 小时 · Enter 预览 · Esc",
+                            "Tab 切换 · Enter 预览",
+                        ]
+                    } else if matches!(draft.kind, Kind::Add | Kind::After | Kind::Capture) {
+                        ["Tab 切换 · Enter 保存 · Esc 取消", "Enter 保存 · Esc"]
+                    } else {
+                        ["Enter 复核 · Esc 取消", "Enter 复核 · Esc"]
+                    }
+                } else {
+                    ["Enter review  Esc cancel", "Enter review  Esc"]
+                }
             }
             Stage::Review(_, review) => {
                 heading = " Review ";
                 text.push_str(review);
-                if !draft.kind.has_value() {
+                if draft.fields.desktop {
+                    ["Enter 保存 · Ctrl+E 修改 · Esc 取消", "Enter 保存 · Esc"]
+                } else if !draft.kind.has_value() {
                     ["y save  ↑↓ scroll  Esc cancel", "y save  ↑↓  Esc"]
                 } else {
                     [

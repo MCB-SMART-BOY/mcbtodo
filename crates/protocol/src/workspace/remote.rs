@@ -18,14 +18,14 @@ use std::{
 };
 
 #[derive(Clone)]
-pub(super) struct Server {
+pub(crate) struct Server {
     pub(super) address: SocketAddr,
     pub(super) issuer: [u8; 32],
     config: Arc<ClientConfig>,
 }
 
 impl Server {
-    pub(super) fn new(address: SocketAddr, pem: &str) -> Result<Self, ProtocolError> {
+    pub(crate) fn new(address: SocketAddr, pem: &str) -> Result<Self, ProtocolError> {
         if address.port() == 0 || address.ip().is_unspecified() || address.ip().is_multicast() {
             return Err(ProtocolError::Workspace(
                 "expected a concrete TLS endpoint".into(),
@@ -83,22 +83,28 @@ impl Server {
             )));
         }
         let cancel = AtomicBool::new(false);
-        let connect = || -> io::Result<_> {
-            let deadline = Instant::now()
-                .checked_add(timeout)
-                .ok_or(io::ErrorKind::InvalidInput)?;
-            let socket = TcpStream::connect_timeout(&self.address, timeout)?;
-            let mut socket = DeadlineTcp::new(socket, deadline, &cancel);
-            let mut tls = ClientConnection::new(
-                self.config.clone(),
-                ServerName::IpAddress(self.address.ip().into()),
-            )
-            .map_err(io::Error::other)?;
-            tls.complete_io(&mut socket)?;
-            Ok(StreamOwned::new(tls, socket))
-        };
-        let mut stream = connect().map_err(|e| NotSent(e.into()))?;
+        let mut stream = self
+            .connect(timeout, &cancel)
+            .map_err(|e| NotSent(e.into()))?;
         transact(&mut stream, None, Some(target), access.clone(), command)
+    }
+    pub(crate) fn connect<'a>(
+        &self,
+        timeout: Duration,
+        cancel: &'a AtomicBool,
+    ) -> io::Result<StreamOwned<ClientConnection, DeadlineTcp<'a>>> {
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let socket = TcpStream::connect_timeout(&self.address, timeout)?;
+        let mut socket = DeadlineTcp::new(socket, deadline, cancel);
+        let mut tls = ClientConnection::new(
+            self.config.clone(),
+            ServerName::IpAddress(self.address.ip().into()),
+        )
+        .map_err(io::Error::other)?;
+        tls.complete_io(&mut socket)?;
+        Ok(StreamOwned::new(tls, socket))
     }
 }
 

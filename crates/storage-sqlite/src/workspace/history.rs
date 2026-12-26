@@ -571,6 +571,10 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
                     );
                     ordinal += 1;
                 }
+                Change::Relation(_) | Change::RemovedRelation(_) => {
+                    facts.replay_relation(change, head.root)?;
+                    continue;
+                }
                 Change::Resource(r) => {
                     let prior = revisions.entry(r.revision).or_insert_with(|| r.clone());
                     ensure!(

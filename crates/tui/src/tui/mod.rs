@@ -1,5 +1,6 @@
 mod calendar;
 mod calendar_async;
+mod clipboard;
 mod command;
 mod creation;
 mod daemon_views;
@@ -11,6 +12,7 @@ mod desk;
 mod graph;
 mod inspector;
 mod keymap;
+mod markdown;
 mod picker;
 mod proposal_review;
 mod registry;
@@ -21,12 +23,16 @@ mod screen_data;
 mod screen_model;
 mod session;
 mod settings;
+#[cfg(target_os = "linux")]
+mod setup;
 mod task_workspace;
 mod theme;
 mod time_block;
 mod timeline;
 mod undo;
 mod watch;
+#[cfg(target_os = "linux")]
+pub use setup::choose_workspace;
 mod work_item_batch;
 mod work_item_edit;
 mod work_query;
@@ -35,8 +41,8 @@ mod workflow;
 mod workspace;
 
 #[cfg(unix)]
-pub use desk::run_workspace;
-pub use session::{TuiStart, repair_config, run};
+pub use desk::{run_week, run_workspace, run_workspace_with_options};
+pub use session::{TuiOptions, TuiStart, repair_config, run, run_with_options};
 
 /// Check an optional keymap without initializing a terminal.
 pub fn validate_keymap(paths: &mcbtodo_platform::WorkspacePaths) -> anyhow::Result<()> {
@@ -305,6 +311,7 @@ enum Action {
     OpenSettings,
     Settings(settings::Command),
     Timer(TimerOperation),
+    Markdown(markdown::Step),
     CreateCalendar(creation::Submission),
     CreateReminder(creation::Submission),
     CreateTimeBlock(time_block::Submission),
@@ -361,8 +368,10 @@ struct CalendarBackEntry {
 }
 
 struct State {
+    markdown: markdown::Controls,
     day: NaiveDate,
     follow_today: bool,
+    six_weeks: bool,
     today: NaiveDate,
     anchor: Option<NaiveDate>,
     view: View,
@@ -399,8 +408,10 @@ struct State {
 impl State {
     fn new(day: NaiveDate) -> Self {
         Self {
+            markdown: Default::default(),
             day,
             follow_today: false,
+            six_weeks: false,
             today: day,
             anchor: None,
             view: View::Month,
@@ -750,12 +761,29 @@ impl State {
         Ok(calendar?.iter().map(calendar_focus).collect())
     }
 
+    fn calendar_window(&self, view: View) -> mcbtodo_domain::time::DateSpan {
+        self.calendar_window_at(view, self.day)
+    }
+
+    fn calendar_window_at(&self, view: View, day: NaiveDate) -> mcbtodo_domain::time::DateSpan {
+        if self.six_weeks && matches!(view, View::Day | View::Week | View::Month) {
+            let start = calendar::monday_of(day.with_day(1).expect("valid first day"));
+            return calendar::window(View::Agenda, day, (start, start + Days::new(41)));
+        }
+        calendar::window(view, day, self.selected_range())
+    }
+
     fn calendar_entries(&self, vault: &Workspace, view: View) -> Result<Vec<CalendarItem>> {
-        let dates = calendar::window(view, self.day, self.selected_range());
-        match vault {
+        let dates = self.calendar_window(view);
+        let mut rows = match vault {
             Workspace::Daemon { timezone, views } => views.calendar(dates, *timezone),
             Workspace::Local(vault) => project_calendar(vault, dates),
+        }?;
+        let visible = calendar::window(view, self.day, self.selected_range());
+        if visible != dates {
+            rows.retain(|row| row.occurrence.in_range(visible, vault.timezone()));
         }
+        Ok(rows)
     }
 
     fn outline_rows(&self, vault: &Workspace) -> Result<Arc<Vec<OutlineItem>>> {
@@ -781,7 +809,7 @@ impl State {
             && match vault {
                 Workspace::Local(_) => true,
                 Workspace::Daemon { timezone, views } => {
-                    let dates = calendar::window(View::Month, self.day, self.selected_range());
+                    let dates = self.calendar_window(View::Month);
                     views.calendar(dates, *timezone).is_ok()
                 }
             }
@@ -802,7 +830,8 @@ impl State {
             self.day,
             vault.timezone(),
             self.calendar_entries(vault, View::Week)?,
-        ))
+        )
+        .with_slots(self.workspace_zone.is_some()))
     }
 
     fn selection_mode(&self) -> registry::Mode {
@@ -1330,6 +1359,9 @@ impl State {
         use Action::*;
         if key.kind == KeyEventKind::Release {
             return Continue;
+        }
+        if let Some(action) = self.markdown_key(key, vault) {
+            return action;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return if key.code == KeyCode::Char('c') {
@@ -2526,6 +2558,9 @@ impl State {
     }
 
     fn paste_command(&mut self, text: &str) {
+        if self.markdown_paste(text) {
+            return;
+        }
         if let Overlay::WorkItemEdit(form) = &mut self.overlay {
             form.paste(text);
             return;
@@ -2564,12 +2599,8 @@ impl State {
             self.overlay.under_command(),
             Overlay::Workbench(_) | Overlay::Resume(_) | Overlay::Daily(_)
         );
-        let target = (projection.uses_calendar() && !covered).then(|| {
-            (
-                calendar::window(projection, self.day, self.selected_range()),
-                *timezone,
-            )
-        });
+        let target = (projection.uses_calendar() && !covered)
+            .then(|| (self.calendar_window(projection), *timezone));
         let update = views.sync_calendar_window(target);
         self.apply_calendar_update(vault, update)
     }

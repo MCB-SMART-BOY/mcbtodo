@@ -96,6 +96,7 @@ pub enum Right {
     Decide,
     Draft,
     Notes,
+    Citations,
     Delegate,
     Tool,
     Manage,
@@ -109,6 +110,7 @@ impl Right {
             Decide => Self::Decide,
             Draft => Self::Draft,
             Notes => Self::Notes,
+            Citations => Self::Citations,
             Delegate => Self::Delegate,
             Tool => Self::Tool,
             Manage => Self::Manage,
@@ -292,7 +294,12 @@ impl Client {
     }
 
     pub fn connect(mut endpoint: Endpoint, credentials: Credentials) -> Result<Self, ClientError> {
-        if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+        if !cfg!(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android",
+            windows
+        )) {
             return Err(ClientError::Incompatible);
         }
         if endpoint.timeout.is_zero() || endpoint.timeout > Duration::from_secs(300) {

@@ -1,12 +1,14 @@
 //! One root-bound exchange. Only an absent listener permits offline opening.
 //! Apply uses the durable request identity when the client loses its reply.
 mod access;
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "android", test))]
 mod attached;
-#[cfg(any(windows, target_os = "macos", test))]
-pub use attached::{Attached, serve_attached};
+#[cfg(any(windows, target_os = "macos", target_os = "android", test))]
+pub use attached::Attached;
+#[cfg(all(not(target_os = "android"), any(windows, target_os = "macos", test)))]
+pub use attached::serve_attached;
 mod outcome;
-mod remote;
+pub(crate) mod remote;
 use crate::{ProtocolError, wire};
 pub use access::{Access, secret};
 use mcbtodo_domain::workspace::access::Caller;
@@ -250,11 +252,16 @@ fn exchange(
             .exchange(identity, access, command, timeout)
             .map(Some);
     }
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "android"))]
     {
         attached::exchange(socket, root, identity, access, command, timeout)
     }
-    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    )))]
     {
         let _ = (socket, root, identity, access, command, timeout);
         Ok(None)

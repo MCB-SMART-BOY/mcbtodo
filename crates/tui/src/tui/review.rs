@@ -109,6 +109,23 @@ struct SourcePosition {
 }
 
 impl ReviewViewport {
+    #[cfg(unix)]
+    pub(super) fn first_visible_line(&self) -> usize {
+        self.0.get().first_source.line
+    }
+
+    #[cfg(unix)]
+    pub(super) fn jump_to_line(&self, line: usize) {
+        let mut bounds = self.0.get();
+        bounds.resume_source_row = Some(line);
+        self.0.set(bounds);
+    }
+
+    pub(super) fn at_end(&self) -> bool {
+        let bounds = self.0.get();
+        bounds.height > 0 && bounds.offset == bounds.last_offset
+    }
+
     fn visible_rows(&self, rows: &[ReviewRow], width: u16, height: u16) -> Range<usize> {
         let total = rows.len();
         let height = usize::from(height);

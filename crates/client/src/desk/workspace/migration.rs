@@ -363,6 +363,26 @@ impl Prepared {
         zone: Tz,
         date: Option<NaiveDate>,
     ) -> Result<Desk> {
+        self.connect_as(paths, zone, date, super::super::Frontend::Desktop)
+    }
+
+    /// Confirm the prepared generation without changing the terminal input identity.
+    pub fn connect_terminal(
+        &self,
+        paths: &WorkspacePaths,
+        zone: Tz,
+        date: Option<NaiveDate>,
+    ) -> Result<Desk> {
+        self.connect_as(paths, zone, date, super::super::Frontend::Terminal)
+    }
+
+    fn connect_as(
+        &self,
+        paths: &WorkspacePaths,
+        zone: Tz,
+        date: Option<NaiveDate>,
+        frontend: super::super::Frontend,
+    ) -> Result<Desk> {
         self.plan.check(paths)?;
         let root = self.plan.destination();
         ensure!(
@@ -382,7 +402,8 @@ impl Prepared {
         )?;
         ensure!(head == self.review.head, SetupIssue::RootChanged);
         self.select_after(paths, || {
-            let desk = Desk::calendar(paths, root.to_owned(), zone, date, None)?;
+            let desk =
+                Desk::connect_interactive(paths, root.to_owned(), zone, date, None, frontend)?;
             ensure!(desk.view.cursor == head, SetupIssue::RootChanged);
             ensure!(
                 desk.is_owner()

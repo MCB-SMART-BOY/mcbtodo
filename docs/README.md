@@ -1,5 +1,7 @@
 # mcbtodo 使用与开发手册
 
+[IPC 11 开发分支 · 资料来源、长期引用和恢复验收](vault-sources.md)
+
 [0.10.1 团队交接与桌面升级](release-0.10.1.md) · [0.10.0 Scope 授权、TLS 与 IPC 9](release-0.10.md) · [0.9.1 传输、依赖与建库修复](release-0.9.1.md) · [0.9.0 并行执行与 IPC 5](release-0.9.0.md) · [0.8.0 核心独立升级与 IPC 4](release-0.8.0.md) · [0.7.5 跨平台桌面与版本配对](release-0.7.5.md) · [0.7.4 核心与 SDK 配对](release-0.7.4.md) · [0.7.3 投影重建与升级](release-0.7.3.md) · [0.7.2 依赖与回滚](release-0.7.2.md) · [0.7.1 依赖查询和投影](release-0.7.1.md) · [0.7.0 组合安装与旧版本切换](release-0.7.md)
 
 [安装程序](../distro/README.md) → [桌面首次使用](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查 Linux 服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.10.1.md)和[升级与恢复](migration.md)。
@@ -23,6 +25,7 @@ Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows
 | 收集想法、添加依赖、设置截止日和时间块 | [从空库到第一次解锁](daily-loop.md) · [可运行的示例库](../examples/README.md) |
 | 过了一晚，昨天的工作怎么办 | [跨日整理、调整依赖、重开与撤回](resume.md) |
 | 人和 Agent 一起排一天 | [MCP 配置与权限](mcp-daily.md) → [看差异、调整、部分采纳、提交与撤回](day-plans.md) |
+| 接入本机 Agent 或编写自己的程序 | [终端、ACP、CLI 与配置](agent-programs.md) · [一个程序接入工作台和工作流](agent-workflow-bridge.md) |
 | 管理 OpenCode、Codex、服务与权限 | [桌面设置](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#打开桌面设置) · [成员授权](scope-shell.md#在桌面核对成员授权) · [本机限制](scope-shell.md#限制本机-agent) |
 | 换成终端或桌面操作 | [TUI](tui-daily.md) · [Linux 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md) · [路径、时区、主题与键位](settings.md) |
 | 找空闲、移动时间块、重复任务和提醒 | [日历与可用时间](calendar.md) · [专注计时与日报](focus-reports.md) |

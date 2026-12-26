@@ -252,6 +252,7 @@ fn requires(source: &WorkItem, target: Id) -> Relation {
         kind: RelationKind::Requires,
         source: source.id,
         target,
+        binding: None,
     }
 }
 

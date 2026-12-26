@@ -153,7 +153,7 @@ fn rejection_is_readable_by_legacy_peers_but_never_an_admissible_reply() {
     let value: serde_json::Value = serde_json::from_slice(&bytes[4..]).unwrap();
     assert_eq!(
         value,
-        serde_json::json!({"protocol_version": 11, "body": null})
+        serde_json::json!({"protocol_version": 12, "body": null})
     );
     assert!(matches!(
         wire::read::<serde_json::Value>(&mut bytes.as_slice()),
@@ -177,47 +177,45 @@ fn reject_obsolete_protocol_before_dispatching_a_valid_request() {
 }
 
 #[test]
-fn workspace_ipc_eleven_rejects_legacy_frames_on_both_paths() {
+fn workspace_ipc_twelve_rejects_legacy_frames_on_both_paths() {
     let mut frame = Vec::new();
     wire::write(&mut frame, &Request::Status).unwrap();
     let envelope: serde_json::Value = serde_json::from_slice(&frame[4..]).unwrap();
-    assert_eq!(envelope["protocol_version"], 11);
+    assert_eq!(envelope["protocol_version"], 12);
+    assert_eq!(
+        envelope["workspace_contract"],
+        "segments-v2.plan-set-v1.vault-v1"
+    );
 
-    // IPC 9 would silently omit extra blocks and plan sources.
-    let previous = br#"{"protocol_version":9,"body":{"command":"status"}}"#;
-    let mut old_frame = (previous.len() as u32).to_be_bytes().to_vec();
-    old_frame.extend_from_slice(previous);
-    assert!(matches!(
-        wire::read::<Request>(&mut old_frame.as_slice()),
-        Err(ProtocolError::UnsupportedVersion(9))
-    ));
-    assert!(matches!(
-        wire::read_reply(&mut old_frame.as_slice()),
-        Err(ProtocolError::UnsupportedVersion(9))
-    ));
-
-    // IPC 8 derives authority from a fixed management roster and has no ticket mode.
-    let old = br#"{"protocol_version":8,"body":{"command":"status"}}"#;
-    let mut frame = (old.len() as u32).to_be_bytes().to_vec();
-    frame.extend_from_slice(old);
-    assert!(matches!(
-        wire::read::<Request>(&mut frame.as_slice()),
-        Err(ProtocolError::UnsupportedVersion(8))
-    ));
-    assert!(matches!(
-        wire::read_reply(&mut frame.as_slice()),
-        Err(ProtocolError::UnsupportedVersion(8))
-    ));
+    // IPC 8 predates management tickets. IPC 9/10 lack segments or citations.
+    // Vault used IPC 11 without a profile, Phase 4 used a schedule-only profile.
+    for version in [8, 9, 10, 11] {
+        let mut old = serde_json::json!({"protocol_version":version,"body":{"command":"status"}});
+        for profile in [None, Some("segments-v2.plan-set-v1")] {
+            if let Some(profile) = profile {
+                old["workspace_contract"] = profile.into();
+            }
+            let bytes = serde_json::to_vec(&old).unwrap();
+            let mut frame = (bytes.len() as u32).to_be_bytes().to_vec();
+            frame.extend_from_slice(&bytes);
+            for err in [
+                wire::read::<Request>(&mut frame.as_slice()).unwrap_err(),
+                wire::read_reply(&mut frame.as_slice()).unwrap_err(),
+            ] {
+                assert!(matches!(err, ProtocolError::UnsupportedVersion(v) if v == version));
+            }
+        }
+    }
 }
 
 #[test]
 fn reports_version_before_decoding_an_unknown_request() {
-    let json = br#"{"protocol_version":12,"body":{"command":"future_command"}}"#;
+    let json = br#"{"protocol_version":13,"body":{"command":"future_command"}}"#;
     let mut contents = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
     contents.extend_from_slice(json);
     assert!(matches!(
         wire::read::<Request>(&mut Cursor::new(contents)),
-        Err(ProtocolError::UnsupportedVersion(12))
+        Err(ProtocolError::UnsupportedVersion(13))
     ));
 }
 
@@ -467,11 +465,11 @@ fn daily_batch_and_single_keep_the_same_cursors_even_across_frames() {
 }
 
 #[test]
-fn reject_parallel_previews_and_unidentified_or_wrong_contracts_before_body_decode() {
+fn reject_missing_and_wrong_contracts_before_body_decode() {
     for json in [
-        r#"{"protocol_version":10,"body":{"command":"status"}}"#,
-        r#"{"protocol_version":11,"body":{"command":"status"}}"#,
-        r#"{"protocol_version":11,"workspace_contract":"different","body":{"command":"status"}}"#,
+        r#"{"protocol_version":12,"body":{"command":"status"}}"#,
+        r#"{"protocol_version":12,"workspace_contract":"segments-v2.plan-set-v1","body":{"command":"unknown"}}"#,
+        r#"{"protocol_version":12,"workspace_contract":"different","body":null}"#,
     ] {
         let mut frame = (json.len() as u32).to_be_bytes().to_vec();
         frame.extend_from_slice(json.as_bytes());
@@ -479,7 +477,7 @@ fn reject_parallel_previews_and_unidentified_or_wrong_contracts_before_body_deco
             wire::read::<Request>(&mut frame.as_slice()).unwrap_err(),
             wire::read_reply(&mut frame.as_slice()).unwrap_err(),
         ] {
-            assert!(err.to_string().contains("unsupported IPC"), "{err}");
+            assert!(matches!(err, ProtocolError::UnsupportedContract), "{err}");
         }
     }
 }

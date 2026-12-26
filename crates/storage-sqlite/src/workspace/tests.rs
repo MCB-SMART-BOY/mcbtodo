@@ -1,4 +1,5 @@
 use super::*;
+mod citations;
 
 const PHASE: &str = "MCB_TEST_STOP_WORKSPACE";
 const TARGET: &str = "MCB_TEST_WORKSPACE_PATH";
@@ -16,7 +17,7 @@ fn accept(r: &mut Recovered, action: Action, key: Id) -> Result<Receipt> {
     accept_as(r, action, key, None)
 }
 
-fn accept_admin(r: &mut Recovered, change: Change, key: Id) -> Result<Receipt> {
+pub(super) fn accept_admin(r: &mut Recovered, change: Change, key: Id) -> Result<Receipt> {
     let user = r.state.local_user().unwrap().id;
     let actor = access::Attribution {
         user,
@@ -44,7 +45,7 @@ fn accept_as(
     accept_batch(r, vec![action], key, actor)
 }
 
-fn accept_batch(
+pub(super) fn accept_batch(
     r: &mut Recovered,
     actions: Vec<Action>,
     key: Id,

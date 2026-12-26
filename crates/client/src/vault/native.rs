@@ -5,6 +5,16 @@ use crate::{Right, Session};
 use anyhow::{Context, ensure};
 
 impl Vault for Session {
+    fn identity(&self) -> Result<VaultIdentity> {
+        let me = Session::identity(self)?;
+        Ok(VaultIdentity {
+            vault: me.cursor().root().0,
+            epoch: me.cursor().epoch().0,
+        })
+    }
+    fn resolve(&self, address: &Address) -> Result<Resolution> {
+        self.resolve_native(address)
+    }
     fn operations(&self) -> Result<Operations<'_>> {
         let identity = self.identity()?;
         // The native handshake already requires Daily and Receipt. A scoped
@@ -41,7 +51,7 @@ impl Session {
         self.owner_revision(id, revision)
     }
 
-    fn resource(
+    pub(super) fn resource(
         &self,
         origin: &Cursor,
         home: crate::ScopeId,
@@ -49,21 +59,22 @@ impl Session {
         revision: Id,
         label: String,
         media: String,
-    ) -> Resource<'_> {
+    ) -> Resource {
         let selection = Selection::Revision {
             origin: origin.clone(),
             home,
             id,
             revision,
         };
+        let session = self.clone();
         Resource::new(selection, label, media, move || {
-            self.resource_text(id, revision)
+            session.resource_text(id, revision)
         })
     }
 }
 
 impl Catalog for Session {
-    fn resources(&self, page: Page) -> Result<ResourcePage<'_>> {
+    fn resources(&self, page: Page) -> Result<ResourcePage> {
         let (cursor, resources, count, omitted) = if self.context.session.is_some() {
             let view = self.notes()?;
             let cursor = self.cursor(view.cursor, None)?;

@@ -161,6 +161,12 @@ pub(super) fn monday_of(date: NaiveDate) -> NaiveDate {
 }
 
 impl Week {
+    pub(super) fn with_slots(mut self, connected: bool) -> Self {
+        if connected {
+            self.hours = (0..24).collect();
+        }
+        self
+    }
     pub(super) fn from_entries(date: NaiveDate, zone: Tz, mut entries: Vec<CalendarItem>) -> Self {
         let monday = monday_of(date);
         let days = std::array::from_fn(|offset| monday + Days::new(offset as u64));

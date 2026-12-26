@@ -17,6 +17,9 @@ use mcbtodo_domain::{
 };
 use std::collections::{HashMap, HashSet};
 
+mod entry;
+pub use entry::Entry;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scale {
     Day,

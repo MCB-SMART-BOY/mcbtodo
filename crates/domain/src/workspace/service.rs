@@ -259,6 +259,12 @@ pub enum Management {
     Unlink {
         id: Id,
     },
+    ReplaceCitation {
+        id: Id,
+        replacement: Id,
+        target: Id,
+        binding: super::Binding,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

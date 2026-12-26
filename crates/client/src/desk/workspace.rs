@@ -1,10 +1,13 @@
 //! Prepare exactly the location inspected by the owner. A failed connection
 //! after creation or restore must be retried on the new directory.
 use super::{BACKUP_MANIFEST, Desk, WorkspacePaths, is_workspace, location, requires_upgrade};
+#[cfg(not(target_os = "android"))]
 use crate::host::installed;
 #[cfg(target_os = "linux")]
 mod migration;
-use anyhow::{Context as _, Result, bail, ensure};
+#[cfg(any(not(target_os = "android"), test))]
+use anyhow::bail;
+use anyhow::{Context as _, Result, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 #[cfg(target_os = "linux")]
@@ -140,6 +143,22 @@ impl Target {
         }
     }
 
+    // Only the APK host can create or import data. The SDK never links
+    // a store, runs a CLI or silently converts a failed connection.
+    #[cfg(target_os = "android")]
+    fn prepare(&self, paths: &WorkspacePaths, _initial_name: &str) -> Result<Self> {
+        ensure!(
+            paths.home_dir().is_absolute(),
+            crate::ClientError::InvalidRequest
+        );
+        ensure!(
+            self.kind == Kind::Current && classify(&self.root)? == Kind::Current,
+            "请先在应用私有目录建立当前格式的工作区"
+        );
+        Ok(self.clone())
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn prepare(&self, paths: &WorkspacePaths, initial_name: &str) -> Result<Self> {
         ensure!(
             paths.home_dir().is_absolute(),
@@ -203,6 +222,7 @@ impl Target {
     }
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 fn check_preparation(kind: Kind, result: std::process::Output) -> Result<Vec<u8>> {
     if result.status.success() {
         return Ok(result.stdout);
@@ -276,6 +296,57 @@ impl Target {
         date: Option<NaiveDate>,
         initial_name: &str,
     ) -> (Self, Result<Desk>) {
+        self.connect_as(
+            paths,
+            zone,
+            date,
+            initial_name,
+            super::Frontend::Desktop,
+            None,
+        )
+    }
+
+    /// Keep the terminal's conversation and receipt namespace during setup.
+    /// Only a reviewed directory can become the default, after an authenticated open.
+    #[cfg(target_os = "linux")]
+    pub fn connect_terminal(
+        self,
+        paths: &WorkspacePaths,
+        zone: Tz,
+        date: Option<NaiveDate>,
+        expected: Option<mcbtodo_domain::Id>,
+    ) -> (Self, Result<Desk>) {
+        if !matches!(
+            (self.kind, expected),
+            (Kind::Empty, None) | (Kind::Current, Some(_))
+        ) || std::env::var_os("MCB_SESSION").is_some()
+        {
+            return (self, Err(crate::ClientError::InvalidRequest.into()));
+        }
+        self.connect_as(
+            paths,
+            Some(zone),
+            date,
+            "我的工作",
+            super::Frontend::Terminal,
+            expected,
+        )
+    }
+
+    fn connect_as(
+        self,
+        paths: &WorkspacePaths,
+        zone: Option<Tz>,
+        date: Option<NaiveDate>,
+        initial_name: &str,
+        frontend: super::Frontend,
+        expected: Option<mcbtodo_domain::Id>,
+    ) -> (Self, Result<Desk>) {
+        if let Some(root) = expected
+            && crate::host::workspace_id(&self.root).ok() != Some(root)
+        {
+            return (self, Err(SetupIssue::RootChanged.into()));
+        }
         let ready = match self.prepare(paths, initial_name) {
             Ok(ready) => ready,
             Err(e) => return (self, Err(e)),
@@ -285,7 +356,20 @@ impl Target {
                 Some(zone) => zone,
                 None => paths.workspace_timezone()?,
             };
-            let desk = Desk::calendar(paths, ready.root.clone(), zone, date, None)?;
+            let desk =
+                Desk::connect_interactive(paths, ready.root.clone(), zone, date, None, frontend)?;
+            ensure!(
+                expected.is_none_or(|root| root == desk.view.cursor.root),
+                SetupIssue::RootChanged
+            );
+            #[cfg(target_os = "linux")]
+            if matches!(frontend, super::Frontend::Terminal) {
+                ensure!(
+                    desk.is_owner() && desk.session_id().is_none(),
+                    crate::ClientError::PermissionDenied
+                );
+                desk.verify_member_launch()?;
+            }
             if std::env::var_os("MCB_SESSION").is_none()
                 && (location::resolve(paths, None).ok().as_deref() != Some(&ready.root)
                     || !location::has_selection(paths)?)

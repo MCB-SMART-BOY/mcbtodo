@@ -172,7 +172,7 @@ impl Panel {
         if self.failure.is_some() {
             return "CHECK";
         }
-        if self.input.is_some() {
+        if self.input_open() {
             return "EDIT";
         }
         match self.page {
@@ -258,6 +258,13 @@ impl Panel {
                     "r reload  Esc close",
                     "r  Esc",
                 ],
+            )
+        } else if let Some(query) = &self.target {
+            input = Some(escaped(query));
+            (
+                " 追加时段 ",
+                "输入工作标题或 UUID，重名时请填写完整编号。".into(),
+                ["Enter 继续 · Esc 返回", "Enter 继续 · Esc", "Esc"],
             )
         } else if let Some(field) = &self.input {
             input = Some(escaped(&field.value));
@@ -362,13 +369,13 @@ impl Panel {
                     lines.join("\n\n"),
                     if undo {
                         [
-                            "y undo batch  Esc cancel  ↑↓ scroll",
+                            "Ctrl+Enter / Ctrl+S / y undo batch  Esc cancel  ↑↓ scroll",
                             "y undo  Esc cancel",
                             "y  Esc",
                         ]
                     } else {
                         [
-                            "y apply batch  Esc cancel  ↑↓ scroll",
+                            "Ctrl+Enter / Ctrl+S / y apply batch  Esc cancel  ↑↓ scroll",
                             "y apply  Esc cancel",
                             "y  Esc",
                         ]
@@ -393,7 +400,7 @@ impl Panel {
                 }
                 let hints = match plan.status {
                     PlanStatus::Draft => [
-                        "Space include/skip  e adjust  + append  Enter review  PgDn details  b board  r reload  Esc",
+                        "Space skip  e edit  A append  ←→ plans  Enter review  PgDn details  b board  r reload  Esc",
                         "Space skip  e edit  + add  Enter review  Esc",
                         "Space e + Enter PgDn",
                     ],

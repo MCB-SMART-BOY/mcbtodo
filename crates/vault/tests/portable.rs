@@ -35,6 +35,82 @@ fn put(home: Id, id: Id, text: &str) -> Action {
 }
 
 #[test]
+fn receipt_for_matches_the_exact_request_across_restore_without_replaying_it() -> Result<()> {
+    let tmp = tempdir()?;
+    let source = tmp.path().join("source");
+    let archive = tmp.path().join("archive");
+    let restored = tmp.path().join("restored");
+    let mut ws = Workspace::create(&source, "Original")?;
+    let resource = Id::new_v4();
+    let req = request(&ws, vec![put(ws.head().root, resource, "accepted")]);
+    assert!(ws.receipt_for(&req)?.is_none());
+    let decision = ws.submit(&req)?;
+    ws.backup(&archive)?;
+    drop(ws);
+    let snapshot = Workspace::restore(&archive, &restored)?;
+    let mut ws = Workspace::open(&restored)?;
+    assert_ne!(req.base.epoch, ws.head().epoch);
+    assert_eq!(ws.receipt_for(&req)?, Some(decision));
+    let mut different = req.clone();
+    different.actions = vec![put(req.base.root, resource, "changed")];
+    assert!(ws.receipt_for(&different).is_err());
+    different = req.clone();
+    different.base.epoch = ws.head().epoch;
+    assert!(ws.receipt_for(&different).is_err());
+    different.base.root = Id::new_v4();
+    different.request_id = Id::new_v4();
+    assert!(ws.receipt_for(&different).is_err());
+    assert!(ws.submit(&req).is_err());
+    assert_eq!(ws.head(), &snapshot.head);
+    Ok(())
+}
+
+#[test]
+fn restoring_a_citation_preserves_the_foreign_epoch_without_copying_its_bytes() -> Result<()> {
+    use mcbtodo_domain::workspace::{Binding, TargetKind};
+    let tmp = tempdir()?;
+    let root = tmp.path().join("workspace");
+    let target = tmp.path().join("restored");
+    let archive = tmp.path().join("archive");
+    let mut ws = Workspace::create(&root, "Home")?;
+    let binding = Binding {
+        vault: Id::new_v4(),
+        epoch: Id::new_v4(),
+        kind: TargetKind::Resource,
+        pin: Some("aa".repeat(32)),
+    };
+    let req = request(
+        &ws,
+        vec![Action::Cite {
+            id: Id::new_v4(),
+            item: ws.head().root,
+            target: Id::new_v4(),
+            binding: binding.clone(),
+        }],
+    );
+    let receipt = ws.submit(&req)?;
+    drop(ws);
+    let mut ws = Workspace::open(&root)?;
+    assert_eq!(ws.submit(&req)?, receipt);
+    let expected = ws.snapshot()?.relations;
+    drop(ws);
+    let info = Workspace::backup_root(&root, &archive)?;
+    assert_eq!((info.revisions, info.objects, info.object_bytes), (0, 0, 0));
+    assert_eq!(Workspace::verify_backup(&archive)?, info);
+    let restored = Workspace::restore(&archive, &target)?;
+    let mut ws = Workspace::open(&target)?;
+    assert_eq!(ws.head(), &restored.head);
+    assert_ne!(ws.head().epoch, info.cursor.epoch);
+    assert_eq!(ws.receipt(req.request_id)?, Some(receipt));
+    assert!(ws.submit(&req).is_err());
+    let snapshot = ws.snapshot()?;
+    assert_eq!(snapshot.relations, expected);
+    assert_eq!(snapshot.relations[0].binding, Some(binding));
+    assert!(snapshot.resources.is_empty());
+    Ok(())
+}
+
+#[test]
 fn two_transfers_preserve_decisions_revisions_and_unaccepted_working_files() -> Result<()> {
     let tmp = tempdir()?;
     let a = tmp.path().join("A");

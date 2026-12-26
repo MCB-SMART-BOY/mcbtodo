@@ -158,6 +158,7 @@ impl Desk {
     pub(in crate::desk) fn cli_access(&self, access: AgentAccess) -> Option<bool> {
         let grant = self.root_preference()?;
         if !self.root_owner()
+            || self.agent_is_acp()
             || self.accepted_root != Some(grant.id)
             || !access.send
             || !access.tools

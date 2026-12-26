@@ -239,11 +239,17 @@ impl BackgroundJob {
         desk.select_profile(name, Choice::Default)?;
         let adapter = desk.agent.as_ref().context("未选择程序")?;
         let binding = adapter.binding()?;
-        if !matches!(name, "codex" | "opencode") {
+        if !adapter.profile.protocol.managed() {
             let profile = &adapter.profile;
             let label = if profile.protocol == super::Protocol::Pi {
                 let (endpoint, model) = profile.pi_settings()?;
                 format!("{model} · {endpoint} · Pi")
+            } else if profile.protocol == super::Protocol::Acp {
+                format!(
+                    "ACP · {} · {}",
+                    profile.model.as_deref().unwrap_or("程序默认模型"),
+                    profile.program.display()
+                )
             } else {
                 format!(
                     "{} · {}",
@@ -317,7 +323,7 @@ impl BackgroundJob {
         let _turn = desk.start_turn()?;
         let adapter = desk.agent.as_ref().context("未选择程序")?;
         let payload = self.payload(desk)?;
-        let (reply, tools) = if matches!(self.agent.as_str(), "codex" | "opencode") {
+        let (reply, tools) = if adapter.profile.protocol.conversational() {
             native::run(
                 desk,
                 adapter,
@@ -327,7 +333,7 @@ impl BackgroundJob {
                 native::Dispatch::Background(self),
             )?
         } else {
-            adapter.custom(desk, &payload, false, true, || {
+            adapter.custom(desk, &payload, false, true, false, || {
                 self.check(desk, false)?;
                 desk.check_agent_rules(access)?;
                 ensure!(

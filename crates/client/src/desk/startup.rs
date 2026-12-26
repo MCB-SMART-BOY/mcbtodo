@@ -1,7 +1,9 @@
 //! Start services only for an interactive owner opening the workbench.
 //! Queries, delegated clients and ambiguous write outcomes never start one.
 use super::*;
-use crate::host::{installed, workspace_id};
+#[cfg(not(target_os = "android"))]
+use crate::host::installed;
+use crate::host::workspace_id;
 #[cfg(target_os = "linux")]
 use mcbtodo_platform::{
     service::{ATTACHED_LOCK_BUSY, start_managed},
@@ -18,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "android", windows))]
 pub(super) use mcbtodo_protocol::workspace::Attached as SessionService;
 
 #[cfg(target_os = "linux")]
@@ -262,7 +264,7 @@ impl Desk {
         Self::connect_interactive(paths, root, zone, date, scope, Frontend::Desktop)
     }
 
-    fn connect_interactive(
+    pub(super) fn connect_interactive(
         paths: &WorkspacePaths,
         root: PathBuf,
         zone: Tz,
@@ -276,7 +278,7 @@ impl Desk {
         );
         let target = Target::resolve(paths, Some(&root))?;
         let connect = || Self::open_projection(paths, target.clone(), zone, date, scope, frontend);
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "android", windows))]
         {
             // Every owner window needs its own handle, including when a
             // sibling window already holds the attached process. Delegated
@@ -284,13 +286,22 @@ impl Desk {
             if std::env::var_os("MCB_SESSION").is_some() {
                 return connect();
             }
+            #[cfg(target_os = "android")]
+            let service = SessionService::existing(&paths.socket_path(), &root)?;
+            #[cfg(not(target_os = "android"))]
             let core = installed()?;
+            #[cfg(not(target_os = "android"))]
             let service = SessionService::start(
                 &paths.socket_path(),
                 &root,
                 &mut core.workspace_command(paths),
             )?;
             let mut desk = connect()?;
+            #[cfg(target_os = "android")]
+            ensure!(
+                workspace_id(&root)? == desk.view.cursor.root,
+                crate::ClientError::RootChanged
+            );
             desk.service = Some(Arc::new(service));
             Ok(desk)
         }

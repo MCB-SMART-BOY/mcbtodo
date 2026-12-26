@@ -404,7 +404,7 @@ impl Desk {
                 bail!("当前服务要求复核，本次未提交。请核对服务版本。");
             }
             SubmitOutcome::Rejected(ClientError::PermissionDenied)
-                if self.frontend == Frontend::Shell =>
+                if self.frontend != Frontend::Desktop =>
             {
                 return Err(anyhow::Error::new(ClientError::PermissionDenied)
                     .context("permission denied · 当前范围没有写入权限"));

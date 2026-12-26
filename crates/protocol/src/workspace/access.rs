@@ -201,7 +201,7 @@ impl Access {
         Ok((bytes, verifier))
     }
 
-    #[cfg(any(windows, target_os = "macos", test))]
+    #[cfg(any(windows, target_os = "macos", target_os = "android", test))]
     pub(super) fn for_pipe(&self, key: &str) -> Self {
         let mut access = self.clone();
         access.owner = access.ticket.is_none().then(|| key.to_owned());

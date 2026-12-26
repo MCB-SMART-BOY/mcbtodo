@@ -1,0 +1,120 @@
+# 接入本机 Agent
+
+Linux 的命令行、工作台 TUI 和 Desktop 共用本机程序配置。先决定谁来操作程序，以及结果是否要进入工作台。
+
+| 要做的事 | 选择 | 能力和限制 |
+|---|---|---|
+| 直接使用厂商原生终端或自己的交互程序 | `tui` | 使用真实终端，原程序负责登录、会话、模型、快捷键、文件操作和审批。退出后回到工作台。终端不会接收指派 |
+| 在工作台连续提问、看流式回答、停止或审阅工具请求 | `acp` | [ACP v1](https://agentclientprotocol.com/protocol/v1/session-setup) 标准输入输出。续聊、模型选择、审批取决于对方声明和实际实现 |
+| 连接支持非交互输入的模型命令 | `cli` | 每轮独立，接收 UTF-8 提问，附上工作后可按约定返回草稿。没有会话恢复和工具审批 |
+| 写一个能读 stdin、写 stdout 的小程序 | `text` | 纯文字。回答中的 JSON 和命令都只展示为文字 |
+| 自己实现工作摘要、进度和结构化编辑 | `json` | [逐行 JSON 契约](scope-shell.md#自定义逐行接入程序)，可起草修改。省略协议时自定义程序走此模式 |
+| 复用已有设置 | `codex`、`opencode`、`pi` | 保留 [Codex、OpenCode 的原生连接](scope-shell.md#连接-opencode-和-codex)和 [Pi 本机服务](scope-shell.md#pi纯文本和逐行-json-程序) |
+
+上表除 `tui` 外都可用作会话接收方和桌面后台执行程序。程序名是本机配置名。要让外部 Agent 以独立 User 操作任务，请给它单独的范围权限，使用 [MCP 或 CLI](mcp-daily.md)。Markdown 工作流使用 [Worker 插件](agent-workflow-bridge.md)，单独授权和审批。
+
+## 直接打开原生终端
+
+```sh
+mcbtodo agents
+mcbtodo agents --json
+mcbtodo agent-tui claude-tui
+```
+
+最后一行的名称要换成列表里协议为 `tui` 的一项。以上命令无需初始化 Vault。发现程序不会运行它、读取登录或测试付费服务。查找目录依次是 `/usr/bin`、`/usr/local/bin`、`~/.local/bin`、`~/.cargo/bin`。自动生成的名字为程序名加 `-tui`，显式配置优先。
+
+内置 24 个终端入口，按可执行文件名匹配。包括 `codex`、`opencode`、`claude`、`gemini`、`copilot`、`cursor-agent`、`qwen`、`kimi`、`pi`、`crush`、`kiro-cli`、`goose`、`aider`、`amp`、`agy`、`grok`、`kilo`、`droid`、`vibe`、`auggie`、`cline`、`hermes`、`openhands` 和 `codebuddy`。同名文件可能来自其他软件。启动前核对实际路径、版本和启动参数。不同文件名、不同启动方式或其他程序都可手动配置。
+
+- 在 `mcbtodo tui --chat` 按 F2，选择终端。工作台交还键盘和画面，程序退出后恢复未发输入。
+- Desktop 按 Ctrl+L，打开接收方菜单里的「全部程序与独立终端…」，点「打开终端」。也可用「设置 → 模型与连接 → 全部程序」。会话中用 `/agent-tui` 列出终端，`/agent-tui qwen-tui` 请求打开新窗口。缺少可用终端模拟器时在终端直接运行上面的命令。
+- 独立终端以**当前系统账号**在 `~/.mcbtodo/state/terminal-名称` 工作。它可读取个人登录和账号有权读取的文件，可能联网、执行操作或计费。工作台只传固定参数及必要的终端、显示、语言和用户环境，不自动传提问、工作、技能、会话票据或模型密钥。其他程序仍可能自行读取配置或启动服务。它不受工作台设备开关约束。
+- 工作台不会模拟按键、抓屏或解析终端输出。指派、后台交付、确认写入要通过有明确结果的程序接口进行。仅提供交互界面的 Agent 可继续使用原生功能。
+
+## 从原生终端使用 mcbtodo 工具
+
+如果你的 Agent 支持 MCP stdio，可让它从自己的 TUI 查询工作、查找阻塞项和起草计划。先在[测试库中签发独立 User 的范围票据](scope-shell.md#十分钟演练)，例如只授予 `read,draft`。在 Agent 自己的 MCP 设置中指定以下内容。不同程序的配置外层名称可能不同。
+
+```json
+{
+  "mcpServers": {
+    "mcbtodo": {
+      "command": "/absolute/path/to/mcbtodo",
+      "args": ["mcp", "serve"],
+      "env": { "MCB_SESSION": "/absolute/path/to/agent.ticket" }
+    }
+  }
+}
+```
+
+`MCB_SESSION` 放在该 MCP 服务的启动环境里，值为票据文件路径。请不要把它填到 `shell-agents.toml` 的 `env`。在 TUI 里先要求调用 `daily_whoami`，核对用户、范围和权限。若返回所有者，先停下并重新设置票据。可以这样试用。
+
+> 用 daily_next 找出下一项可做的工作。检查前置和时间冲突，用 daily_plan_draft 起草明天的安排，给我计划编号，等我复核。
+
+回到 Desktop 或 mcbtodo TUI 按 Ctrl+P 查看共享计划。MCP 的直接提交、批准、撤回和范围说明都需要额外开放对应工具和权限。详见 [MCP 授权与工具表](mcp-daily.md)。票据限制该 MCP 连接，个人终端仍可能独立访问本机文件或命令。
+
+## 使用已有 Agent 进行会话
+
+```sh
+mcbtodo agents --templates
+mcbtodo agents --template qwen
+mcbtodo agents --template claude
+```
+
+模板只打印待核对的 TOML 片段。当前提供 `claude` 单轮 CLI 和 `gemini`、`copilot`、`qwen`、`cursor`、`kimi`、`kiro`、`goose`、`kilo`、`crush`、`agy` 的 ACP 起点。先确认所装版本支持对应模式，也可以自行配置 [ACP 目录](https://agentclientprotocol.com/get-started/registry)中的兼容程序。模板不安装依赖，发现程序也不保证它能在隔离环境里完成鉴权。
+
+1. 把需要的片段合并进 `~/.config/mcbtodo/shell-agents.toml`。目录使用 0700，文件使用 0600。保留原有段落，同一名称只能定义一次。使用程序的绝对路径。参数逐个传递，不展开 `~`、变量、管道或重定向。程序和父目录必须通过所有权和写权限检查。
+2. Qwen 模板默认连接 `http://127.0.0.1:1234/v1`，模型 ID 为 `local-model`，使用占位字符串 `local`。请改成你已启动的本机兼容服务和模型。这个模板不会转发个人的 OpenAI 密钥。模型服务本身可能继续向外转发。
+3. 仅 `acp` 和 `cli` 支持 `env = ["GEMINI_API_KEY"]` 一类的显式转交。填写变量名，启动工作台的进程必须已有对应值。允许最多 8 个大写的 `*_API_KEY`、`GH_TOKEN`、`COPILOT_GITHUB_TOKEN`、`ANTHROPIC_AUTH_TOKEN`，禁止 `MCB` 前缀。缺值时停止启动。不要把真实密钥放在配置、参数或问题中。只把凭据交给你信任的程序。
+4. 用 `mcbtodo agents` 核对，Desktop 点「重新检测」。使用已启动服务的工作区，在 `mcbtodo shell` 或会话页输入 `/agent qwen` 再输入 `/ask 你好`。切换程序本身不会发送草稿。用 `/agent local` 返回本机记录。
+
+## 写自己的 Agent
+
+最快的方法是写一个读到 EOF 后输出 UTF-8 的程序。一次调用回答一个问题，标准输出只写答案，成功时以 0 退出。可先在 mcbtodo 源码根目录构建以下示例。
+
+```sh
+cargo build --locked -p mcbtodo
+cargo build --locked -p mcbtodo-plugin --example local_brief
+cargo build --locked -p mcbtodo-client --example agent_acp
+printf '%s\n' '- [ ] 校对报告' | target/debug/examples/local_brief --text
+```
+
+将以下路径改成真实的绝对路径。例子中同一个程序通过两个名字提供两种入口。
+
+```toml
+[agents.brief]
+program = "/home/you/Projects/mcbtodo/target/debug/examples/local_brief"
+protocol = "text"
+args = ["--text"]
+
+[agents.brief-tui]
+program = "/home/you/Projects/mcbtodo/target/debug/examples/local_brief"
+protocol = "tui"
+args = ["--tui"]
+
+[agents.demo]
+program = "/home/you/Projects/mcbtodo/target/debug/examples/agent_acp"
+protocol = "acp"
+tools = true
+```
+
+- **纯文字与终端**。运行 `mcbtodo agent-tui brief-tui`，输入任意一行，最后输入 `/exit`。在工作台用 `/agent brief`、`/ask - [ ] 校对报告` 得到「校对报告」。换掉 [local_brief 的 brief 函数](../crates/plugin/examples/local_brief.rs)即可使用自己的处理逻辑。若还需要 Worker，按[静态构建与授权步骤](agent-workflow-bridge.md)操作。
+- **多轮与审批**。选择 `/agent demo`，依次发送 `/ask hello`、`/ask again`，再试 `/ask ask-tool` 和 `/ask slow`。前者请求一次演示审批，后者等你停止。示例只保存空的会话标记，返回固定文字，不保存提问，也不执行真实命令。见 [agent_acp.rs](../crates/client/examples/agent_acp.rs)。
+- **草稿**。先在测试库创建「校对报告」，在 demo 会话输入 `/focus 校对报告`、`/ask --focus 明天截止`、`/review`。核对建议后可 `/confirm` 或 `/cancel`。生成草稿不会直接改变截止日期。自己的 CLI 或 ACP 在获准附上工作时可返回一个完整对象，例如 `{"message":"建议改名","edits":[{"action":"edit","title":"复核报告"}]}`。想直接读取结构化工作数据，可改用 [scope_due](../crates/client/examples/scope_due.rs) 和 `json`。
+- **后台交付**。Desktop 在工作详情选择「执行与复核 → 指派 → Agent」，保存后另行核对并启动。后台仅接收文字成果，独立于会话历史，关闭工具和草稿。成功后仍需复核。
+
+## 权限与兼容性
+
+- `acp`、`cli`、`text`、Pi 和后台执行需要 Linux 用户命名空间及 `/usr/bin/bwrap`。它们可联网，只读挂载 `/usr`，从空的 `/work` 启动。位于 `/usr` 之外的程序只额外挂入该文件。依赖同目录脚本、用户目录中的运行时或浏览器登录的程序可能无法启动。优先使用系统安装、独立可执行文件或个人终端。旧版无技能的前台 JSON 程序按[原有信任约定](scope-shell.md#pi纯文本和逐行-json-程序)运行。
+- 通用 ACP 使用与工作区、身份、范围、对话、程序和访问设置关联的独立 HOME。不会自动借用终端登录、挂载 Vault 或打开原生 CLI。每轮启动一次进程，按声明使用 `session/resume` 或 `session/load`。不支持恢复时按单轮使用。恢复失败不会自动重发原问题。可选的 `model` 需要当前模型匹配或程序能通过 `configOptions` 切换并确认。
+- `tools = true` 只开放 ACP 的[单次审批请求](https://agentclientprotocol.com/protocol/v1/tool-calls)，还要有 `tool` 权限并允许本机工具。只接受可核对的实际参数和单次允许、拒绝选项。工作台无法替代外部程序自己的执行策略，请关闭程序自身的自动批准。TUI 按 y 或 n，桌面点「仅允许这次」或「拒绝」。脚本用 `mcbtodo shell --events` 核对编号并发 `/allow 编号` 或 `/deny 编号`。普通管道不自动批准。
+- 发送前用 `/agent-access` 核对范围。发送、附加工作、起草、工具分别受限。可用 `/stop`、Esc 或停止按钮中断。停止不会撤销已发生的操作。修改配置需重新选择。更多细节见[会话与撤权](scope-shell.md#限制本机-agent)。
+- Desktop 需要编译时链接含新协议的 SDK。联调时在相邻的桌面仓库运行 `cargo xtask local-sdk ../mcbtodo/crates/client --test`，使用命令末尾输出的程序。普通发行构建继续使用锁定的 crates.io 依赖。
+
+## 离线回归
+
+完成上面的示例构建后，在核心仓库运行下列命令。若自定义了 Cargo 输出目录，请相应替换路径。它在临时 HOME 建立测试库，验证真实终端交接、保留草稿、单轮调用、会话恢复、审批、拒绝、撤权、中止和建议复核。
+
+```sh
+cargo xtask smoke --bin-dir target/debug agents \
+  --acp target/debug/examples/agent_acp --brief target/debug/examples/local_brief
+```

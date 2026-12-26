@@ -582,7 +582,7 @@ impl Desk {
         if (cmd == "/scope" && !arg.is_empty())
             || matches!(
                 cmd,
-                "/agent" | "/agent-access" | "/agent-root" | "/agent-cli"
+                "/agent" | "/agent-tui" | "/agent-access" | "/agent-root" | "/agent-cli"
             )
             || (cmd == "/notes" && self.user.as_ref().is_some_and(|u| !u.owner))
         {
@@ -665,7 +665,7 @@ impl Desk {
     ) -> Result<()> {
         let mut pending = None;
         if let Some(focus) = ask
-            && matches!(self.agent_name(), "codex" | "opencode")
+            && self.agent_has_sessions()
         {
             self.authorize_agent(focus)?;
             let id = Id::new_v4();

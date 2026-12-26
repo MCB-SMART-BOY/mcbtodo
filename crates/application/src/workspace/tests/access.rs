@@ -6,6 +6,7 @@ use mcbtodo_domain::{
 };
 
 mod admission;
+mod citations;
 mod execution;
 mod management;
 mod plan_proof;

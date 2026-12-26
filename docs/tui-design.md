@@ -1,5 +1,72 @@
 # TUI design system
 
+## SQLite workspace
+
+The terminal opens the same calendar board as Desktop with the terminal
+session's identity and write receipts. A serial worker handles requests and
+refreshes. The UI keeps the page, selection, search and drafts in memory.
+Daily lanes project active work, the calendar clips intervals to local civil
+days, and the work list includes completed items. Inbox and document reads
+use their own scope-bound requests. Drawing a frame never queries the service.
+
+The navigation rail and detail pane give way to the active view on smaller
+terminals. A selected work UUID identifies the target across pages. The graph
+tracks a second UUID for the highlighted relative. Enter follows that edge,
+while F4 opens the central work for editing. The list projects the work
+matching the current comparison. A filtered-out selection falls back to
+the first visible row. The layered view advances each visible dependency
+at least one column, including when a shorter route exists. Search and command choices use
+the same routing and typed submissions as the keyboard.
+
+Each terminal window has its own Desk, serial request queue, input state
+and history. The active window alone receives keyboard and mouse events.
+An account switch replaces the projection and checks the login through
+the SDK. Only the worker of the original owner window can restore that
+owner. Conversation drafts are keyed by author, scope and conversation.
+Unsigned document edits remain in memory and block a change of account,
+scope or closing that window until they are handled.
+
+The calendar maps painted terminal cells to local days and UTC instants.
+An ordinary drop on a previewed slot schedules a single item. The review
+form handles changes of duration, ambiguous placement, due dates and
+dependency risks. Parallel work and preference hours are advisory.
+Both paths check the source revision, cursor, scope and access before
+submitting. Ordered multi-selection uses the same draft operations as
+Desktop. A preview changes no facts, creating a draft changes no live
+schedule and each decision uses the reviewed proposal.
+
+Use Ctrl+K for scoped lookup and the command palette for actions.
+Search uses already-authorized projections and visible inbox and member
+metadata. It only indexes revision-matched documents already opened in
+that window. Neither a search nor a graph overlay sends anything to an
+agent. Document graphs read authorized Markdown revisions asynchronously,
+retaining extracted links for the active projection. Task execution,
+attachments, tool approvals and plan decisions are separate actions.
+
+The terminal uses the SDK's directory discovery, copy review and root
+verification. The owner can select the new copy only after preparation
+and inspection. A secondary window cannot create a root or change the
+device selection. Terminal and Desktop still use their own local chats.
+
+A window reserves its conversation before a timed start. The reservation
+covers the root, epoch, user, scope and conversation until the reply.
+Other windows can still navigate and answer their own approvals. A stop
+request also reaches the worker between the start receipt and dispatch.
+The shared execution, the model response and a proposed plan can each
+have a different outcome. A missing receipt is never a reason to resend.
+
+The default palette uses graphite surfaces and mint accents when
+`COLORTERM` advertises true color. Other terminals use ANSI colors.
+Monochrome rendering retains selection markers and state symbols.
+
+## Markdown workspace
+
+The standalone Markdown client keeps its own history, focus timer,
+reminders, calendar and workbench. Mouse targets bind to the displayed
+time block. Dragging opens the same explicit review as keyboard moves.
+The weekly calendar uses a 42-day read window for the selected month.
+The daemon owns delivery and changes, including plan acceptance.
+
 The terminal session collects rows and form context for the active screen.
 `ScreenModel::project` uses that in-memory data and the interaction state to
 prepare calendar cells, agenda labels, graph views, timelines and picker rows.

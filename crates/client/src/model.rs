@@ -25,6 +25,7 @@ pub mod workspace {
         Activity, RecentEdit, RecentKind, Row, View, Week, WeekRow,
     };
     pub use mcbtodo_domain::workspace::{
-        Action, Cursor, Member, RelationKind, Scope, TimeBlock, WorkItem,
+        Action, Binding, Cursor, Member, Relation, RelationKind, Scope, TargetKind, TimeBlock,
+        WorkItem,
     };
 }

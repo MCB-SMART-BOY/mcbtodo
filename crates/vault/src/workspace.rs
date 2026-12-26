@@ -369,6 +369,43 @@ impl Workspace {
         Ok(self.store.receipt(id)?.map(|(_, r)| r))
     }
 
+    /// Reconcile a pending request on a privately owned local copy, including
+    /// decisions made in an earlier epoch of the same root. This does not
+    /// authorize replay or grant a remote caller access to another actor's receipt.
+    pub fn receipt_for(&self, request: &Request) -> Result<Option<Receipt>> {
+        use service::FailureCode;
+        self.check()?;
+        if request.base.root != self.head().root {
+            return Err(FailureCode::RootChanged).context("foreign workspace");
+        }
+        let hash = Self::request_hash(request)?;
+        let Some((original, receipt)) = self.store.receipt(request.request_id)? else {
+            return Ok(None);
+        };
+        if hash != original {
+            return Err(FailureCode::Conflict)
+                .context("request identity reused with different content");
+        }
+        Ok(Some(receipt))
+    }
+
+    fn request_hash(req: &Request) -> Result<String> {
+        use service::FailureCode;
+        if !(1..=4096).contains(&req.actions.len()) {
+            return Err(FailureCode::InvalidRequest).context("invalid action count");
+        }
+        let bytes = serde_json::to_vec(req)?;
+        if bytes.len() > 64 * 1024 * 1024 {
+            return Err(FailureCode::InvalidRequest).context("request exceeds 64 MiB");
+        }
+        Ok(hex::encode(
+            Sha256::new()
+                .chain_update(b"workspace.request\0")
+                .chain_update(&bytes)
+                .finalize(),
+        ))
+    }
+
     pub fn submit(&mut self, req: &Request) -> Result<Receipt> {
         Ok(self.profile(req)?.0)
     }
@@ -394,19 +431,7 @@ impl Workspace {
         if req.base.root != self.head().root || req.base.epoch != self.head().epoch {
             return Err(FailureCode::RootChanged).context("foreign workspace or epoch");
         }
-        if !(1..=4096).contains(&req.actions.len()) {
-            return Err(FailureCode::InvalidRequest).context("invalid action count");
-        }
-        let bytes = serde_json::to_vec(req)?;
-        if bytes.len() > 64 * 1024 * 1024 {
-            return Err(FailureCode::InvalidRequest).context("request exceeds 64 MiB");
-        }
-        let hash = hex::encode(
-            Sha256::new()
-                .chain_update(b"workspace.request\0")
-                .chain_update(&bytes)
-                .finalize(),
-        );
+        let hash = Self::request_hash(req)?;
         if let Some((original, reply)) = self.store.receipt(req.request_id)? {
             // Reopening a session for the same user is not authority to replay
             // the prior session's writes. Check ownership before content.

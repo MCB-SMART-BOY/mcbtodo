@@ -10,7 +10,8 @@ use mcbtodo_domain::Id;
 fn reviewed_resource_is_bound_to_grant_and_exact_text() -> Result<()> {
     with_owner(|desk, _| {
         desk.select_agent("echo")?;
-        let body = std::cell::Cell::new("selected");
+        let body = std::sync::Arc::new(std::sync::Mutex::new("selected"));
+        let selected = body.clone();
         let item = Resource::new(
             Selection::Live {
                 mount: Id::new_v4(),
@@ -18,7 +19,7 @@ fn reviewed_resource_is_bound_to_grant_and_exact_text() -> Result<()> {
             },
             "private subject".into(),
             "text/plain".into(),
-            || Ok(body.get().into()),
+            move || Ok(selected.lock().unwrap().to_string()),
         );
         desk.set_agent_capability(AgentCapability::Focus, false)?;
         assert!(desk.review_for_agent(&item).is_err());
@@ -26,7 +27,7 @@ fn reviewed_resource_is_bound_to_grant_and_exact_text() -> Result<()> {
         let review = desk.review_for_agent(&item)?;
         assert_eq!(review.agent_name(), "echo");
         assert_eq!(review.text(), "selected");
-        body.set("replacement");
+        *body.lock().unwrap() = "replacement";
         let error = review.ask("summarize").unwrap_err();
         assert!(error.to_string().contains("资料已变化"), "{error}");
         assert!(!desk.agent_running());

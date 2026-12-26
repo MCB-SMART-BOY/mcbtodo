@@ -288,3 +288,28 @@ fn approval_is_bound_to_displayed_changes_and_undo_is_reversed() {
     panel.receive(stale);
     assert!(panel.key(KeyCode::Enter.into()).is_err());
 }
+
+#[test]
+fn desktop_plan_confirmation_uses_the_displayed_proof_and_does_not_apply_on_repeat() {
+    let mut panel = Panel::new(board(), chrono_tz::Asia::Shanghai);
+    panel.receive(sample_plan());
+    assert_eq!(panel.confirm_key(), Action::Continue);
+    press(&mut panel, KeyCode::Char('A'));
+    panel.paste("目标工作");
+    assert_eq!(
+        press(&mut panel, KeyCode::Enter),
+        Action::Workbench(Step::AppendTarget("目标工作".into()))
+    );
+    press(&mut panel, KeyCode::Esc);
+    press(&mut panel, KeyCode::Enter);
+    assert_eq!(
+        panel.confirm_key(),
+        send(PlanRequest::Apply {
+            id: Id::from_u128(1),
+            proof: "reviewed".into()
+        })
+    );
+    let mut key = KeyEvent::from(KeyCode::Char('y'));
+    key.kind = KeyEventKind::Repeat;
+    assert_eq!(panel.key(key).unwrap(), Some(Action::Continue));
+}

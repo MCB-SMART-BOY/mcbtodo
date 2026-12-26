@@ -1,5 +1,6 @@
 //! Real native clients and a disposable workspace. Only the model endpoint is
 //! replayed. A successful tool reply must come back through the actual provider.
+pub(crate) mod agents;
 use super::{session::Lines, shell::Team, *};
 use serde_json::json;
 use std::{

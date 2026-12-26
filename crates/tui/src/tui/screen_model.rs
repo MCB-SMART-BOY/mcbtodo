@@ -39,6 +39,9 @@ pub(super) struct ScreenModel<'a> {
 }
 
 pub(super) struct ScreenChrome {
+    pub(super) pointer: Option<std::rc::Rc<super::markdown::pointer::Pointer>>,
+    pub(super) navigation: Option<Navigation>,
+    pub(super) focus_clock: Option<String>,
     pub(super) title: &'static str,
     pub(super) context: String,
     pub(super) subtitle: String,
@@ -47,6 +50,14 @@ pub(super) struct ScreenChrome {
     pub(super) feedback: String,
     pub(super) warning: Option<String>,
     pub(super) footer: ScreenFooter,
+}
+
+/// Only main views accept navigation commands. The command key belongs to
+/// the effective keymap, including view-specific and selection bindings.
+pub(super) struct Navigation {
+    pub(super) view: View,
+    pub(super) connected: bool,
+    pub(super) prompt: String,
 }
 
 pub(super) enum ScreenFooter {
@@ -279,7 +290,23 @@ impl ScreenChrome {
             }
             _ => ScreenFooter::Panel,
         };
+        let navigation =
+            if matches!(state.overlay, Overlay::None) && state.calendar_detail.is_none() {
+                state
+                    .keymap
+                    .command_label(mode_for_keys, KeyScope::View(state.view), CommandId::Prompt)
+                    .map(|prompt| Navigation {
+                        view: state.view,
+                        connected: state.workspace_zone.is_some(),
+                        prompt,
+                    })
+            } else {
+                None
+            };
         Self {
+            navigation,
+            pointer: state.workspace_zone.map(|_| state.markdown.pointer.clone()),
+            focus_clock: state.markdown_clock(),
             title,
             context,
             subtitle,
@@ -297,6 +324,7 @@ fn display_line(text: &str) -> String {
 }
 
 pub(super) enum Content<'a> {
+    Markdown(super::markdown::Panel<'a>),
     TaskWorkspace(Box<task_workspace::WorkspaceProjection<'a>>),
     UndoConfirm(&'a undo::ConfirmDialog),
     Month(Box<MonthScreenModel>),
@@ -707,6 +735,12 @@ impl<'a> ScreenModel<'a> {
     }
 
     pub(super) fn project(state: &'a State, timezone: Tz, data: ScreenData<'a>) -> Self {
+        if let Some(panel) = state.markdown_panel() {
+            return Self {
+                content: Content::Markdown(panel),
+                chrome: ScreenChrome::project(state, timezone),
+            };
+        }
         let content = match data {
             ScreenData::Main(Ok(rows)) => Self::project_view(state, timezone, rows),
             ScreenData::Main(Err(error)) if error.is::<CalendarLoading>() => {
@@ -870,6 +904,9 @@ impl<'a> ScreenModel<'a> {
         Self {
             content: Content::Settings(SettingsScreenModel::preferences(draft, true)),
             chrome: ScreenChrome {
+                navigation: None,
+                pointer: None,
+                focus_clock: None,
                 title: "mcbtodo",
                 context: " · Settings".into(),
                 subtitle: if draft.replaces_invalid_file() {
@@ -909,7 +946,8 @@ impl<'a> ScreenModel<'a> {
                 state.calendar_focus,
             ))),
             ViewRows::Week(rows) => Content::Week(Box::new(WeekScreenModel::from_week(
-                Week::from_entries(state.day, timezone, rows),
+                Week::from_entries(state.day, timezone, rows)
+                    .with_slots(state.workspace_zone.is_some()),
                 state.day,
                 state.selected_range(),
                 state.week_hour,

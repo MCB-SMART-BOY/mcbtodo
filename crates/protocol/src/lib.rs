@@ -3,6 +3,7 @@
 mod client;
 pub mod focus;
 pub mod notifications;
+pub mod vault;
 mod views;
 pub mod wire;
 pub mod worker;

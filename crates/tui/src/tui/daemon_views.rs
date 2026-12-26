@@ -283,6 +283,20 @@ impl DaemonViews {
         self.calendar_loader.views = self.views.clone();
     }
 
+    /// A verified search result must not fall back to the previous window or
+    /// to a different occurrence while an older calendar read finishes.
+    pub(super) fn install_search(&mut self, window: DateSpan, zone: Tz, cache: ViewCache) {
+        self.invalidate();
+        self.graph.0.get_mut().take();
+        if self.views.is_none() {
+            self.enable_views(window);
+        }
+        let mut shared = self.views.as_ref().unwrap().borrow_mut();
+        shared.cache = cache;
+        shared.window = window;
+        shared.latest = Some((zone, Ok(())));
+    }
+
     /// Drains the single outstanding read. Invalidated replies trigger a redraw
     /// so an active consumer can submit the replacement query.
     pub(super) fn poll_outline(&mut self, timezone: Tz) -> Option<OutlineUpdate> {

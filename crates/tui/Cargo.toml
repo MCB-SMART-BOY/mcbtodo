@@ -14,9 +14,11 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 crossterm.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 mcbtodo-local.workspace = true
 mcbtodo-client = { workspace = true, features = ["host", "interactive", "native-agent", "markdown"] }
 mcbtodo-domain.workspace = true

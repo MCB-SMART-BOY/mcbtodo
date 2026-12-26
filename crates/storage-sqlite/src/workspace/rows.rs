@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::{Id, workspace::*};
 use rusqlite::{Connection, Row, params};
 use std::collections::BTreeMap;
+mod relations;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE day_plans(
@@ -96,6 +97,16 @@ CREATE TABLE relations(
     UNIQUE(kind,source,target)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX by_target ON relations(target,kind,source);
+CREATE TABLE citations(
+    id BLOB PRIMARY KEY REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
+    source BLOB NOT NULL REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
+    vault BLOB NOT NULL CHECK(length(vault)=16 AND vault!=zeroblob(16)),
+    epoch BLOB NOT NULL CHECK(length(epoch)=16 AND epoch!=zeroblob(16)),
+    target_kind TEXT NOT NULL CHECK(target_kind IN ('resource','work_item','scope')),
+    target BLOB NOT NULL CHECK(length(target)=16 AND target!=zeroblob(16)),
+    pin TEXT CHECK(length(pin)=64 AND pin NOT GLOB '*[^0-9a-f]*'),
+    UNIQUE(source,vault,epoch,target_kind,target)
+) STRICT, WITHOUT ROWID;
 CREATE TABLE resources(
     id BLOB PRIMARY KEY REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
     revision BLOB NOT NULL,
@@ -150,13 +161,6 @@ fn project_dates(scope: &Scope) -> [Option<String>; 3] {
         project.active.map(|span| span.through().to_string()),
         project.due.map(|d| d.to_string()),
     ]
-}
-
-fn relation_kind(kind: RelationKind) -> &'static str {
-    match kind {
-        RelationKind::Requires => "requires",
-        RelationKind::Describes => "describes",
-    }
 }
 
 // Fixed fractional width makes text order agree with UTC instant order,
@@ -368,47 +372,8 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
                 .execute(params![member.scope.as_bytes(), member.item.as_bytes()])?;
             ensure!(count == 1, "missing membership");
         }
-        Change::Relation(r) => {
-            object(db, r.id, "relation", Some(r.home), r.rev)?;
-            let args = params![
-                r.id.as_bytes(),
-                relation_kind(r.kind),
-                r.source.as_bytes(),
-                r.target.as_bytes()
-            ];
-            if r.rev == 1 {
-                db.prepare_cached(
-                    "INSERT INTO relations(id,kind,source,target) VALUES(?1,?2,?3,?4)",
-                )?
-                .execute(args)?;
-            } else {
-                ensure!(db.prepare_cached(
-                    "SELECT 1 FROM relations WHERE id=?1 AND kind=?2 AND source=?3 AND target=?4"
-                )?.exists(args)?, "cannot rebind relation {}",r.id);
-            }
-        }
-        Change::RemovedRelation(r) => {
-            let removed = db
-                .prepare_cached(
-                    "DELETE FROM relations WHERE id=?1 AND kind=?2 AND source=?3 AND target=?4",
-                )?
-                .execute(params![
-                    r.id.as_bytes(),
-                    relation_kind(r.kind),
-                    r.source.as_bytes(),
-                    r.target.as_bytes()
-                ])?;
-            let object = db
-                .prepare_cached(
-                    "DELETE FROM objects WHERE id=?1 AND kind='relation' AND home=?2 AND rev=?3",
-                )?
-                .execute(params![
-                    r.id.as_bytes(),
-                    r.home.as_bytes(),
-                    i64::try_from(r.rev)?
-                ])?;
-            ensure!(removed == 1 && object == 1, "missing or changed relation");
-        }
+        Change::Relation(r) => relations::write(db, r, false)?,
+        Change::RemovedRelation(r) => relations::write(db, r, true)?,
         Change::Resource(r) => {
             object(db, r.id, "resource", Some(r.home), r.rev)?;
             let hash = hex::decode(&r.hash)?;
@@ -617,19 +582,7 @@ pub(super) fn verify(
         snapshot.members.iter().filter(|m| !users.contains(&m.item)),
         |row, m| Ok(uuid(row, 0)? == m.scope && uuid(row, 1)? == m.item),
     )?;
-    matches_rows(
-        db,
-        "relations",
-        "SELECT r.id,o.kind,o.home,o.rev,r.kind,r.source,r.target
-         FROM relations r JOIN objects o ON r.id=o.id ORDER BY r.id",
-        &snapshot.relations,
-        |row, r| {
-            Ok(header(row, r.id, "relation", Some(r.home), r.rev)?
-                && row.get_ref(4)?.as_str()? == relation_kind(r.kind)
-                && uuid(row, 5)? == r.source
-                && uuid(row, 6)? == r.target)
-        },
-    )?;
+    relations::verify(db, &snapshot.relations)?;
     matches_rows(
         db,
         "resources",
@@ -692,6 +645,37 @@ mod tests {
         )?;
         db.execute_batch(SCHEMA)?;
         Ok(db)
+    }
+
+    #[test]
+    fn remote_endpoints_are_unique_within_their_vault_and_not_local_foreign_keys() -> Result<()> {
+        let db = store()?;
+        let local = scope(1, None);
+        write(&db, &Change::Scope(local.clone()))?;
+        let add = |n, source: Id, vault: Id, pin: Option<&str>| -> Result<()> {
+            let id = Id::from_u128(n);
+            object(&db, id, "relation", Some(local.id), 1)?;
+            db.execute(
+                "INSERT INTO citations(id,source,vault,epoch,target_kind,target,pin)
+                 VALUES(?1,?2,?3,?4,'resource',?5,?6)",
+                params![
+                    id.as_bytes(),
+                    source.as_bytes(),
+                    vault.as_bytes(),
+                    Id::from_u128(8).as_bytes(),
+                    Id::from_u128(9).as_bytes(),
+                    pin
+                ],
+            )?;
+            Ok(())
+        };
+        let other = Id::from_u128(20);
+        add(2, local.id, other, None)?;
+        add(3, local.id, Id::from_u128(21), Some(&"a".repeat(64)))?;
+        assert!(add(4, local.id, other, Some(&"b".repeat(64))).is_err());
+        assert!(add(5, Id::from_u128(99), other, None).is_err());
+        assert!(add(6, local.id, Id::from_u128(22), Some(&"A".repeat(64))).is_err());
+        Ok(())
     }
 
     fn scope(n: u128, home: Option<Id>) -> Scope {
@@ -810,6 +794,7 @@ mod tests {
                 kind: RelationKind::Requires,
                 source: next.id,
                 target: first.id,
+                binding: None,
             }),
             Change::Event(Event {
                 id: Id::from_u128(5),

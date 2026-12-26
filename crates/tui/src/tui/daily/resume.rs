@@ -38,7 +38,15 @@ impl Resume {
         self.selected + usize::from(!self.items.is_empty())
     }
 
-    pub(super) fn current(&self) -> Option<&ReviewItem> {
+    pub(in crate::tui) fn id(&self) -> Option<Id> {
+        self.current().map(|r| r.item.id)
+    }
+    pub(in crate::tui) fn position_id(&mut self, id: Option<Id>) {
+        if let Some(i) = self.items.iter().position(|r| Some(r.item.id) == id) {
+            self.selected = i;
+        }
+    }
+    pub(in crate::tui) fn current(&self) -> Option<&ReviewItem> {
         self.items.get(self.selected)
     }
 
@@ -81,6 +89,8 @@ impl Resume {
                     KeyCode::Char('d') => Kind::Due,
                     KeyCode::Char('e') => Kind::Rename,
                     KeyCode::Char('x') => Kind::Done,
+                    KeyCode::Char('n') => Kind::Unschedule,
+                    KeyCode::Char('f') => Kind::After,
                     _ => return Some(Action::Continue),
                 };
                 return Some(Action::Daily(Step::Open(kind, String::new())));
@@ -242,7 +252,14 @@ mod tests {
         let mut connected = Workspace::daemon(zone, paths.clone());
         assert!(!state.sync_calendar_demand(&mut connected));
         assert!(!connected.has_pending_read());
-        let draft = Draft::open(&state, &connected, &paths, Kind::Move, "09:00 10:00".into())?;
+        let draft = Draft::open(
+            &state,
+            &connected,
+            &paths,
+            Kind::Move,
+            "09:00 10:00".into(),
+            false,
+        )?;
         assert_eq!(draft.block()?.start().date_naive(), state.day);
         let target = draft.target.unwrap();
         assert_eq!(target.replace, Some(old));

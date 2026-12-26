@@ -28,6 +28,15 @@ fn main() -> ExitCode {
     {
         let mut args = std::env::args_os().skip(1);
         match args.next().as_deref() {
+            Some(role) if role == "--background-worker" => {
+                return if args.next().is_none()
+                    && mcbtodo_client::desk::Desk::background_worker().is_ok()
+                {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                };
+            }
             Some(role) if role == "--internal-codex-session" => {
                 return match (args.next(), args.next()) {
                     (Some(ms), None)

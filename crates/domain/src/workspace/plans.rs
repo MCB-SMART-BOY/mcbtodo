@@ -181,7 +181,7 @@ impl Facts {
         let mut changes = vec![];
         let mut removing = ids.clone();
         for rel in self.relations.values() {
-            if ids.contains(&rel.source) || ids.contains(&rel.target) {
+            if ids.contains(&rel.source) || (rel.binding.is_none() && ids.contains(&rel.target)) {
                 check(
                     rel.kind == RelationKind::Requires
                         && ids.contains(&rel.source)

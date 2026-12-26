@@ -1,4 +1,6 @@
 mod inspection;
+mod markdown;
+mod navigation;
 mod schedule;
 mod task_workspace;
 mod workbench;
@@ -26,6 +28,26 @@ use super::{
 pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme) {
     let chrome = &model.chrome;
     let area = frame.area();
+    if let Some(p) = &chrome.pointer {
+        p.clear();
+    }
+    frame.render_widget(
+        Block::new().style(Style::new().bg(theme.background).fg(theme.text_primary)),
+        area,
+    );
+    let area = if let Some(status) = &chrome.focus_clock
+        && area.height >= 9
+    {
+        let [rest, line] =
+            Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+        frame.render_widget(Span::styled(status.as_str(), theme.accent()), line);
+        rest
+    } else {
+        area
+    };
+    if let Content::Markdown(panel) = &model.content {
+        return markdown::draw(frame, area, panel, theme);
+    }
     let [area, warning] = Layout::vertical([
         Constraint::Min(0),
         Constraint::Length(u16::from(chrome.warning.is_some())),
@@ -43,6 +65,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
         workflow::draw(frame, area, workflow_model, theme);
         return;
     }
+    let area = navigation::draw(frame, area, model, theme);
     let compact = area.height < 7;
     // Keep a body row before allocating space to the surrounding chrome.
     let footer_rows = u16::from(area.height >= 2);
@@ -91,6 +114,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
         frame.render_widget(Paragraph::new(chrome.feedback.as_str()), feedback);
     }
     let hint = match &model.content {
+        Content::Markdown(_) => unreachable!(),
         Content::TaskWorkspace(workspace) => {
             task_workspace::draw(frame, body, workspace, theme);
             std::iter::once(&workspace.hint)
@@ -397,7 +421,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
             projects.hint(footer.width)
         }
         view => {
-            render_view(frame, body, view, theme);
+            render_view(frame, body, view, theme, chrome.pointer.as_deref());
             model.main_hint(footer.width, body.height)
         }
     };
@@ -683,10 +707,16 @@ fn draw_picker(
     }
 }
 
-fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Theme) {
+fn render_view(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    model: &Content<'_>,
+    theme: Theme,
+    pointer: Option<&super::markdown::pointer::Pointer>,
+) {
     match model {
-        Content::Month(month_model) => schedule::month(frame, area, month_model, theme),
-        Content::Week(week) => schedule::week(frame, area, week, theme),
+        Content::Month(month_model) => schedule::month(frame, area, month_model, theme, pointer),
+        Content::Week(week) => schedule::week(frame, area, week, theme, pointer),
         Content::Day(day) => schedule::day(frame, area, day, theme),
         Content::Agenda(agenda) => schedule::agenda(frame, area, agenda, theme),
         Content::CalendarLoading { title, message } => {

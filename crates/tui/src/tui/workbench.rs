@@ -19,6 +19,7 @@ use super::{
 };
 
 mod screen;
+mod targets;
 #[cfg(test)]
 mod tests;
 pub(super) use screen::{Screen, View};
@@ -30,6 +31,8 @@ pub(super) enum Step {
     List,
     Board,
     Append,
+    AppendTarget(String),
+    Draft(Id),
     ChangeDay(i32),
     Send(Box<PlanRequest>),
 }
@@ -70,6 +73,8 @@ pub(super) struct Panel {
     row: usize,
     page: Page,
     input: Option<Input>,
+    target: Option<String>,
+    refresh: targets::Summaries,
     viewport: ReviewViewport,
     pub(super) changed: bool,
     failure: Option<String>,
@@ -105,12 +110,44 @@ impl Panel {
             row: 0,
             page: Page::Board,
             input: None,
+            target: None,
+            refresh: Default::default(),
             viewport: ReviewViewport::default(),
             changed: false,
             failure: None,
         }
     }
 
+    pub(super) fn focus(&self) -> Option<FocusIdentity> {
+        self.identity(self.column, self.rows[self.column])
+    }
+    pub(super) fn position(&mut self, focus: Option<FocusIdentity>) {
+        let Some(focus) = focus else {
+            return;
+        };
+        for i in 0..3 {
+            if let Some(row) = (0..self.len(i)).find(|&n| self.identity(i, n) == Some(focus)) {
+                self.column = i;
+                self.rows[i] = row;
+                break;
+            }
+        }
+    }
+    pub(super) fn confirm_key(&self) -> Action {
+        if self.page != Page::Confirm || self.failure.is_some() || self.input.is_some() {
+            return Action::Continue;
+        }
+        let Some(plan) = self.plan.as_ref() else {
+            return Action::Continue;
+        };
+        let id = plan.id;
+        let proof = plan.proof.clone();
+        match plan.status {
+            PlanStatus::Draft => send(PlanRequest::Apply { id, proof }),
+            PlanStatus::Applied => send(PlanRequest::Undo { id, proof }),
+            PlanStatus::Undone => Action::Continue,
+        }
+    }
     pub(super) fn on_board(&self) -> bool {
         self.page == Page::Board
             && self.plan.is_none()
@@ -297,13 +334,40 @@ impl Panel {
         let pressed = key.kind == KeyEventKind::Press;
         if self.failure.is_some() {
             match code {
-                KeyCode::Char('r') => return Ok(Some(Action::Workbench(Step::Reload))),
+                KeyCode::Char('r' | 'R') | KeyCode::F(5) => {
+                    return Ok(Some(Action::Workbench(Step::Reload)));
+                }
                 KeyCode::Esc => return Ok(None),
                 _ => self.viewport.scroll(code),
             }
+        } else if let Some(target) = &mut self.target {
+            match code {
+                KeyCode::Esc => self.target = None,
+                KeyCode::Enter if pressed => {
+                    return Ok(Some(Action::Workbench(Step::AppendTarget(
+                        target.trim().to_owned(),
+                    ))));
+                }
+                KeyCode::Backspace => {
+                    target.pop();
+                }
+                KeyCode::Char(c) if !c.is_control() && target.len() < 2048 => target.push(c),
+                _ => {}
+            }
         } else if let Some(input) = &mut self.input {
             match code {
-                KeyCode::Esc => self.input = None,
+                KeyCode::Esc => {
+                    self.input = None;
+                    if self.page == Page::Board && self.plan.is_some() {
+                        self.page = Page::Detail;
+                    }
+                }
+                KeyCode::Tab
+                    if matches!(input.edit, Edit::Schedule { .. })
+                        && !input.value.ends_with(' ') =>
+                {
+                    input.value.push(' ')
+                }
                 KeyCode::Enter if pressed => {
                     return self.save_input().map(Some);
                 }
@@ -319,19 +383,10 @@ impl Panel {
                     self.page = Page::Detail;
                     self.viewport = ReviewViewport::default();
                 }
-                KeyCode::Char('y') if pressed => {
-                    let plan = self.plan.as_ref().context("Open a plan")?;
-                    let id = plan.id;
-                    let proof = plan.proof.clone();
-                    return Ok(Some(send(match plan.status {
-                        PlanStatus::Draft => PlanRequest::Apply { id, proof },
-                        PlanStatus::Applied => PlanRequest::Undo { id, proof },
-                        PlanStatus::Undone => bail!("Already undone"),
-                    })));
-                }
+                KeyCode::Char('y') if pressed => return Ok(Some(self.confirm_key())),
                 _ => self.viewport.scroll(code),
             }
-        } else if code == KeyCode::Char('r') {
+        } else if matches!(code, KeyCode::Char('r' | 'R') | KeyCode::F(5)) {
             return Ok(Some(Action::Workbench(Step::Reload)));
         } else {
             match self.page {
@@ -358,6 +413,18 @@ impl Panel {
                             if code == KeyCode::Char('[') { -1 } else { 1 },
                         ))));
                     }
+                    KeyCode::Char('z' | 'Z') if self.on_board() && pressed => {
+                        return self.start_row(KeyCode::Char('s')).map(Some);
+                    }
+                    KeyCode::Tab | KeyCode::BackTab if self.on_board() => {
+                        let delta = if code == KeyCode::Tab { 1 } else { 2 };
+                        for _ in 0..3 {
+                            self.column = (self.column + delta) % 3;
+                            if self.len(self.column) > 0 {
+                                break;
+                            }
+                        }
+                    }
                     KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
                         self.column = (self.column + 1) % 3
                     }
@@ -374,6 +441,15 @@ impl Panel {
                 },
                 Page::List => match code {
                     KeyCode::Esc => return Ok(Some(Action::Workbench(Step::Board))),
+                    KeyCode::Left | KeyCode::Right => move_cursor(
+                        &mut self.list_row,
+                        self.plans.len(),
+                        if code == KeyCode::Right {
+                            KeyCode::Down
+                        } else {
+                            KeyCode::Up
+                        },
+                    ),
                     KeyCode::Enter if pressed => {
                         let id = self
                             .plans
@@ -398,13 +474,19 @@ impl Panel {
             KeyCode::Esc => return Ok(Action::Workbench(Step::List)),
             KeyCode::Char('b') => return Ok(Action::Workbench(Step::Board)),
             KeyCode::Char('+') if draft => return Ok(Action::Workbench(Step::Append)),
+            KeyCode::Char('A' | 'a') if draft => self.target = Some(String::new()),
+            KeyCode::Left | KeyCode::Right if pressed => {
+                if let Some(id) = self.adjacent(code == KeyCode::Right) {
+                    return Ok(send(PlanRequest::Show { id }));
+                }
+            }
             KeyCode::Char(' ') if draft && pressed => {
                 let mut choices = plan.choices();
                 let row = choices.get_mut(self.row).context("Select a change")?;
                 row.selected = !row.selected;
                 return self.revision(choices);
             }
-            KeyCode::Char('e') if draft => {
+            KeyCode::Char('e' | 'E') if draft => {
                 let row = plan.rows.get(self.row).context("Select a change")?;
                 ensure!(
                     matches!(
@@ -421,7 +503,7 @@ impl Panel {
                 self.viewport = ReviewViewport::default();
             }
             KeyCode::Enter if draft && pressed => self.confirm()?,
-            KeyCode::Char('u') if plan.status == PlanStatus::Applied && pressed => {
+            KeyCode::Char('u' | 'U') if plan.status == PlanStatus::Applied && pressed => {
                 self.confirm()?
             }
             KeyCode::PageUp | KeyCode::PageDown => self.viewport.scroll(code),
@@ -461,7 +543,13 @@ impl Panel {
         } else {
             0
         };
+        if let Some(summary) = self.plans.iter_mut().find(|p| p.id == plan.id) {
+            *summary = plan.summary();
+        } else {
+            self.plans.insert(0, plan.summary());
+        }
         self.plan = Some(plan);
+        self.target = None;
         self.page = Page::Detail;
         self.input = None;
         self.viewport = ReviewViewport::default();
@@ -501,6 +589,18 @@ impl State {
             calendar::sort_day(&mut board.timeline, zone);
             Ok(board)
         };
+        if let Step::Draft(id) = step {
+            let revision = if let Overlay::Resume(review) = &self.overlay {
+                review.current().map(|row| row.revision.as_str())
+            } else {
+                None
+            };
+            let mut panel = Panel::new(read(self.day)?, zone);
+            panel.plans = daemon_client::plans(paths)?;
+            panel.target(paths, id, revision)?;
+            self.overlay = Overlay::Workbench(Box::new(panel));
+            return Ok(());
+        }
         if let Step::Open { plans } = step {
             // Opening a shared plan does not need to load the full day's work.
             let board = if plans {
@@ -526,6 +626,15 @@ impl State {
             bail!("Reopen the workbench");
         };
         panel.failure = None;
+        panel.refresh = Default::default();
+        if let Step::AppendTarget(query) = step {
+            let result = daemon_client::resolve_work(paths, query.trim_start_matches('#'))
+                .and_then(|item| panel.target(paths, item.id, None));
+            if let Err(error) = result {
+                self.message = format!("无法定位工作 · {error}");
+            }
+            return Ok(());
+        }
         let step = match (step, panel.page) {
             (Step::Reload, Page::List) => Step::List,
             (Step::Reload, Page::Board) if panel.plan.is_none() => Step::Board,
@@ -540,6 +649,7 @@ impl State {
                     .filter(|d| (1..=9999).contains(&d.year()))
                     .context("Date out of range")?;
                 panel.replace_board(read(date)?);
+                self.follow_today = false;
                 self.set_day(date);
             }
             Step::Reload => {
@@ -609,7 +719,7 @@ impl State {
                     self.refresh_daemon_views(vault);
                 }
             }
-            Step::Open { .. } => unreachable!(),
+            Step::Open { .. } | Step::Draft(_) | Step::AppendTarget(_) => unreachable!(),
         }
         Ok(())
     }

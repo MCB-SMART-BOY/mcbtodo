@@ -296,6 +296,14 @@ fn defaults(scope: KeyScope) -> Map {
 pub(in crate::tui) struct Bindings(BTreeMap<(Mode, KeyScope), Map>);
 
 impl Bindings {
+    pub(in crate::tui) fn custom_first(&self, mode: Mode, scope: KeyScope, key: KeyCode) -> bool {
+        [scope, KeyScope::Main].iter().any(|&scope| {
+            self.0
+                .get(&(mode, scope))
+                .is_some_and(|map| map.iter().any(|(seq, _)| seq.first() == Some(&key)))
+        })
+    }
+
     pub(super) fn parse(tables: BTreeMap<String, toml::Value>) -> Result<Self> {
         let mut layers = BTreeMap::<(Mode, KeyScope), Map>::new();
         for (name, table) in tables {

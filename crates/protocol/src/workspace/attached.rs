@@ -1,17 +1,24 @@
-//! A private connection to the desktop's installed workspace owner. No port,
-//! socket path or secret on disk. Only the child inherits the two pipe ends.
+//! A private connection to the workspace owner. Desktop children use anonymous
+//! pipes. Android keeps the same bounded, authenticated exchange in one process.
 use super::*;
 use std::{
     collections::BTreeMap,
-    io::{BufRead, BufReader},
     path::PathBuf,
-    process::{Child, Stdio},
     sync::{
         Arc, Mutex, Weak,
         mpsc::{self, SyncSender},
     },
     time::Instant,
 };
+
+#[cfg(not(target_os = "android"))]
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, Stdio},
+};
+
+#[cfg(target_os = "android")]
+mod android;
 
 type Endpoint = (PathBuf, PathBuf);
 type Response = Result<Reply, Failure>;
@@ -26,10 +33,14 @@ struct Request {
 
 struct Owner {
     sender: Option<SyncSender<Request>>,
+    #[cfg(not(target_os = "android"))]
     child: Mutex<Child>,
+    #[cfg(target_os = "android")]
+    worker: android::Worker,
     key: String,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Owner {
     fn running(&self) -> io::Result<bool> {
         Ok(self
@@ -48,6 +59,7 @@ impl Owner {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl Drop for Owner {
     fn drop(&mut self) {
         // End of input stops the owner even if the entire desktop dies.
@@ -60,7 +72,7 @@ impl Drop for Owner {
     }
 }
 
-/// The last window releases the child. Clones never acquire another writer.
+/// The last window releases the owner. Clones never acquire another writer.
 #[derive(Clone)]
 pub struct Attached {
     _owner: Arc<Owner>,
@@ -76,6 +88,7 @@ fn endpoint(socket: &Path, root: &Path) -> io::Result<Endpoint> {
     Ok((socket.to_owned(), root.canonicalize()?))
 }
 
+#[cfg(not(target_os = "android"))]
 impl Attached {
     pub fn start(
         socket: &Path,
@@ -205,6 +218,7 @@ pub(super) fn exchange(
 
 /// Serve an already opened workspace over the inherited anonymous pipes.
 /// Returning None stops admission immediately after an uncertain decision.
+#[cfg(not(target_os = "android"))]
 pub fn serve_attached(
     root: &Path,
     identity: (Id, Id),

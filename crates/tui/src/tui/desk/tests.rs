@@ -12,7 +12,7 @@ use mcbtodo_domain::{
 };
 use ratatui::{Terminal, backend::TestBackend};
 
-fn board() -> Ui {
+pub(super) fn board() -> Ui {
     let root = Id::new_v4();
     let date = "2026-12-19".parse().unwrap();
     let rows = ["整理资料", "提交报告"].map(|title| Row {
@@ -91,14 +91,16 @@ fn board() -> Ui {
         user: false,
         text: "检查计划".into(),
     });
-    Ui::new(desk)
+    let mut ui = Ui::new(desk);
+    ui.mouse = Default::default();
+    ui
 }
 
-fn key(ui: &mut Ui, code: KeyCode) -> Action {
+pub(super) fn key(ui: &mut Ui, code: KeyCode) -> Action {
     ui.handle(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 
-fn screen(ui: &Ui, w: u16, h: u16) -> String {
+pub(super) fn screen(ui: &Ui, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     let buf = term
         .draw(|frame| render::draw(frame, ui, Theme::for_session(TuiTheme::Default, true)))
@@ -155,6 +157,7 @@ fn board_edits_only_submit_the_selected_field_and_do_not_invoke_chat() {
         key(&mut ui, PageDown),
         Action::control(DeskAction::Day(Some("2026-12-20".parse().unwrap())))
     );
+    assert_eq!(key(&mut ui, Char('g')), Action::Draw);
     assert_eq!(
         key(&mut ui, Char('g')),
         Action::control(DeskAction::Day(None))
@@ -251,7 +254,7 @@ fn offline_board_preserves_unsubmitted_input_and_never_replays_it() {
         version: 1,
         desk: ui.desk.clone(),
         reply: None,
-        error: Some("断开".into()),
+        error: Some(anyhow::anyhow!("断开")),
     });
     assert_eq!(key(&mut ui, Char('x')), Action::Draw);
     key(&mut ui, Char('a'));
@@ -425,7 +428,7 @@ fn old_ui_generation_cannot_confirm_an_intervening_preview() {
     let preview = receive.recv().unwrap();
     let stale = receive.recv().unwrap();
     assert!(preview.error.is_none() && preview.desk.confirm);
-    assert!(stale.error.unwrap().contains("工作区已更新"));
+    assert!(stale.error.unwrap().to_string().contains("工作区已更新"));
     assert_eq!(stale.desk.plan, preview.desk.plan);
 }
 
@@ -551,7 +554,7 @@ fn resize_keeps_a_unicode_composer_and_paste_cannot_trigger_commands() {
         version: 1,
         desk: ui.desk.clone(),
         reply: Some(Submission::Text("输入".into())),
-        error: Some("断开".into()),
+        error: Some(anyhow::anyhow!("断开")),
     });
     let display = screen(&ui, 112, 30);
     assert!(display.contains("断开") && display.contains("晚些递交"));
@@ -891,4 +894,36 @@ fn new_conversation_does_not_move_an_unsent_draft() {
         assert!(ui.chat);
         assert_eq!(screen(&ui, 90, 24).contains("第一条输入"), i == 1);
     }
+}
+
+#[test]
+fn desktop_pages_and_search_follow_the_selected_work_across_refresh() {
+    let mut ui = board();
+    key(&mut ui, F(8));
+    assert!(screen(&ui, 128, 32).contains("工作项"));
+    key(&mut ui, Char('/'));
+    ui.handle(Event::Paste("提交报".into()));
+    key(&mut ui, Enter);
+    let id = ui.desk.view.rows[1].item.id;
+    assert_eq!(ui.focus(), Some(id));
+    let mut desk = ui.desk.clone();
+    let view = std::sync::Arc::make_mut(&mut desk.view);
+    view.cursor.seq += 1;
+    view.rows.reverse();
+    ui.receive(Update {
+        version: 1,
+        desk,
+        feedback: None,
+        error: None,
+        reply: None,
+    });
+    assert_eq!(ui.focus(), Some(id));
+    key(&mut ui, F(9));
+    assert!(screen(&ui, 110, 24).contains("关系图"));
+    assert_eq!(ui.focus(), Some(id));
+    key(&mut ui, F(6));
+    assert!(screen(&ui, 140, 36).contains("周"));
+    key(&mut ui, F(7));
+    assert!(screen(&ui, 140, 36).contains("月"));
+    assert_eq!(ui.focus(), Some(id));
 }

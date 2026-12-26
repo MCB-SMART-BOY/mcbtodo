@@ -5,14 +5,12 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-This local candidate pairs SDK 0.12.0-rc.3 and Desktop 0.12.0-rc.3
-with core 0.11.0-rc.3. Compare `WORKSPACE_IPC` and `WORKSPACE_CONTRACT`
-with the corresponding `workspace_ipc` and `workspace_contract` fields of
-`mcbtodo --build-info`. The package version alone is diagnostic. IPC 11
-requires the `segments-v2.plan-set-v1` profile on both requests and replies.
-Both independent IPC 10 previews and earlier versions are incompatible.
-Test on a private copy. A pre-upgrade backup is required for rollback after
-writing multiple segments, revision-bound plans or delivery receipts.
+SDK 0.12.0 and Desktop 0.12.0 use core 0.11.0. Compare `WORKSPACE_IPC` and
+`WORKSPACE_CONTRACT` with `workspace_ipc` and `workspace_contract` in
+`mcbtodo --build-info`. Requests and replies require IPC 12 with the
+`segments-v2.plan-set-v1.vault-v1` contract. Both IPC 11 previews and
+earlier releases are incompatible. Back up the original workspace before
+migration. Restoring that backup discards any changes made after the backup.
 
 `Session::week(date, zone)` returns one entry per visible work ID within
 the authenticated scope. Each row exposes its home, target scopes, grant hints,
@@ -30,18 +28,14 @@ when checking administrative privileges.
 
 ## Install
 
-This candidate is local. Point your Cargo manifest to the supplied sources.
-Adjust the path relative to the consumer's manifest.
-
 ```toml
 [dependencies]
-mcbtodo-client = { path = "../crates/client", version = "=0.12.0-rc.3" }
+mcbtodo-client = "=0.12.0"
 ```
 
-On Linux, run the matching `mcbtodo serve` on an initialized test workspace.
-For the isolated preview use its bundled service and separate device home.
-For macOS and Windows, build the matching core from the candidate sources
-separately. An interactive owner opens a single-root SQLite workspace with
+On Linux, run the matching `mcbtodo serve` on an initialized workspace.
+On macOS and Windows install the matching core separately.
+An interactive owner opens a single-root SQLite workspace with
 `desk::Desk::calendar` or `desk::workspace::Target::connect` using the `host`
 and `interactive` features. The SDK starts the installed core over private
 anonymous pipes. All workbench windows in the same process and device home
@@ -168,10 +162,10 @@ without replacing a concurrent author's update.
   fall back to local execution. The service projects sessions into public
   `SessionInfo` records before returning snapshots or change pages. Neither
   response contains a `verifier` field.
-* In this source checkout, `interactive` also exposes `vault::Vault` for
-  operation discovery on a bound `Session`. `msgvault` adds Linux loopback
-  email access with a delegated token. These additions require the local
-  checkout until a new SDK is published.
+* `interactive` also exposes `vault::Vault` for operation discovery on a
+  bound `Session`. On Linux, `msgvault` adds loopback email access with a
+  delegated token. `vault-service` enables TLS resource connections using
+  resource protocol v1. Either feature enables `interactive` independently.
 * `native-agent` enables optional Linux model adapters. Other systems retain
   local conversations and reject native program dispatch.
 * `markdown` adds the Linux Markdown service client, workflow runtime and calendar
@@ -232,6 +226,19 @@ Browsing email uses `search.read` and opening text requires `message.read`.
 A row with no source message identifier cannot be reopened safely. There is
 no common snapshot across HTTP requests. Discard live selections when switching
 sources or reconnecting. Avoid saving provider-local keys as lasting links.
+
+The HTTP adapter has no persistent Vault identity. `identity` and `resolve`
+return `ClientError::Incompatible` and selections cannot be pinned.
+
+On Linux use `vault::Service::connect` with an absolute private ticket path
+or select a source using `Desk::sources` and `Source::open`. The current
+session is the first entry. All configured sources use the same TLS protocol.
+Match `Vault::identity` to the saved root and epoch before resolving a citation.
+The credential and resource permissions are checked again on each operation.
+Use `resource.pinned(reviewed_text)` for a reviewed representation and
+`Desk::review_for_agent` for a separate, explicit one-shot dispatch.
+Authority to read a citation never grants access to its target.
+See the [lifecycle and fixtures](../../docs/vault-sources.md).
 
 With `native-agent`, present the actual text and destination from
 `desk.review_for_agent(&resource)` before seeking approval. Drop the review

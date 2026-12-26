@@ -1,0 +1,71 @@
+# 资料来源与长期跨 Vault 关系
+
+这是 Linux 开发分支的 IPC 11 契约。核心、协议、SDK 和预览工作台一起构建，发布版本号未变。请检查两端 `--build-info` 中的 `workspace_ipc`。IPC 9 的安装包继续使用原程序和原库。
+
+## 谁拥有哪条事实
+
+发起库提交“这个工作或范围引用了那个对象”。来源库决定对象此刻是否可读、能读哪个表示。Agent 只看到经确认的提问和所选纯文本。没有跨系统事务，消息同步、标签、删除及发信仍归来源处理。程序没有外部消息表、处理决定表、通用外部对象表或只读 Vault 子类。
+
+`RelationKind::Cites` 复用普通关系的 ID、归属、修订与历史。`source` 指向本库工作或范围，`target` 与 `binding {vault, epoch, kind, pin}` 共同确定目标。目标与本库工作同 UUID 也不会成为本地硬依赖。SQLite 的 `citations` 是这种边的存储表，主键仍是关系 ID，外库目标没有本地外键。引用跟随本地来源的归属变化，不会增加成员、传播权限或改变计划。
+
+| 事件 | 持久事实 | 再次打开 |
+|---|---|---|
+| 正文或对象变化 | 原关系不变 | 原生对象允许同世代跟随。固定版本只在指纹一致时读当前表示 |
+| 来源离线、撤权、查询缺失、预算不足 | 保留原边 | 报告不可用或未查全，不能推断删除、完成或待办归零 |
+| 同根恢复、换根、配置丢失 | 保留原边 | 拒绝自动接续。重新选择、核对后显式替换 |
+| 更换目标或版本 | 同一事务撤销旧边、创建新 ID | 失败整体回滚。旧关系保留在提交历史 |
+| 解除关联 | 退役本地关系 | 不修改来源对象，不删除历史或撤回已发送的文本 |
+
+`pin` 必须显式提供。原生 `null` 表示同一根和世代内跟随，固定版用 64 位小写十六进制 SHA-256 指纹。资源核对修订、媒体类型及所读文本，邮件还核对目标与主题。工作和范围核对版本化的对象表示。指纹不能恢复旧正文，也不证明原文在某时已交付。确需保留证据时，另行决定保存摘录的范围、权限与期限。
+
+创建和更换通过管理接口提交，以预览时的工作区游标为基准。不能用普通工作编辑 `workspace apply` 批次提交 `cite`。新边仅对管理者可见。管理者可将一条边直接收录到它所属的 Scope。普通成员需要该范围上有效的 `read,citations`，且边的 home 和直接收录必须同在此范围。单独分享工作、添加成员或授予 notes 均不公开边。取消收录、撤权、退出授权组都会影响下一次查询。转移来源工作时应先从原范围和目标范围撤收，迁移后重新明确选择共享。历史与其他管理员仍可能包含端点。私人整理请使用个人 Vault。
+
+## 授权与路由
+
+当前工作区会话决定可见哪些关系。目标服务对自己的目录、正文、引用和 Agent 请求分别鉴权。持票者可读取的内容始终可能被抄录。用途权限约束遵循协议的操作，不能防止另存。撤权也不能收回已发送的输入。
+
+Linux 本机直连管理者使用 `~/.config/mcbtodo/sources.toml`。票据会话或远端工作区使用同一目录的 `sources.<root>.<epoch>.<user>.toml`，三段 UUID 来自当前工作区。没有成员配置时仅列当前工作区。目录 0700，配置和票据 0600，票据使用绝对路径。
+
+```toml
+[[source]]
+name = "展览来信"
+ticket = "/absolute/private/reader.ticket"
+```
+
+服务地址、信任锚、预期 Vault、代次和单独授权由票据携带。更名、调整顺序、不同成员分别领票不会改变引用。旧设备的 provider 配置与本地身份记录不能直接升级。显示名、Message-ID 和同名账户均不足以认定同源。保留老记录以供人工核对，打开新来源后显式替换原关系。请勿把票据、路径、上游密码或原信放进共享工作区。
+
+## 自有服务示例
+
+安装配套的 mcbmail 开发版后，在全新目录中运行。此命令组使用本机回环服务与示例信件。实际跨设备连接需要配置可到达的具体 IP，安全交付每人自己的票据。不同权限可通过不同 grant 绑定。
+
+```bash
+umask 077
+trial=$(mktemp -d)
+mcbmail --dir "$trial/mail" init --listen 127.0.0.1:7841
+printf 'Subject: Example\r\n\r\nOne message.\r\n' | mcbmail --dir "$trial/mail" deliver
+mcbmail --dir "$trial/mail" grant --subject me --text --cite --agent --out "$trial/reader.ticket"
+printf '%s\n' "$trial/reader.ticket"
+mcbmail --dir "$trial/mail" serve
+```
+
+将打印的票据绝对路径填入独立测试 HOME 的来源配置。mcbmail 接收和保存邮件，客户端无需安装归档服务、提供商适配器或邮件解析库。使用其他实现时只要遵循相同的资源协议即可。当前主工作区的提交、回执和授权图仍通过原生协议处理。
+
+## 客户端与服务契约
+
+1. SDK 启用 `vault-service`，通过 `Service::connect` 或 `Desk::sources` 和 `Source::open` 连接。所有配置来源使用[独立资源协议 v1](../crates/protocol/src/vault.rs)。每次请求建立一条 TLS 连接，以票据中的 CA 和 IP 校验服务器，帧长使用四字节大端整数，JSON 请求上限 4096 字节，回复上限 8 MiB。服务匹配版本、根、代次、授权、到期与资源范围。每次重新打开或用作 Agent 输入都复核。
+2. `Vault::identity` 返回来源身份，`operations` 发现可用操作。按 `catalog`、`text` 分别判断，分页检查 next 与 omitted。服务 v1 提供资源读取，日常写入及回执能力显示为 Unsupported。原生会话继续按权限提供写入。缺少某项授权与实现不支持该操作含义不同。
+3. 选择资源后 `read_text`，确认时 `pinned` 再按引用用途取回同一表示。通过 `ResourceEdit::Cite` 创建或替换，`ResourceEdit::Unlink` 撤销。重开后用 `Address::from_relation`、`Vault::resolve` 核对。跨库 WorkItem 和 Scope 可由原生 SDK 构造并由支持的服务解析。
+4. 单次问答需要另启用 `native-agent`。展示 `Desk::review_for_agent` 返回的真实正文与目的地，由用户确认 `ask`。SDK 在实际调用前复查来源授权、文字及工作区策略。禁止工具、直接提交和线程续用。提问与材料编码后合计上限 64 KiB。邮件内容可能包含误导性指令。
+
+## 升级与复验
+
+未发布的 IPC 11 与 9 和 10 不互通。先停写并备份，再用[现有离线升级流程](migration.md)转换到新目录。原有私有引用契约可导入，不会向旧授权增加 citations。恢复或正式升级到新的工作区世代会关闭旧会话、撤销普通授权。旧边仍指向原世代，不按显示名重连。
+
+```bash
+cargo build --locked -p mcbtodo
+cargo test --locked -p mcbtodo-client --all-features
+export MCB_RUNTIME_DIR="$PWD/target/debug"
+cargo test --locked -p mcbtodo-client --all-features --test native_citation -- --ignored
+```
+
+`service_citation` 测试需要两张指向同一组专用合成信件的票据，分别设置 `MCB_VAULT_TICKET`（含 text、cite、agent）和 `MCB_READ_TICKET`（仅 text）。两封信中最新一封须含 three room labels。测试不写入真实邮箱，默认使用隔离回显进程。

@@ -12,6 +12,8 @@ fn profile(program: &str, protocol: Protocol) -> Profile {
         program: program.into(),
         protocol,
         args: vec![],
+        env: vec![],
+        tools: false,
         endpoint: None,
         model: None,
         timeout_ms: Some(10000),

@@ -33,6 +33,8 @@ use std::{collections::BTreeMap, fmt, path::PathBuf, sync::Arc};
 
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod process;
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
+mod programs;
 #[cfg(any(test, all(target_os = "linux", feature = "native-agent")))]
 mod stream;
 #[cfg(test)]
@@ -130,6 +132,28 @@ enum Protocol {
     Json,
     Text,
     Pi,
+    Cli,
+    Acp,
+    Tui,
+    // Resolve the two historical names once at the configuration boundary.
+    #[serde(skip_deserializing)]
+    Codex,
+    #[serde(skip_deserializing)]
+    OpenCode,
+}
+
+impl Protocol {
+    fn managed(self) -> bool {
+        matches!(self, Self::Codex | Self::OpenCode)
+    }
+
+    fn conversational(self) -> bool {
+        self.managed() || self == Self::Acp
+    }
+
+    fn plain(self) -> bool {
+        matches!(self, Self::Text | Self::Pi)
+    }
 }
 
 #[derive(Deserialize, serde::Serialize, PartialEq)]
@@ -140,6 +164,10 @@ struct Profile {
     protocol: Protocol,
     #[serde(default)]
     args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    env: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tools: bool,
     timeout_ms: Option<u64>,
     model: Option<String>,
     endpoint: Option<String>,
@@ -185,6 +213,105 @@ impl Response {
     }
 }
 
+impl Profiles {
+    fn read(paths: &mcbtodo_platform::WorkspacePaths) -> Result<BTreeMap<String, Profile>> {
+        let path = paths.config_path().with_file_name(FILE);
+        let data = paths
+            .read_optional_config_file(&path)?
+            .unwrap_or_else(|| "[agents]".into());
+        ensure!(data.len() <= LIMIT, "{FILE} 超过 64 KiB");
+        let mut profiles: Profiles =
+            toml::from_str(&data).map_err(|_| anyhow::anyhow!("{FILE} 配置格式无效"))?;
+        for (name, profile) in &mut profiles.agents {
+            ensure!(
+                (1..=32).contains(&name.len())
+                    && name != "local"
+                    && name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
+                "{FILE} 名称须为 1 至 32 个字母、数字、- 或 _，local 保留"
+            );
+            ensure!(
+                !matches!(name.as_str(), "codex" | "opencode")
+                    || profile.protocol == Protocol::Json,
+                "Codex 和 OpenCode 使用各自的原生协议"
+            );
+            profile.protocol = match name.as_str() {
+                "codex" => Protocol::Codex,
+                "opencode" => Protocol::OpenCode,
+                _ => profile.protocol,
+            };
+            ensure!(
+                !profile.tools || profile.protocol == Protocol::Acp,
+                "{name} 仅 ACP 可设置 tools"
+            );
+            ensure!(
+                profile.env.is_empty() || matches!(profile.protocol, Protocol::Cli | Protocol::Acp),
+                "{name} 仅 cli 和 acp 可指定模型环境变量"
+            );
+            ensure!(
+                profile.env.len() <= 8
+                    && profile.env.iter().all(|v| v.len() <= 80
+                        && v.bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+                        && !v.starts_with("MCB")
+                        && (v.ends_with("_API_KEY")
+                            || matches!(
+                                v.as_str(),
+                                "GH_TOKEN" | "COPILOT_GITHUB_TOKEN" | "ANTHROPIC_AUTH_TOKEN"
+                            ))),
+                "{name} 请只填写所需的模型密钥环境变量名，如 GEMINI_API_KEY"
+            );
+            ensure!(
+                profile.args.iter().all(|s| !s.contains('\0'))
+                    && !profile
+                        .program
+                        .as_os_str()
+                        .as_encoded_bytes()
+                        .iter()
+                        .any(|c| c.is_ascii_control()),
+                "{name} 的程序路径或参数无效"
+            );
+            if matches!(
+                profile.protocol,
+                Protocol::Tui | Protocol::Cli | Protocol::Acp
+            ) {
+                ensure!(
+                    profile.endpoint.is_none()
+                        && (profile.model.is_none() || profile.protocol == Protocol::Acp),
+                    "{name} 由程序管理服务，只有 ACP 可指定 model"
+                );
+                ensure!(
+                    profile.timeout_ms.is_none() || profile.protocol != Protocol::Tui,
+                    "交互终端由用户退出，不能设置 timeout_ms"
+                );
+                #[cfg(all(target_os = "linux", feature = "native-agent"))]
+                if let Some(model) = &profile.model {
+                    native::validate_acp_model(model)?;
+                }
+            }
+            ensure!(
+                profile.program.is_absolute(),
+                "请为 {name} 配置程序的绝对路径"
+            );
+            ensure!(
+                profile
+                    .timeout_ms
+                    .is_none_or(|ms| (1..=600_000).contains(&ms)),
+                "{name} 的 timeout_ms 需在 1 至 600000 之间"
+            );
+        }
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
+        {
+            Ok(programs::discover(paths, profiles.agents))
+        }
+        #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
+        {
+            Ok(profiles.agents)
+        }
+    }
+}
+
 impl Desk {
     pub fn shares_focus(input: &str) -> bool {
         let (command, args) = split(input.trim());
@@ -199,7 +326,8 @@ impl Desk {
     /// must additionally attach work and check the effective draft policy.
     pub fn accepts_focus_edits(&self) -> bool {
         self.agent.as_ref().is_some_and(|a| {
-            matches!(a.name.as_str(), "codex" | "opencode") || a.profile.protocol == Protocol::Json
+            a.profile.protocol.conversational()
+                || matches!(a.profile.protocol, Protocol::Json | Protocol::Cli)
         })
     }
 
@@ -223,8 +351,7 @@ impl Desk {
         let adapter = self.agent.as_ref()?;
         let (_, personal) = adapter.model()?;
         if personal
-            || (!matches!(adapter.name.as_str(), "codex" | "opencode")
-                && adapter.profile.protocol != Protocol::Pi)
+            || (!adapter.profile.protocol.managed() && adapter.profile.protocol != Protocol::Pi)
         {
             return None;
         }
@@ -239,51 +366,40 @@ impl Desk {
             return Ok(BTreeMap::new());
         }
         let paths = self.paths.as_ref().context("请先打开工作区")?;
-        let path = paths.config_path().with_file_name(FILE);
-        let data = paths
-            .read_optional_config_file(&path)?
-            .unwrap_or_else(|| "[agents]".into());
-        ensure!(data.len() <= LIMIT, "{FILE} 超过 64 KiB");
-        let profiles: Profiles =
-            toml::from_str(&data).map_err(|_| anyhow::anyhow!("{FILE} 配置格式无效"))?;
-        for (name, profile) in &profiles.agents {
-            ensure!(
-                (1..=32).contains(&name.len())
-                    && name != "local"
-                    && name
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
-                "{FILE} 名称须为 1 至 32 个字母、数字、- 或 _，local 保留"
-            );
-            ensure!(
-                !matches!(name.as_str(), "codex" | "opencode")
-                    || profile.protocol == Protocol::Json,
-                "Codex 和 OpenCode 使用各自的原生协议"
-            );
-            ensure!(
-                profile.program.is_absolute(),
-                "请为 {name} 配置程序的绝对路径"
-            );
-            ensure!(
-                profile
-                    .timeout_ms
-                    .is_none_or(|ms| (1..=600_000).contains(&ms)),
-                "{name} 的 timeout_ms 需在 1 至 600000 之间"
-            );
-        }
-        #[cfg(all(target_os = "linux", feature = "native-agent"))]
-        {
-            Ok(native::discover(profiles.agents))
-        }
-        #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
-        {
-            Ok(profiles.agents)
-        }
+        Profiles::read(paths)
+    }
+
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    pub(super) fn agent_is_acp(&self) -> bool {
+        self.agent
+            .as_ref()
+            .is_some_and(|a| a.profile.protocol == Protocol::Acp)
+    }
+
+    pub(super) fn agent_has_sessions(&self) -> bool {
+        self.agent
+            .as_ref()
+            .is_some_and(|a| a.profile.protocol.conversational())
+    }
+
+    pub(super) fn agent_can_approve(&self) -> bool {
+        self.agent
+            .as_ref()
+            .is_some_and(|a| match a.profile.protocol {
+                Protocol::Acp => a.profile.tools,
+                mode if mode.managed() => matches!(a.model(), Some((_, false))),
+                _ => false,
+            })
     }
 
     pub fn agent_choices(&self) -> Vec<String> {
         std::iter::once("local".into())
-            .chain(self.profiles().unwrap_or_default().into_keys())
+            .chain(
+                self.profiles()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(n, p)| (p.protocol != Protocol::Tui).then_some(n)),
+            )
             .collect()
     }
 
@@ -301,14 +417,15 @@ impl Desk {
         ensure!(!self.agent_running(), "请先停止当前回复再切换模型");
         ensure!(!name.contains(char::is_whitespace), "程序名称无效");
         ensure!(
-            matches!(choice, Choice::Default) || matches!(name, "opencode" | "codex"),
-            "只有 OpenCode 和 Codex 支持选择模型"
+            matches!(choice, Choice::Default) || (!name.is_empty() && name != "local"),
+            "该接入方式请在程序或 shell-agents.toml 中选择模型"
         );
         if name == "local" {
             self.agent = None;
             self.say("已切回 local · 本对话仅本地输入。");
         } else if name.is_empty() {
-            let profiles = self.profiles()?;
+            let mut profiles = self.profiles()?;
+            profiles.retain(|_, p| p.protocol != Protocol::Tui);
             let choices = if profiles.is_empty() {
                 format!("请在 ~/.config/mcbtodo/{FILE} 添加本机 Agent")
             } else {
@@ -318,7 +435,7 @@ impl Desk {
                 )
             };
             self.say(format!(
-                "当前 {} · {choices} · /agent local 关闭。",
+                "当前 {} · {choices} · /agent local 关闭。/agent-tui 列出独立终端。",
                 self.agent_name()
             ));
         } else {
@@ -329,8 +446,12 @@ impl Desk {
             let profile = self.profiles()?.remove(name).context(
                 "未找到程序。请安装到 /usr/bin 或在 shell-agents.toml 配置，再重新选择。",
             )?;
+            ensure!(
+                matches!(choice, Choice::Default) || profile.protocol.managed(),
+                "该接入方式请在程序或 shell-agents.toml 中选择模型"
+            );
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
-            let picked = if matches!(name, "opencode" | "codex") {
+            let picked = if profile.protocol.managed() {
                 self.choose_model(name, choice, &profile)?
             } else {
                 if profile.protocol == Protocol::Pi {
@@ -343,7 +464,12 @@ impl Desk {
                 matches!(choice, Choice::Default),
                 "原生 Agent 需要在 Linux 上启用 native-agent"
             );
-            let plain = profile.protocol != Protocol::Json;
+            let mode = profile.protocol;
+            ensure!(
+                mode != Protocol::Tui,
+                "请用 /agent-tui {name} 打开独立终端，不能向它发送 /ask 或后台工作"
+            );
+            let plain = mode.plain();
             self.agent = Some(Adapter {
                 name: name.into(),
                 profile: Arc::new(profile),
@@ -353,24 +479,28 @@ impl Desk {
             });
             let memory = match self.active_model() {
                 Some((label, true)) => format!("已有设置 {label}，可能联网计费，仅对话与草稿。"),
-                Some((id, false)) if matches!(name, "codex" | "opencode") => {
+                Some((id, false)) if mode.managed() => {
                     format!("本机模型 {id}。切回原模型可继续之前的对话。")
                 }
                 Some((id, false)) if plain => format!("本机模型 {id}。仅发送本轮内容。"),
-                _ if matches!(name, "codex" | "opencode") => "该程序会保留本对话的前文。".into(),
+                _ if mode.managed() => "该程序会保留本对话的前文。".into(),
+                _ if mode == Protocol::Acp => {
+                    "隔离的 ACP 会话，按程序能力恢复前文，不挂载 Vault。".into()
+                }
+                _ if mode == Protocol::Cli => "独立命令行，仅发送本轮内容。".into(),
                 _ => String::new(),
             };
-            let mode = if plain {
+            let capability = if plain {
                 "只接收文字回答。"
             } else {
                 "可生成草稿。"
             };
             let notice = format!(
-                "已选择 {name} · 主体 {}。{memory}/ask 提问，/ask --focus 附上工作和日期。{mode}",
+                "已选择 {name} · 主体 {}。{memory}/ask 提问，/ask --focus 附上工作和日期。{capability}",
                 self.user_name()
             );
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
-            let notice = if matches!(name, "codex" | "opencode") {
+            let notice = if mode.managed() {
                 notice + self.root_hint()
             } else {
                 notice
@@ -424,16 +554,13 @@ impl Desk {
             if adapter.profile.protocol == Protocol::Pi {
                 adapter.profile.pi_settings()?;
             }
-            if !skills.is_empty()
-                || adapter.profile.protocol != Protocol::Json
-                || matches!(adapter.name.as_str(), "codex" | "opencode")
-            {
+            if !skills.is_empty() || adapter.profile.protocol != Protocol::Json {
                 ensure!(
                     std::path::Path::new("/usr/bin/bwrap").is_file(),
                     "缺少隔离环境"
                 );
             }
-            if matches!(adapter.name.as_str(), "codex" | "opencode") {
+            if adapter.profile.protocol.managed() {
                 self.native_program(&adapter.name)?;
             }
             self.check_agent_rules(self.authorize_agent(focus)?)?;
@@ -460,6 +587,12 @@ impl Desk {
         let policy = self.authorize_agent(focus)?;
         let payload = self.skill_payload(self.payload(prompt, focus)?, &adapter.skills)?;
         let check = || -> Result<()> {
+            if matches!(adapter.profile.protocol, Protocol::Cli | Protocol::Acp) {
+                ensure!(
+                    self.profiles()?.get(&name) == Some(&*adapter.profile),
+                    "Agent 配置已变化，请重新选择"
+                );
+            }
             self.validate_active_service()?;
             self.check_agent_rules(policy)?;
             let info = self.identity()?;
@@ -480,7 +613,7 @@ impl Desk {
         let _turn = self.start_turn()?;
         let execute = || -> Result<(Response, Vec<Tool>)> {
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
-            if matches!(name.as_str(), "codex" | "opencode") {
+            if adapter.profile.protocol.conversational() {
                 return native::run(
                     self,
                     adapter,
@@ -492,7 +625,7 @@ impl Desk {
             }
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
             {
-                adapter.custom(self, &payload, focus, false, check)
+                adapter.custom(self, &payload, focus, false, policy.draft, check)
             }
             #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
             {

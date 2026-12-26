@@ -110,10 +110,9 @@ pub(super) fn open_workspace(
             .ok();
         return Ok((Workspace::load(root, timezone)?, watcher));
     }
-    let day = state.day;
     let mut vault = Workspace::daemon(timezone, paths.clone());
     if let Workspace::Daemon { views, .. } = &mut vault {
-        views.enable_views(super::calendar::window(View::Month, day, (day, day)));
+        views.enable_views(state.calendar_window(View::Month));
     }
     Ok((vault, None))
 }
@@ -125,6 +124,25 @@ pub enum TuiStart {
     Workbench,
 }
 
+/// Session-only launch choices. A missing light override follows the local
+/// preferences. An agenda loads a six-week window and shows its selected week.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TuiOptions {
+    pub start: TuiStart,
+    pub agenda: bool,
+    pub light: Option<bool>,
+}
+
+impl From<TuiStart> for TuiOptions {
+    fn from(start: TuiStart) -> Self {
+        Self {
+            start,
+            agenda: false,
+            light: None,
+        }
+    }
+}
+
 // A draft keeps the date it was opened on. Leaving the editor catches up
 // with today unless the user explicitly pinned a date or range.
 fn roll_day(
@@ -133,7 +151,7 @@ fn roll_day(
     paths: &WorkspacePaths,
     clock: impl FnOnce() -> chrono::DateTime<chrono::Utc>,
 ) -> bool {
-    if !state.follow_today || state.anchor.is_some() {
+    if !state.follow_today || state.anchor.is_some() || state.markdown_pasting() {
         return false;
     }
     let review = matches!(state.overlay, Overlay::Resume(_));
@@ -172,6 +190,36 @@ pub fn run(
     has_timezone_override: bool,
     start: TuiStart,
 ) -> Result<()> {
+    run_with_options(
+        root,
+        timezone,
+        date,
+        paths,
+        config,
+        has_timezone_override,
+        start.into(),
+    )
+}
+
+/// Run the standalone Markdown client with initial calendar and theme overrides.
+pub fn run_with_options(
+    root: &Path,
+    timezone: Tz,
+    date: Option<NaiveDate>,
+    paths: &WorkspacePaths,
+    config: AppConfig,
+    has_timezone_override: bool,
+    options: TuiOptions,
+) -> Result<()> {
+    let TuiOptions {
+        start,
+        agenda,
+        light,
+    } = options;
+    ensure!(
+        !agenda || start == TuiStart::Default,
+        "Choose one initial view"
+    );
     let review = start == TuiStart::Review;
     let zone = if start != TuiStart::Default {
         config.timezone
@@ -181,6 +229,8 @@ pub fn run(
     let today = chrono::Utc::now().with_timezone(&zone).date_naive();
     let day = date.unwrap_or(today);
     let mut state = State::new(day);
+    state.six_weeks = agenda;
+    state.markdown.light = light.unwrap_or_default();
     let (mut vault, mut local_watcher) = open_workspace(root, timezone, &mut state, paths)?;
     let connected = matches!(vault, Workspace::Daemon { .. });
     require_terminal()?;
@@ -189,13 +239,16 @@ pub fn run(
     state.today = chrono::Utc::now().with_timezone(&timezone).date_naive();
     state.has_timezone_override = has_timezone_override;
     state.no_color = no_color_requested();
-    let mut theme = theme::Theme::for_session(config.tui_theme, state.no_color);
+    let mut theme = theme::Theme::terminal(config.tui_theme, state.no_color);
     state.home_view = config.home_view;
     let restored_view = initial_view(paths, config.home_view);
     if let Ok(view) = &restored_view {
         state.view = *view;
     }
-    if review {
+    if agenda {
+        state.view = View::Week;
+        state.week_hour = 9;
+    } else if review {
         ensure!(connected, "Review requires the default daemon Vault");
         state.view = View::Day;
         state.daily(super::daily::Step::Review, &mut vault, paths);
@@ -227,7 +280,7 @@ pub fn run(
         Ok(keymap) => state.keymap = keymap,
         Err(_) => state.message = "Cannot load keymap · Default keys active · Settings F2".into(),
     }
-    if start == TuiStart::Default && restored_view.is_err() {
+    if !agenda && start == TuiStart::Default && restored_view.is_err() {
         if !state.message.is_empty() {
             state.message.push_str(" · ");
         }
@@ -240,6 +293,9 @@ pub fn run(
     let mut baseline = review;
     loop {
         let (mut screen, mut terminal) = Screen::enter()?;
+        if connected {
+            screen.enable_mouse()?;
+        }
         let mut redraw = true;
         let handoff = loop {
             if let Some(active) = local_watcher.as_mut() {
@@ -259,6 +315,7 @@ pub fn run(
                 state.vault_warning = active
                     .auto_refresh_unavailable()
                     .then(|| "Auto-reload unavailable · r reload".into());
+                state.markdown.pointer.cancel();
                 redraw |= state.refresh_external(root, &mut vault);
                 if let super::Overlay::Workbench(panel) = &mut state.overlay {
                     panel.changed = true;
@@ -282,8 +339,10 @@ pub fn run(
             redraw |= state.poll_calendar(&mut vault);
             redraw |= state.poll_work_query(&vault, paths);
             redraw |= state.poll_task_workspace(&vault, paths);
+            redraw |= state.poll_markdown(paths);
             screen.set_command_paste(
-                matches!(state.overlay, Overlay::Command { .. })
+                state.markdown_pasting()
+                    || matches!(state.overlay, Overlay::Command { .. })
                     || matches!(state.overlay, Overlay::WorkItemEdit(_))
                     || matches!(&state.overlay, Overlay::WorkQuery(panel) if panel.edit.is_some()),
             )?;
@@ -292,7 +351,13 @@ pub fn run(
                 .poll(paths, state.view == View::Workflow, &mut state.message);
             if redraw {
                 let model = present(&state, &vault);
-                terminal.draw(|frame| render::draw(frame, &model, theme))?;
+                terminal.draw(|frame| {
+                    render::draw(
+                        frame,
+                        &model,
+                        theme.with_light_surface(state.markdown.light),
+                    )
+                })?;
                 redraw = false;
             }
             let pending_query = vault.has_pending_read()
@@ -315,18 +380,29 @@ pub fn run(
                 continue;
             }
             redraw = true;
-            let key = match event::read()? {
-                Event::Key(key) => key,
+            let action = match event::read()? {
+                Event::Mouse(event) if connected => {
+                    if event.kind == event::MouseEventKind::Moved {
+                        redraw = false;
+                        continue;
+                    }
+                    state.markdown_mouse(event, &vault)
+                }
+                Event::Key(key) if key.kind != KeyEventKind::Release => {
+                    state.markdown.pointer.cancel();
+                    state.handle(key, &vault)
+                }
+                Event::Resize(..) => {
+                    state.markdown.pointer.cancel();
+                    continue;
+                }
                 Event::Paste(text) => {
                     state.paste_command(&text);
                     continue;
                 }
                 _ => continue,
             };
-            if key.kind == KeyEventKind::Release {
-                continue;
-            }
-            match state.handle(key, &vault) {
+            match action {
                 Action::Continue => {}
                 Action::Quit => break TerminalHandoff::Quit,
                 Action::Reload => {
@@ -340,15 +416,11 @@ pub fn run(
                 Action::Workbench(step) => state.workbench(step, &mut vault, paths),
                 Action::Settings(command) => {
                     if let Some(palette) = state.apply_settings(command, paths, vault.timezone()) {
-                        theme = theme::Theme::for_session(palette, state.no_color);
+                        theme = theme::Theme::terminal(palette, state.no_color);
                     }
                 }
-                Action::Timer(operation) => {
-                    state.message = match mcbtodo_client::daemon_client::timer(paths, operation) {
-                        Ok(status) => mcbtodo_client::timer_label(&status),
-                        Err(error) => format!("Timer failed · {error:#}"),
-                    };
-                }
+                Action::Timer(operation) => state.control_timer(operation, paths),
+                Action::Markdown(step) => state.run_markdown(step, &mut vault, paths),
                 Action::CreateCalendar(request) => {
                     state.create_calendar(root, &mut vault, paths, request);
                 }
@@ -470,6 +542,7 @@ pub fn run(
 
 pub(super) struct Screen {
     command_paste: bool,
+    mouse: bool,
 }
 
 impl Screen {
@@ -477,10 +550,16 @@ impl Screen {
         enable_raw_mode()?;
         let screen = Self {
             command_paste: false,
+            mouse: false,
         };
         execute!(io::stdout(), EnterAlternateScreen)?;
         let terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
         Ok((screen, terminal))
+    }
+
+    pub(super) fn enable_mouse(&mut self) -> io::Result<()> {
+        self.mouse = true;
+        execute!(io::stdout(), event::EnableMouseCapture)
     }
 
     pub(super) fn set_command_paste(&mut self, enabled: bool) -> io::Result<()> {
@@ -498,6 +577,9 @@ impl Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        if self.mouse {
+            let _ = execute!(io::stdout(), event::DisableMouseCapture);
+        }
         let _ = self.set_command_paste(false);
         let _ = disable_raw_mode();
         let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
@@ -557,4 +639,22 @@ fn midnight_keeps_pinned_views_and_defers_a_live_draft_until_dismissed() -> Resu
     assert!(!roll_day(&mut state, &mut vault, &paths, || after));
     assert_eq!(state.day, old);
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn explicit_agenda_shares_a_six_week_window_without_leaking_events_between_days() {
+    let local = super::tests::fixture();
+    let mut state = State::new("2026-11-25".parse().unwrap());
+    let visible = state.day_entries(&local).unwrap();
+    assert!(!visible.is_empty());
+    state.six_weeks = true;
+    let window = state.calendar_window(View::Week);
+    assert_eq!(window.start().to_string(), "2026-10-26");
+    assert_eq!(window.through().to_string(), "2026-12-06");
+    assert_eq!(state.calendar_window(View::Day), window);
+    assert_eq!(state.calendar_window(View::Month), window);
+    assert_eq!(state.day_entries(&local).unwrap(), visible);
+    state.set_day("9999-12-31".parse().unwrap());
+    assert_eq!(state.calendar_window(View::Week).through(), state.day);
 }

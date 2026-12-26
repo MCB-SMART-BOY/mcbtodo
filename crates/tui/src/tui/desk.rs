@@ -1,16 +1,37 @@
 //! The terminal owns navigation and the composer. Desk owns the conversation,
 //! plan revisions, confirmation, day and all requests to the workspace.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{cell::Cell, collections::HashMap, sync::mpsc, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use mcbtodo_client::desk::{AgentApproval, AgentSelection, Desk, DeskAction, Message};
+use mcbtodo_client::desk::{
+    AgentApproval, AgentProgram, AgentSelection, Desk, DeskAction, Message,
+};
 use mcbtodo_domain::{Edit, Id, planning::PlanStatus, workspace::service::Row};
+#[cfg(test)]
 use mcbtodo_platform::TuiTheme;
 
 use super::{review::ReviewViewport, session, theme::Theme};
 
+mod accounts;
+mod attachments;
+mod batch;
+mod calendar;
+mod canvas;
+mod chats;
+mod connections;
+mod inbox;
+mod items;
+mod library;
+mod navigation;
+mod palette;
+mod pointer;
+mod preferences;
 mod render;
+mod search;
+mod windows;
+use navigation::{Filter, Page, PendingDay, Visit};
 #[cfg(test)]
 mod tests;
 
@@ -21,63 +42,86 @@ const PLAN: usize = 3;
 
 /// Run the resident, single-root workspace in the foreground terminal.
 pub fn run_workspace(desk: Desk, chat: bool) -> Result<()> {
-    session::require_terminal()?;
-    let theme = Theme::for_session(TuiTheme::Default, session::no_color_requested());
-    let (mut screen, mut terminal) = session::Screen::enter()?;
-    screen.set_command_paste(true)?;
-    let (commands, input) = mpsc::channel();
-    let (output, updates) = mpsc::channel();
-    let mut ui = Ui::new(desk.clone());
+    run_workspace_with_options(desk, chat, super::TuiStart::Default.into())
+}
+
+/// Open the week containing the workspace date, including when it is pinned.
+pub fn run_week(desk: Desk) -> Result<()> {
+    run_workspace_with_options(
+        desk,
+        false,
+        super::TuiOptions {
+            agenda: true,
+            ..super::TuiStart::Default.into()
+        },
+    )
+}
+
+/// Run SQLite with a session-only appearance and an explicit initial page.
+pub fn run_workspace_with_options(
+    desk: Desk,
+    chat: bool,
+    options: super::TuiOptions,
+) -> Result<()> {
+    run_terminal(opening(desk, chat, options))
+}
+
+fn opening(desk: Desk, chat: bool, options: super::TuiOptions) -> Ui {
+    let mut ui = Ui::new(desk);
+    if let Some(light) = options.light {
+        ui.light = light;
+    }
     if chat {
         ui.open_chat();
+    } else if options.agenda {
+        ui.page = Page::Week;
+        ui.rebuild(None);
+    } else if options.start == super::TuiStart::Review {
+        ui.page = Page::Items;
+        ui.item_filter = Filter::Morning;
+        ui.rebuild(None);
     }
-    std::thread::spawn(move || serve(desk, input, output));
-
-    let mut draw = true;
-    loop {
-        match updates.try_recv() {
-            Ok(update) => {
-                ui.receive(update);
-                draw = true;
-            }
-            Err(mpsc::TryRecvError::Disconnected) => bail!("工作区连接已关闭，请检查提交结果"),
-            Err(mpsc::TryRecvError::Empty) => {}
-        }
-        if ui.busy {
-            draw |= ui.show_approval(ui.desk.agent_approval());
-            if ui.chat {
-                draw |= ui.show_progress(ui.desk.streaming());
-            }
-        }
-        if draw {
-            terminal.draw(|frame| render::draw(frame, &ui, theme))?;
-            draw = false;
-        }
-        if event::poll(Duration::from_millis(35))? {
-            match ui.handle(event::read()?) {
-                Action::Quit => return Ok(()),
-                Action::Answer { id, allow } => {
-                    ui.desk.answer_agent(id, allow);
-                }
-                Action::Stop => {
-                    ui.desk.cancel_agent();
-                }
-                Action::Send(body) => {
-                    commands.send(Request {
-                        version: ui.version,
-                        focus: ui.focus(),
-                        transcript: ui.agents.is_none() && (ui.chat || body.uses_transcript()),
-                        body,
-                    })?;
-                    ui.busy = true;
-                    ui.error = None;
-                }
-                Action::Draw => {}
-            }
-            draw = true;
-        }
-    }
+    ui
 }
+
+#[cfg(test)]
+#[test]
+fn launch_applies_calendar_morning_and_transient_theme_overrides() {
+    let desk = tests::board().desk;
+    let review = opening(
+        desk.clone(),
+        false,
+        super::TuiOptions {
+            start: super::TuiStart::Review,
+            light: Some(true),
+            agenda: false,
+        },
+    );
+    assert_eq!(review.page, Page::Items);
+    assert_eq!(review.item_filter, Filter::Morning);
+    assert!(review.light);
+    assert!(review.items.iter().all(|&i| {
+        let row = &review.desk.view.rows[i];
+        row.overdue || row.unscheduled
+    }));
+    let week = opening(
+        desk.clone(),
+        false,
+        super::TuiOptions {
+            agenda: true,
+            light: Some(false),
+            start: super::TuiStart::Default,
+        },
+    );
+    assert_eq!(week.page, Page::Week);
+    assert!(!week.light);
+    assert_eq!(week.desk.view.date, desk.view.date);
+    let default = opening(desk, false, super::TuiStart::Default.into());
+    assert_eq!(default.page, Page::Today);
+    assert_eq!(default.item_filter, Filter::All);
+}
+
+use windows::run_terminal;
 
 struct Request {
     version: u64,
@@ -91,18 +135,29 @@ struct Update {
     version: u64,
     desk: Desk,
     reply: Option<Submission>,
-    error: Option<String>,
+    error: Option<anyhow::Error>,
 }
 
 // A single serial queue prevents a delayed poll from replacing a newer receipt.
 // Never retry an edit after a transport failure or reinterpret a stale row number.
-fn serve(mut desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Update>) {
+#[cfg(test)]
+fn serve(desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Update>) {
+    serve_window(desk, input, output, &AtomicBool::new(false))
+}
+
+fn serve_window(
+    mut desk: Desk,
+    input: mpsc::Receiver<Request>,
+    output: mpsc::Sender<Update>,
+    stop: &AtomicBool,
+) {
+    let mut accounts = accounts::Origin::default();
     let mut version = 0;
     let mut offline = false;
     loop {
         let mut feedback = None;
         let (reply, result) = match input.recv_timeout(Duration::from_millis(750)) {
-            Ok(request) => {
+            Ok(mut request) => {
                 let result = if request.body == Submission::Reconnect {
                     #[cfg(target_os = "linux")]
                     let result = desk.reconnect();
@@ -114,14 +169,16 @@ fn serve(mut desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Up
                     Err(anyhow::anyhow!("工作区已更新，请核对后重试"))
                 } else {
                     desk.focus = request.focus;
-                    if request.transcript || request.body.changes_scope() {
-                        request.body.dispatch(&mut desk, true)
+                    if let Submission::Accounts(admin) = &mut request.body {
+                        admin.run(&mut desk, &mut accounts)
+                    } else if request.transcript || request.body.changes_scope() {
+                        request.body.dispatch_cancellable(&mut desk, true, stop)
                     } else {
                         // Keep board-only actions out of the local conversation.
-                        let history = std::mem::take(&mut desk.messages);
-                        let result = request.body.dispatch(&mut desk, false);
-                        feedback = desk.messages.pop().filter(|m| !m.user).map(|m| m.text);
-                        desk.messages = history;
+                        let result = desk.with_feedback(|desk| {
+                            request.body.dispatch_cancellable(desk, false, stop)
+                        });
+                        feedback = desk.take_feedback();
                         result
                     }
                 };
@@ -138,7 +195,7 @@ fn serve(mut desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Up
             }
         };
         version += 1;
-        let error = result.err().map(|e| format!("{e:#}"));
+        let error = result.err();
         if output
             .send(Update {
                 feedback,
@@ -156,9 +213,15 @@ fn serve(mut desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Up
 
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
+    #[cfg(target_os = "linux")]
+    Terminal(AgentProgram),
+    Window(windows::Change),
     Quit,
     Send(Submission),
-    Answer { id: u64, allow: bool },
+    Answer {
+        id: u64,
+        allow: bool,
+    },
     Stop,
     Draw,
 }
@@ -177,6 +240,17 @@ impl Action {
 enum Submission {
     Text(String),
     Control(DeskAction),
+    Library(Box<library::Request>),
+    Accounts(Box<accounts::Request>),
+    Connections(Box<connections::Request>),
+    Calendar(Box<calendar::Members>),
+    Attach(Box<attachments::Request>),
+    Activity(Box<items::activity::Request>),
+    Inbox(Box<inbox::Request>),
+    Placement(Box<calendar::Placement>),
+    Tasks(Box<items::tasks::Request>),
+    Search(Box<search::Request>),
+    Batch(Box<batch::Request>),
     Reconnect,
 }
 
@@ -210,24 +284,69 @@ impl Submission {
                         | "/agent"
                 )
             ),
-            Self::Reconnect => false,
+            Self::Tasks(request) => request.foreground(),
+            Self::Attach(request) => request.sending(),
+            Self::Accounts(_)
+            | Self::Connections(_)
+            | Self::Calendar(_)
+            | Self::Activity(_)
+            | Self::Search(_)
+            | Self::Batch(_)
+            | Self::Library(_)
+            | Self::Inbox(_)
+            | Self::Placement(_)
+            | Self::Reconnect => false,
         }
     }
 
     fn changes_scope(&self) -> bool {
         match self {
             Self::Control(DeskAction::Scope(_)) => true,
-            Self::Text(text) => text.starts_with("/scope "),
+            Self::Tasks(request) => request.changes_scope(),
+            Self::Text(text) => text.split_whitespace().next() == Some("/scope"),
             _ => false,
         }
     }
 
-    fn dispatch(&self, desk: &mut Desk, recorded: bool) -> Result<()> {
+    fn turn(&self) -> bool {
+        match self {
+            Self::Tasks(request) => request.foreground(),
+            Self::Attach(request) => request.sending(),
+            Self::Text(_) | Self::Control(DeskAction::Ask { .. }) => true,
+            _ => false,
+        }
+    }
+
+    #[cfg(test)]
+    fn dispatch(&mut self, desk: &mut Desk, recorded: bool) -> Result<()> {
+        self.dispatch_cancellable(desk, recorded, &AtomicBool::new(false))
+    }
+
+    fn dispatch_cancellable(
+        &mut self,
+        desk: &mut Desk,
+        recorded: bool,
+        stop: &AtomicBool,
+    ) -> Result<()> {
+        if self.turn() && stop.load(Ordering::Acquire) {
+            bail!("本轮已取消，未发送");
+        }
         match self {
             Self::Text(text) if recorded => desk.send(text),
             Self::Text(text) => desk.send_ephemeral(text),
             Self::Control(action) if recorded => desk.execute_recorded(action.clone()),
             Self::Control(action) => desk.execute(action.clone()),
+            Self::Connections(request) => request.run(desk),
+            Self::Calendar(request) => request.run(desk),
+            Self::Attach(request) => request.run(desk, stop),
+            Self::Activity(request) => request.run(desk),
+            Self::Library(request) => request.run(desk),
+            Self::Inbox(request) => request.run(desk),
+            Self::Tasks(request) => request.run_cancellable(desk, stop),
+            Self::Search(request) => request.run(desk),
+            Self::Batch(request) => request.run(desk),
+            Self::Placement(request) => request.run(desk),
+            Self::Accounts(_) => unreachable!("bound to the current window owner"),
             Self::Reconnect => unreachable!("connection handled before dispatch"),
         }
     }
@@ -235,6 +354,47 @@ impl Submission {
 
 struct Ui {
     desk: Desk,
+    closing: Option<String>,
+    plan_warning: bool,
+    page: Page,
+    items: Vec<usize>,
+    day_count: usize,
+    item_index: usize,
+    item_filter: Filter,
+    query: String,
+    successors: bool,
+    neighbor: usize,
+    canvas: canvas::Camera,
+    back: Vec<Visit>,
+    forward: Vec<Visit>,
+    restoring: Option<PendingDay>,
+    palette: Option<palette::Picker>,
+    search: Option<search::Search>,
+    chats: chats::Chats,
+    preferences: preferences::Preferences,
+    pointer: pointer::Pointer,
+    sort: navigation::Sort,
+    comparing: bool,
+    library: library::Library,
+    inbox: inbox::Inbox,
+    windows: (usize, usize),
+    accounts: accounts::Panel,
+    connections: connections::Connections,
+    attachments: attachments::Attachments,
+    activity: Option<items::activity::Activity>,
+    documents: search::Documents,
+    tasks: items::tasks::State,
+    mouse: calendar::Mouse,
+    batch: batch::Batch,
+    collapsed: bool,
+    light: bool,
+    hide_details: bool,
+    wide: Cell<bool>,
+    prefix: bool,
+    history_index: usize,
+    run_index: usize,
+    run_scroll: usize,
+    run_window: Cell<(usize, usize)>,
     groups: [Vec<usize>; 3],
     lane: usize,
     filter: usize,
@@ -245,13 +405,15 @@ struct Ui {
     error: Option<String>,
     offline: Option<String>,
     composer: Option<Composer>,
+    sent: Option<Composer>,
+    approval_pages: ReviewViewport,
     chat: bool,
-    drafts: HashMap<(Id, Id), Composer>,
+    drafts: HashMap<(Id, Id, Id), Composer>,
     progress: Option<Message>,
     approval: Option<AgentApproval>,
     // A key can answer only the request that was rendered in the last frame.
     visible: Cell<Option<(u64, bool)>>,
-    agents: Option<(Vec<String>, usize)>,
+    agents: Option<(Vec<AgentProgram>, usize)>,
     picker: Option<Id>,
     chat_scroll: usize,
     transcript: render::Transcript,
@@ -263,10 +425,54 @@ struct Ui {
 
 impl Ui {
     fn new(desk: Desk) -> Self {
-        let groups = desk.group_indices();
+        let groups = Self::daily_groups(&desk);
         let lane = groups.iter().position(|g| !g.is_empty()).unwrap_or(0);
+        let mouse = calendar::Mouse::new(&desk);
+        let preferences = preferences::Preferences::load(&desk);
+        let light = preferences.light().unwrap_or_default();
         Self {
             desk,
+            closing: None,
+            plan_warning: false,
+            page: Page::Today,
+            items: Vec::new(),
+            day_count: 0,
+            item_index: 0,
+            item_filter: Filter::All,
+            query: String::new(),
+            successors: false,
+            neighbor: 0,
+            canvas: Default::default(),
+            back: Vec::new(),
+            forward: Vec::new(),
+            restoring: None,
+            palette: None,
+            search: None,
+            chats: Default::default(),
+            preferences,
+            pointer: Default::default(),
+            sort: Default::default(),
+            comparing: false,
+            library: Default::default(),
+            inbox: Default::default(),
+            windows: (1, 1),
+            accounts: Default::default(),
+            connections: Default::default(),
+            attachments: Default::default(),
+            activity: None,
+            documents: Default::default(),
+            tasks: Default::default(),
+            mouse,
+            batch: Default::default(),
+            collapsed: false,
+            light,
+            hide_details: false,
+            wide: Cell::default(),
+            prefix: false,
+            history_index: 0,
+            run_index: 0,
+            run_scroll: 0,
+            run_window: Cell::default(),
             groups,
             lane,
             filter: lane.min(READY),
@@ -277,6 +483,8 @@ impl Ui {
             error: None,
             offline: None,
             composer: None,
+            sent: None,
+            approval_pages: Default::default(),
             chat: false,
             drafts: HashMap::new(),
             progress: None,
@@ -302,12 +510,19 @@ impl Ui {
         if self.lane >= PLAN {
             return self.desk.focus;
         }
-        self.groups[self.lane]
-            .get(self.selected[self.lane])
-            .map(|&i| self.desk.view.rows[i].item.id)
+        self.row().map(|row| row.item.id)
     }
 
     fn row(&self) -> Option<&Row> {
+        if self.page == Page::Center && self.lane != PLAN && items::tasks::agents(self) {
+            return None;
+        }
+        if self.lane != PLAN && self.page != Page::Today {
+            return self
+                .items
+                .get(self.item_index)
+                .and_then(|&i| self.desk.view.rows.get(i));
+        }
         self.groups
             .get(self.lane)?
             .get(self.selected[self.lane])
@@ -328,23 +543,66 @@ impl Ui {
             return false;
         }
         self.visible.set(None);
+        self.approval_pages = Default::default();
         self.approval = next;
         true
     }
 
     fn receive(&mut self, update: Update) {
+        let created = calendar::created_slot(self, &update);
+        if self.desk.user_id() != update.desk.user_id()
+            || self.desk.session_id() != update.desk.session_id()
+        {
+            // Identity switches invalidate all projections, focus, review and
+            // editor state. Unsent chats are restored only to their author.
+            let mut next = Self::new(update.desk);
+            next.version = update.version;
+            next.drafts = std::mem::take(&mut self.drafts);
+            next.collapsed = self.collapsed;
+            next.light = self.light;
+            next.windows = self.windows;
+            next.accounts.return_allowed = self.accounts.return_allowed || self.desk.is_owner();
+            next.feedback = Some(format!(
+                "已切换至 {} · {}",
+                super::daily::escaped(next.desk.user_name()),
+                next.desk.scope_label()
+            ));
+            *self = next;
+            return;
+        }
         self.show_progress(None);
         self.show_approval(None);
         let previous = self.focus();
+        let inbox_request = matches!(update.reply, Some(Submission::Inbox(_)));
+        let search_focus = self.palette.as_ref().and_then(|p| p.focus(self));
+        let relative = self.relative();
+        let previous_run = self
+            .row()
+            .and_then(|r| r.item.execution.runs.iter().rev().nth(self.run_index))
+            .map(|run| run.id);
         let old_plan = self.desk.plan.as_ref().map(|p| p.id);
         let finished = update.reply.is_some();
+        let uncertain_plan = update
+            .error
+            .as_ref()
+            .is_some_and(|e| e.is::<mcbtodo_client::desk::UnconfirmedPlan>());
+        let error = update.error.map(|e| format!("{e:#}"));
+        let sent = if finished { self.sent.take() } else { None };
         let (control, text) = match &update.reply {
             Some(Submission::Control(action)) => (Some(action), None),
             Some(Submission::Text(text)) => (None, Some(text.as_str())),
             _ => (None, None),
         };
         let reconnect = matches!(update.reply, Some(Submission::Reconnect));
-        let choosing = finished && self.agents.take().is_some();
+        let choosing = finished
+            && (self.agents.take().is_some()
+                || matches!(update.reply, Some(Submission::Connections(_)))
+                || matches!(update.reply, Some(Submission::Attach(ref a)) if !a.sending())
+                || (self.chat
+                    && matches!(
+                        control,
+                        Some(DeskAction::Agent(_) | DeskAction::ChatTitle(_))
+                    )));
         let previous_version = self.version;
         self.version = update.version;
         let switching = self.desk.scope != update.desk.scope;
@@ -363,6 +621,8 @@ impl Ui {
             || self.desk.view.cursor != update.desk.view.cursor
             || self.desk.view.date != update.desk.view.date;
         if switching {
+            self.activity = None;
+            self.documents = Default::default();
             self.agents = None;
             if self.chat && self.picker.is_some() {
                 self.leave_chat(false);
@@ -383,6 +643,14 @@ impl Ui {
             && !switching
         {
             self.feedback = update.feedback.or_else(|| {
+                if finished
+                    && !update
+                        .reply
+                        .as_ref()
+                        .is_some_and(Submission::uses_transcript)
+                {
+                    return None;
+                }
                 update
                     .desk
                     .messages
@@ -400,18 +668,42 @@ impl Ui {
             self.feedback = update.desk.write_notice().map(str::to_owned);
         }
         self.desk = update.desk;
+        if switching {
+            self.reset_navigation();
+            self.plan_warning = false;
+        }
+        if switching || thread_changed {
+            self.attachments = Default::default();
+            preferences::reload(self);
+        }
         if board_changed {
-            self.groups = self.desk.group_indices();
+            self.groups = Self::daily_groups(&self.desk);
+            if let Some(mut picker) = self.palette.take() {
+                picker.retain(self, search_focus);
+                self.palette = Some(picker);
+            }
         }
         if reconnect {
             self.busy = false;
-            self.offline = update.error;
+            self.offline = error;
             if self.offline.is_none() {
                 self.feedback = Some("已重新连接。请核对上次操作结果。".into());
             }
         } else if finished {
             self.busy = false;
-            self.error = update.error;
+            self.error = error;
+            if uncertain_plan {
+                self.plan_warning = true;
+            } else if self.error.is_none()
+                && (matches!(
+                    control,
+                    Some(DeskAction::Plan(_) | DeskAction::PlanAt(_) | DeskAction::Review)
+                ) || text.is_some_and(|s| {
+                    matches!(s.split_whitespace().next(), Some("/plan" | "/review"))
+                }))
+            {
+                self.plan_warning = false;
+            }
             if choosing || self.error.is_some() {
                 // Choosing a program or stopping a reply changes our local
                 // generation, not the work. Keep any earlier stale draft stale.
@@ -424,7 +716,9 @@ impl Ui {
                     input.version = self.version;
                 }
             } else {
-                self.composer = None;
+                if !inbox_request && sent.is_none() {
+                    self.composer = None;
+                }
                 self.viewport = Default::default();
                 let command = text.and_then(|msg| msg.split_whitespace().next());
                 if self.desk.confirm {
@@ -459,11 +753,25 @@ impl Ui {
                 self.chat_scroll = 0;
             }
         } else {
-            self.offline = update.error;
+            self.offline = error;
         }
         if self.desk.plan.as_ref().map(|p| p.id) != old_plan {
+            self.comparing = false;
             self.selected[PLAN] = 0;
             self.detail = false;
+        }
+        if let Some(old) = sent {
+            // Only plan publication is unknown. The adapter already replied,
+            // so restoring the sent question would invite a duplicate turn.
+            if !uncertain_plan
+                && self.error.is_some()
+                && self.composer.as_ref().is_none_or(|d| d.text.is_empty())
+            {
+                self.composer = Some(old);
+            } else {
+                // The next draft has never been sent and may not inherit attachments.
+                self.attachments = Default::default();
+            }
         }
         self.selected[PLAN] = self.selected[PLAN].min(self.len(PLAN).saturating_sub(1));
         let focus = if finished && !reconnect {
@@ -473,8 +781,77 @@ impl Ui {
         };
         if board_changed || focus != previous || finished {
             self.retain_focus(focus);
+            if self.page != Page::Today {
+                if self.page == Page::Items
+                    && self.error.is_none()
+                    && (matches!(
+                        control,
+                        Some(
+                            DeskAction::Add(_)
+                                | DeskAction::Focus(_)
+                                | DeskAction::Undo
+                                | DeskAction::Redo
+                                | DeskAction::Rename(_)
+                        )
+                    ) || matches!(
+                        text.and_then(|s| s.split_whitespace().next()),
+                        Some("/add" | "/focus" | "/undo" | "/redo")
+                    ))
+                {
+                    self.reveal_item(focus);
+                }
+                self.rebuild(focus);
+                self.keep_relative(relative);
+                if self.page == Page::Center && !items::tasks::agents(self) {
+                    let index = self.row().and_then(|r| {
+                        r.item
+                            .execution
+                            .runs
+                            .iter()
+                            .rev()
+                            .position(|run| Some(run.id) == previous_run)
+                    });
+                    self.run_index = index.unwrap_or(0);
+                    if index.is_none() {
+                        self.run_scroll = 0;
+                    }
+                }
+            }
         }
         self.sync_filter();
+        if finished
+            && let Some(target) = self.restoring.take()
+            && matches!(control, Some(DeskAction::Day(_)))
+            && self.error.is_none()
+        {
+            self.finish_day(target);
+        }
+        if matches!(control, Some(DeskAction::Day(_))) {
+            calendar::day_reply(self, self.error.is_none());
+        }
+        let mut tasks_reply = None;
+        let mut search_reply = None;
+        let mut library_reply = None;
+        match update.reply {
+            Some(Submission::Accounts(request)) => accounts::receive(self, *request),
+            Some(Submission::Connections(request)) => connections::receive(self, *request),
+            Some(Submission::Calendar(request)) => calendar::receive(self, *request),
+            Some(Submission::Attach(request)) => attachments::receive(self, *request),
+            Some(Submission::Activity(request)) => items::activity::receive(self, *request),
+            Some(Submission::Tasks(request)) => tasks_reply = Some(*request),
+            Some(Submission::Search(request)) => search_reply = Some(*request),
+            Some(Submission::Batch(_)) if self.error.is_none() => {
+                self.batch = Default::default();
+                self.lane = PLAN;
+                self.inspect = false;
+                self.selected[PLAN] = 0;
+            }
+            Some(Submission::Library(request)) => library_reply = Some(*request),
+            Some(Submission::Inbox(request)) => self.accept_inbox(*request),
+            _ => {}
+        }
+        self.reconcile_inbox();
+        library::receive(self, library_reply);
         if switching || thread_changed {
             self.open_chat();
         } else if self.chat
@@ -484,6 +861,11 @@ impl Ui {
                 .is_none_or(|input| input.text.is_empty())
         {
             self.compose("");
+        }
+        items::tasks::receive(self, tasks_reply);
+        search::receive(self, search_reply);
+        if let Some(slot) = created {
+            calendar::offer_created(self, slot);
         }
     }
 
@@ -512,7 +894,9 @@ impl Ui {
                     .position(|g| !g.is_empty())
                     .unwrap_or(PENDING);
             }
-            self.desk.focus = self.focus();
+            if self.page == Page::Today {
+                self.desk.focus = self.focus();
+            }
         }
     }
 
@@ -527,10 +911,11 @@ impl Ui {
             self.inspect = false;
             self.chat = true;
             self.feedback = None;
-            if let Some(saved) = self
-                .drafts
-                .remove(&(self.desk.scope, self.desk.conversation_id()))
-            {
+            if let Some(saved) = self.drafts.remove(&(
+                self.desk.user_id(),
+                self.desk.scope,
+                self.desk.conversation_id(),
+            )) {
                 if saved.contextual() {
                     self.composer = Some(saved);
                 } else {
@@ -548,8 +933,14 @@ impl Ui {
     fn leave_chat(&mut self, plans: bool) {
         self.chat = false;
         if let Some(draft) = self.composer.take().filter(|input| !input.text.is_empty()) {
-            self.drafts
-                .insert((self.desk.scope, self.desk.conversation_id()), draft);
+            self.drafts.insert(
+                (
+                    self.desk.user_id(),
+                    self.desk.scope,
+                    self.desk.conversation_id(),
+                ),
+                draft,
+            );
         }
         if plans {
             self.lane = PLAN;
@@ -590,7 +981,10 @@ impl Ui {
 
     fn edit(&mut self, field: Field) -> Action {
         let initial = match (field, self.row()) {
-            (Field::Add, _) => String::new(),
+            (
+                Field::Add | Field::AddAt(_) | Field::Capture | Field::File(_) | Field::FileAt(_),
+                _,
+            ) => String::new(),
             (Field::Plan(row), _) => {
                 match self
                     .desk
@@ -648,8 +1042,38 @@ impl Ui {
     }
 
     fn handle(&mut self, event: Event) -> Action {
-        match self.action(event) {
-            Action::Send(body) if self.offline.is_some() && body != Submission::Reconnect => {
+        if self.closing.is_some() {
+            return self.confirm_close(event);
+        }
+        let action = self.action(event);
+        let discards = match &action {
+            Action::Quit | Action::Window(windows::Change::Close) => true,
+            Action::Send(Submission::Accounts(r)) => r.changes_identity(),
+            Action::Send(body) => body.changes_scope(),
+            _ => false,
+        };
+        if discards && self.connections.unsaved() {
+            self.error = Some("请先保存连接，或按 Esc 核对放弃修改".into());
+            return Action::Draw;
+        }
+        if discards && self.library.unsaved() {
+            self.error = Some("先保存或放弃文档草稿（J/L 页按 D 继续）".into());
+            return Action::Draw;
+        }
+        if matches!(
+            action,
+            Action::Quit | Action::Window(windows::Change::Close)
+        ) && let Some(warning) = self.close_warning()
+        {
+            self.closing = Some(warning);
+            return Action::Draw;
+        }
+        match action {
+            Action::Send(body)
+                if self.offline.is_some()
+                    && body != Submission::Reconnect
+                    && !matches!(&body,Submission::Accounts(r) if r.returning()) =>
+            {
                 Action::Draw
             }
             action => action,
@@ -660,12 +1084,35 @@ impl Ui {
         use KeyCode::*;
         if matches!(event, Event::Key(KeyEvent{code: Char('c'),modifiers,..}) if modifiers.contains(KeyModifiers::CONTROL))
         {
-            if self.busy && self.desk.agent_running() {
+            if self.busy
+                && (self.sent.is_some() || self.desk.agent_running() || self.approval.is_some())
+            {
                 return Action::Stop;
+            }
+            if self.busy {
+                self.error = Some("正在处理，请等回执再关闭。可按 Esc 请求停止提问。".into());
+                return Action::Draw;
             }
             return Action::Quit;
         }
+        if self.search.is_some() {
+            return search::input(self, event);
+        }
         if self.busy {
+            if let Event::Key(key) = event
+                && let Some(
+                    action @ Action::Window(
+                        windows::Change::Previous
+                        | windows::Change::Next
+                        | windows::Change::Select(_),
+                    ),
+                ) = self.window_key(key)
+            {
+                return action;
+            }
+            if self.approval.is_none() && self.sent.is_some() && self.chat {
+                return self.edit_next(event);
+            }
             if let Event::Key(KeyEvent {
                 kind: KeyEventKind::Press,
                 modifiers: KeyModifiers::NONE,
@@ -676,6 +1123,11 @@ impl Ui {
                 if code == Esc {
                     self.visible.set(None);
                     return Action::Stop;
+                }
+                if matches!(code, PageDown | PageUp | Down | Up) && self.approval.is_some() {
+                    self.visible.set(None);
+                    self.approval_pages.scroll(code);
+                    return Action::Draw;
                 }
                 if let Some((id, complete)) = self.visible.get()
                     && (code == Char('n') || (complete && code == Char('y')))
@@ -689,12 +1141,83 @@ impl Ui {
             }
             return Action::Draw;
         }
+        if matches!(event, Event::Resize(..)) {
+            self.mouse.reset();
+            self.pointer.reset();
+        }
+        if self.batch.editing() {
+            return batch::input(self, event);
+        }
+        if calendar::setting_open(self) {
+            return calendar::setting_input(self, event);
+        }
+        if self.preferences.open() {
+            return preferences::input(self, event);
+        }
+        if self.chats.open() {
+            return chats::input(self, event);
+        }
+        if self.connections.open() {
+            return connections::input(self, event);
+        }
+        if self.attachments.open() {
+            return attachments::input(self, event);
+        }
+        if self.activity.is_some() {
+            return items::activity::input(self, event);
+        }
+        if self.inbox.editing() {
+            return inbox::input(self, event);
+        }
+        if self.accounts.show {
+            return accounts::input(self, event);
+        }
+        if items::tasks::editing(self) {
+            return items::tasks::input(self, event);
+        }
+        if self.palette.is_some() {
+            return self.pick(event);
+        }
+        if self.library.editing() && !matches!(event, Event::Key(KeyEvent { code: F(5), .. })) {
+            return library::input(self, event);
+        }
+        if self.inbox_frozen() && matches!(event, Event::Paste(_)) {
+            return Action::Draw;
+        }
+        if let Event::Mouse(mouse) = event {
+            if self.picker.is_none()
+                && self.agents.is_none()
+                && !self.help
+                && !self.detail
+                && !self.desk.confirm
+                && !self.chat
+                && self.composer.is_none()
+            {
+                if !self.mouse.active()
+                    && let Some(action) = pointer::event(self, mouse)
+                {
+                    return action;
+                }
+                if self.lane != PLAN && self.page.calendar() && !self.inspect {
+                    return calendar::mouse(self, mouse);
+                }
+            }
+            return Action::Draw;
+        }
         if let Event::Paste(text) = event {
             if self.picker.is_none()
+                && !matches!(
+                    self.composer.as_ref().and_then(|c| c.field),
+                    Some(Field::File(_))
+                )
                 && self.agents.is_none()
                 && let Some(composer) = &mut self.composer
             {
-                self.error = composer.insert(&text);
+                self.error = if self.chat {
+                    composer.insert_message(&text.replace("\r\n", "\n"))
+                } else {
+                    composer.insert(&text)
+                };
             }
             return Action::Draw;
         }
@@ -706,12 +1229,34 @@ impl Ui {
         }
         let code = key.code;
         self.error = None;
+        if self.mouse.active()
+            && let Some(action) = calendar::key(self, key)
+        {
+            return action;
+        }
+        if self.agents.is_none()
+            && self.picker.is_none()
+            && !self.help
+            && !self.detail
+            && !self.desk.confirm
+            && (self.chat || self.composer.is_none())
+            && let Some(action) = self.window_key(key)
+        {
+            return action;
+        }
         if let Some((choices, current)) = &mut self.agents {
             match code {
                 Esc | F(2) => self.agents = None,
                 Enter if self.offline.is_none() && key.kind == KeyEventKind::Press => {
+                    let choice = &choices[*current];
+                    #[cfg(target_os = "linux")]
+                    if choice.protocol == "tui" {
+                        let action = Action::Terminal(choice.clone());
+                        self.agents = None;
+                        return action;
+                    }
                     return Action::control(DeskAction::Agent(AgentSelection::Select(
-                        choices[*current].clone(),
+                        choice.name.clone(),
                     )));
                 }
                 _ => super::workbench::move_cursor(current, choices.len(), code),
@@ -723,6 +1268,10 @@ impl Ui {
         }
         if let Some(scope) = self.picker {
             let mut index = self.scope_index(scope);
+            if code == Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) && !self.chat {
+                self.picker = None;
+                return self.open(Page::Library);
+            }
             match code {
                 Esc => self.picker = None,
                 Enter if scope == self.desk.scope => {
@@ -740,16 +1289,76 @@ impl Ui {
         if self.chat {
             let control = key.modifiers.contains(KeyModifiers::CONTROL);
             match code {
+                Tab => {
+                    if let Some(input) = &mut self.composer
+                        && let Some(command) = chats::completion(&input.text)
+                    {
+                        input.text = command.into();
+                        input.cursor = input.text.len();
+                    }
+                }
+                F(1) | F(3) | F(4) | F(6) => return chats::open(self, code),
+                Char('o') if control => return chats::open(self, F(1)),
+                F(7) => return preferences::open(self),
+                F(8) => return connections::open(self),
+                F(9) | F(10) | F(11) | F(12) => return attachments::open(self, code),
+                Char('x') if control => self.attachments = Default::default(),
+                Char('t') if control => return attachments::timed(self),
+                Char('g') if control => {
+                    self.leave_chat(false);
+                    return items::tasks::chat_background(self);
+                }
+                Char('@') if self.composer.as_ref().is_some_and(|c| c.text.is_empty()) => {
+                    return attachments::open(self, F(9));
+                }
+                Enter
+                    if key.modifiers.contains(KeyModifiers::SHIFT)
+                        || (self.preferences.ctrl_enter() && !control) =>
+                {
+                    if let Some(draft) = &mut self.composer {
+                        self.error = draft.insert_message("\n");
+                    }
+                }
+                Char('j') if control => {
+                    if let Some(draft) = &mut self.composer {
+                        self.error = draft.insert_message("\n");
+                    }
+                }
+                Char('d') if control && self.preferences.ctrl_enter() => {
+                    return self.input(KeyEvent::new(Enter, KeyModifiers::CONTROL));
+                }
+                Char('m' | 'M') if control && key.modifiers.contains(KeyModifiers::SHIFT) => {
+                    return chats::open(self, code);
+                }
                 F(2) if self.offline.is_none() => {
-                    let choices = self.desk.agent_choices();
+                    let mut choices = self.desk.agent_programs().unwrap_or_else(|e| {
+                        self.error = Some(e.to_string());
+                        vec![]
+                    });
+                    if !self.desk.is_owner() || self.desk.session_id().is_some() {
+                        choices.retain(|p| p.protocol != "tui");
+                    }
+                    choices.sort_by_key(|p| p.protocol == "tui");
+                    choices.insert(
+                        0,
+                        AgentProgram {
+                            name: "local".into(),
+                            protocol: String::new(),
+                            program: Default::default(),
+                        },
+                    );
                     let current = choices
                         .iter()
-                        .position(|s| s == self.desk.agent_name())
+                        .position(|p| p.name == self.desk.agent_name())
                         .unwrap_or(0);
                     self.agents = Some((choices, current));
                 }
                 Esc => self.leave_chat(false),
-                Char('b' | 'p') if control => self.leave_chat(code == Char('p')),
+                Char('b') if control => {
+                    self.leave_chat(false);
+                    self.open(Page::Today);
+                }
+                Char('p') if control => self.leave_chat(true),
                 Char('n') if control => return Action::control(DeskAction::NewChat(String::new())),
                 Char('r')
                     if control && self.composer.as_ref().is_some_and(|c| c.text.is_empty()) =>
@@ -786,9 +1395,11 @@ impl Ui {
         }
         if self.help || self.detail {
             match code {
-                Esc | Char('?') | Char('v') => {
+                Esc | Char('?') | Char('v') | Char('w') => {
                     self.help = false;
                     self.detail = false;
+                    self.comparing = false;
+                    self.viewport = Default::default();
                 }
                 _ => self.viewport.scroll(code),
             }
@@ -796,7 +1407,19 @@ impl Ui {
         }
         if self.desk.confirm {
             return match code {
-                Char('y') if key.kind == KeyEventKind::Press => {
+                Char('w') if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
+                    self.detail = true;
+                    self.comparing = true;
+                    self.viewport = Default::default();
+                    Action::Draw
+                }
+                Enter
+                    if key.modifiers.contains(KeyModifiers::CONTROL)
+                        && key.kind == KeyEventKind::Press =>
+                {
+                    Action::control(DeskAction::Confirm)
+                }
+                Char('y') if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
                     Action::control(DeskAction::Confirm)
                 }
                 Esc | Char('n') => Action::control(DeskAction::Cancel),
@@ -810,7 +1433,7 @@ impl Ui {
             self.inspect = false;
             return Action::Draw;
         }
-        self.navigate(key)
+        self.route(key)
     }
 
     fn scope_index(&self, scope: Id) -> usize {
@@ -821,21 +1444,105 @@ impl Ui {
             .unwrap_or(0)
     }
 
+    fn start_turn(&mut self, body: &Submission) {
+        if self.chat
+            && (matches!(body, Submission::Attach(r) if r.sending())
+                || matches!(body,Submission::Text(s) if s.split_whitespace().next()==Some("/ask"))
+                || matches!(body, Submission::Control(DeskAction::Ask { .. })))
+        {
+            self.sent = self.composer.take();
+            self.compose("");
+        }
+    }
+
+    fn edit_next(&mut self, event: Event) -> Action {
+        use KeyCode::*;
+        let Some(draft) = self.composer.as_mut() else {
+            return Action::Draw;
+        };
+        self.error = match event {
+            Event::Paste(text) => draft.insert_message(&text.replace("\r\n", "\n")),
+            Event::Key(k) if k.kind != KeyEventKind::Release => match k.code {
+                Esc => return Action::Stop,
+                PageUp => {
+                    self.chat_scroll = self
+                        .chat_scroll
+                        .saturating_add(8)
+                        .min(self.transcript.max_scroll());
+                    None
+                }
+                PageDown => {
+                    self.chat_scroll = self.chat_scroll.saturating_sub(8);
+                    None
+                }
+                Enter
+                    if k.modifiers.contains(KeyModifiers::SHIFT)
+                        || (self.preferences.ctrl_enter()
+                            && !k.modifiers.contains(KeyModifiers::CONTROL)) =>
+                {
+                    draft.insert_message("\n")
+                }
+                Enter => Some("当前回复尚未结束，下一条草稿不会自动发送".into()),
+                _ => draft.edit(k),
+            },
+            _ => None,
+        };
+        Action::Draw
+    }
+
     fn input(&mut self, key: KeyEvent) -> Action {
         use KeyCode::*;
         let focus = self.focus();
+        if key.code == Char('y')
+            && key.modifiers == KeyModifiers::CONTROL
+            && key.kind == KeyEventKind::Press
+            && self
+                .composer
+                .as_ref()
+                .is_some_and(|c| matches!(c.field, Some(Field::Plan(_))))
+        {
+            return render::copy_plan(self);
+        }
+        if self.inbox_frozen() {
+            if key.code == Esc {
+                self.close_inbox_editor();
+            } else {
+                self.error = Some("正在核对收件结果 · Esc 关闭".into());
+            }
+            return Action::Draw;
+        }
+        if let Some(action) = calendar::free_key(self, key) {
+            return action;
+        }
+        if self.chat
+            && key.code == Enter
+            && key.kind == KeyEventKind::Press
+            && let Some(action) = attachments::submit(self)
+        {
+            return action;
+        }
         if let Some(input) = &mut self.composer {
             let contextual = input.contextual();
             match key.code {
                 Esc => self.composer = None,
                 Enter if key.kind != KeyEventKind::Press => {}
                 Enter if input.text.trim().is_empty() && self.chat => {}
-                Enter if input.text.trim().is_empty() && input.field.is_some() => {
+                Enter
+                    if matches!(input.field, Some(Field::File(_) | Field::FileAt(_)))
+                        && !self.inbox.current(&self.desk) =>
+                {
+                    self.error = Some("收件已变化，请按 Esc 后用 r 重读".into());
+                }
+                Enter
+                    if input.text.trim().is_empty()
+                        && input.field.is_some()
+                        && !matches!(input.field, Some(Field::File(_))) =>
+                {
                     self.error = Some("请输入内容，或按 Esc 取消".into())
                 }
                 Enter if input.text.trim().is_empty() => self.composer = None,
                 Enter
-                    if (input.field == Some(Field::Time)
+                    if (matches!(input.field, Some(Field::Time | Field::FileAt(_)))
                         || (input.field.is_none()
                             && input.text.trim_start().starts_with("/time ")))
                         && input.date != self.desk.view.date =>
@@ -873,7 +1580,10 @@ impl Ui {
                     Ok(action) => return action,
                     Err(error) => self.error = Some(error.to_string()),
                 },
-                Tab if input.field == Some(Field::Time) => self.error = input.insert(" "),
+                Tab if matches!(input.field, Some(Field::Time | Field::FileAt(_))) => {
+                    self.error = input.insert(" ")
+                }
+                _ if matches!(input.field, Some(Field::File(_))) => {}
                 _ => self.error = input.edit(key),
             }
         }
@@ -891,18 +1601,13 @@ impl Ui {
             Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.picker = Some(self.desk.scope)
             }
-            F(4) if !plan => self.inspect = !self.inspect,
-            PageUp | PageDown if !plan => {
-                let date = self.desk.view.date;
-                if let Some(date) = if code == PageUp {
-                    date.pred_opt()
-                } else {
-                    date.succ_opt()
-                } {
-                    return Action::control(DeskAction::Day(Some(date)));
-                }
+            F(4) if !plan
+                && self.wide.get()
+                && !matches!(self.page, Page::Center | Page::Graph) =>
+            {
+                self.hide_details = !self.hide_details
             }
-            Char('g') if !plan => return Action::control(DeskAction::Day(None)),
+            F(4) if !plan => self.inspect = !self.inspect,
             Char('/') => return self.compose("/"),
             Char('i' | 'c') => self.open_chat(),
             Char('s') => self.picker = Some(self.desk.scope),
@@ -911,7 +1616,7 @@ impl Ui {
                 if key
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {}
-            Char('a' | 'x' | 't' | 'm' | '+' | 'd' | 'e' | 'n' | 'u')
+            Char('a' | 'x' | 't' | 'm' | '+' | 'd' | 'e' | 'n')
                 if !plan && !self.desk.can_write_work() =>
             {
                 self.error = Some("当前范围缺少 write 权限，不能直接创建或完成工作。".into());
@@ -930,17 +1635,12 @@ impl Ui {
                     DeskAction::Unschedule
                 });
             }
-            Char('t' | 'm' | '+') if !plan => return self.edit(Field::Time),
+            Char('t' | 'M') if !plan => return calendar::schedule(self, code == Char('M')),
+            Char('m' | '+') if !plan => return self.edit(Field::Time),
             Char('d') if !plan => return self.edit(Field::Due),
             Char('e') if plan => return self.edit(Field::Plan(self.selected[PLAN])),
             Char('e') => return self.edit(Field::Rename),
             Char(' ') if plan => return Action::control(DeskAction::Toggle(self.selected[PLAN])),
-            Char('u') if !plan && key.kind == KeyEventKind::Press => {
-                if self.desk.can_undo() {
-                    return Action::control(DeskAction::Undo);
-                }
-                self.error = Some("此范围没有可撤回的单项操作。按 p 查看共享计划。".into());
-            }
             Char('u')
                 if plan
                     && key.kind == KeyEventKind::Press
@@ -969,10 +1669,6 @@ impl Ui {
                     }
                 });
                 return Action::control(DeskAction::PlanAt(target));
-            }
-            Char('?') => {
-                self.help = true;
-                self.viewport = Default::default();
             }
             Char('v') if self.desk.plan.is_some() => {
                 self.detail = true;
@@ -1026,6 +1722,10 @@ impl Ui {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Field {
     Add,
+    AddAt(mcbtodo_domain::workspace::TimeBlock),
+    Capture,
+    File(Id),
+    FileAt(Id),
     Rename,
     Due,
     Time,
@@ -1048,8 +1748,19 @@ impl Composer {
     fn send(&self, desk: &Desk) -> Result<Action> {
         let value = self.text.trim();
         Ok(Action::control(match self.field {
-            None => return Ok(Action::text(&self.text)),
-            Some(Field::Add) => DeskAction::Add(value.into()),
+            None => {
+                anyhow::ensure!(
+                    !self.text.contains('\n')
+                        || !value.starts_with('/')
+                        || value.split_whitespace().next() == Some("/ask"),
+                    "工作台命令只接受单行输入"
+                );
+                return Ok(Action::text(&self.text));
+            }
+            Some(Field::Add | Field::AddAt(_)) => DeskAction::Add(value.into()),
+            Some(field @ (Field::Capture | Field::File(_) | Field::FileAt(_))) => {
+                return inbox::submit(desk, field, value);
+            }
             Some(Field::Rename) => DeskAction::Rename(value.into()),
             Some(Field::Due) if value == "-" => DeskAction::Due(None),
             Some(Field::Due) => DeskAction::Due(Some(value.parse()?)),
@@ -1087,6 +1798,18 @@ impl Composer {
         )
     }
 
+    fn insert_message(&mut self, text: &str) -> Option<String> {
+        if self.text.len() + text.len() > 4096
+            || text
+                .split('\n')
+                .any(|line| super::daily::escaped(line) != line)
+        {
+            return Some("消息过长或含控制字符，本次输入已忽略".into());
+        }
+        self.text.insert_str(self.cursor, text);
+        self.cursor += text.len();
+        None
+    }
     fn insert(&mut self, text: &str) -> Option<String> {
         if text.len() > 4096
             || (!self.replace && self.text.len() + text.len() > 4096)

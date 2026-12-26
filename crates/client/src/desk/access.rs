@@ -179,8 +179,7 @@ impl Desk {
         let tools = send
             && rights.contains(&Right::Tool)
             && rules.is_some_and(|r| !r.block_tools)
-            && matches!(self.agent_name(), "opencode" | "codex")
-            && matches!(self.active_model(), Some((_, false)));
+            && self.agent_can_approve();
         AgentAccess {
             send,
             focus,

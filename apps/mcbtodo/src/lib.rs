@@ -110,8 +110,54 @@ enum Service {
     Install,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum Appearance {
+    Light,
+    Dark,
+    System,
+}
+
+fn tui_options(
+    appearance: Option<Appearance>,
+    agenda: bool,
+    review: bool,
+    workbench: bool,
+) -> tui::TuiOptions {
+    tui::TuiOptions {
+        start: if review {
+            tui::TuiStart::Review
+        } else if workbench {
+            tui::TuiStart::Workbench
+        } else {
+            tui::TuiStart::Default
+        },
+        agenda,
+        light: match appearance {
+            Some(Appearance::Light) => Some(true),
+            Some(Appearance::Dark) => Some(false),
+            Some(Appearance::System) | None => None,
+        },
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
+    /// List available local chat and terminal programs without starting them.
+    #[cfg(target_os = "linux")]
+    Agents {
+        /// Show the built-in configuration template names.
+        #[arg(long, conflicts_with = "template")]
+        templates: bool,
+        /// Print one shell-agents.toml fragment for review.
+        #[arg(long, value_name = "NAME")]
+        template: Option<String>,
+        /// Output machine-readable program metadata.
+        #[arg(long, conflicts_with_all = ["template","templates"])]
+        json: bool,
+    },
+    /// Start a trusted interactive agent in this terminal with your personal settings.
+    #[cfg(target_os = "linux")]
+    AgentTui { name: String },
     /// Run the local workspace service. Use --vault PATH to serve a specific SQLite root.
     #[cfg(target_os = "linux")]
     Serve(mcbtodo_daemon::Serve),
@@ -216,10 +262,26 @@ enum Command {
     Graph,
     /// Open the keyboard-driven workspace.
     Tui {
+        /// Choose, create, upgrade or restore a local SQLite workspace.
+        #[cfg(target_os = "linux")]
+        #[arg(long, alias = "setup", conflicts_with_all = ["review","workbench","markdown"])]
+        choose: bool,
+        /// Open the standalone Markdown client even when SQLite is the default.
+        #[arg(long, conflicts_with_all = ["week","chat"])]
+        markdown: bool,
+        /// Open the SQLite workspace directly in its weekly calendar.
+        #[arg(long, conflicts_with_all = ["chat", "review", "workbench"])]
+        week: bool,
+        /// Open the SQLite weekly calendar or the six-week Markdown calendar.
+        #[arg(long, conflicts_with_all = ["week","chat","review","workbench"])]
+        agenda: bool,
+        /// Override the initial appearance without changing saved preferences.
+        #[arg(long, value_enum)]
+        appearance: Option<Appearance>,
         /// Open the independent conversation screen in the SQLite workspace.
         #[arg(long,conflicts_with_all=["review","workbench"])]
         chat: bool,
-        /// Open the morning review of unfinished work in the daemon workspace.
+        /// Open the morning review of unfinished work.
         #[arg(long)]
         review: bool,
         /// Open pending and ready work, the timeline and shared plans.
@@ -463,10 +525,27 @@ pub fn main() -> ExitCode {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn offer_conversion(path: Option<&std::path::Path>) -> bool {
+    use mcbtodo_client::desk::workspace::{Kind, Target};
+    std::env::var_os("MCB_SESSION").is_none()
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && WorkspacePaths::discover()
+            .and_then(|paths| Target::discover(&paths, path))
+            .is_ok_and(|target| matches!(target.kind, Kind::Upgrade | Kind::Backup))
+}
+
 fn run(cli: Cli) -> Result<()> {
     let implicit_output =
         cli.command.is_none() && !(io::stdin().is_terminal() && io::stdout().is_terminal());
     let command = cli.command.unwrap_or(Command::Tui {
+        #[cfg(target_os = "linux")]
+        choose: false,
+        markdown: false,
+        week: false,
+        agenda: false,
+        appearance: None,
         chat: false,
         date: None,
         review: false,
@@ -481,6 +560,46 @@ fn run(cli: Cli) -> Result<()> {
     }
     #[cfg(target_os = "linux")]
     match command {
+        Command::Agents { .. } | Command::AgentTui { .. } => {
+            use mcbtodo_client::desk::AgentProgram;
+            ensure!(
+                cli.vault.is_none()
+                    && cli.work_scope.is_none()
+                    && cli.timezone.is_none()
+                    && !cli.prepare,
+                "device agents do not accept workspace options"
+            );
+            let paths = WorkspacePaths::discover()?;
+            match command {
+                Command::AgentTui { name } => return AgentProgram::run_terminal(&paths, &name),
+                Command::Agents {
+                    templates: true, ..
+                } => {
+                    for name in AgentProgram::templates() {
+                        println!("{name}");
+                    }
+                }
+                Command::Agents {
+                    template: Some(name),
+                    ..
+                } => print!("{}", AgentProgram::template(&paths, &name)?),
+                Command::Agents { json, .. } => {
+                    let programs = AgentProgram::installed(&paths)?;
+                    if json {
+                        println!("{}", serde_json::to_string(&programs)?);
+                    } else {
+                        for p in programs {
+                            println!("{:<22} {:<10} {}", p.name, p.protocol, p.program.display());
+                        }
+                        println!(
+                            "tui → mcbtodo agent-tui 名称 · 其他 → 会话中 /agent 名称 · 配置示例 → mcbtodo agents --templates"
+                        );
+                    }
+                }
+                _ => unreachable!(),
+            }
+            return Ok(());
+        }
         Command::Serve(options) => {
             ensure!(
                 cli.timezone.is_none() && !cli.prepare,
@@ -516,6 +635,42 @@ fn run(cli: Cli) -> Result<()> {
         return workspace_cli::run(&paths, target, cli.work_scope, action, cli.prepare);
     }
     ensure!(!cli.prepare, "--prepare requires a SQLite business change");
+    #[cfg(target_os = "linux")]
+    if let Command::Tui {
+        choose,
+        markdown: false,
+        review,
+        workbench,
+        week,
+        agenda,
+        appearance,
+        chat,
+        date,
+    } = command
+        && (choose || offer_conversion(cli.vault.as_deref()))
+    {
+        let paths = WorkspacePaths::discover()?;
+        let zone = workspace_cli::timezone(&paths, cli.timezone)?;
+        let desk = if std::env::var_os("MCB_SESSION").is_some() {
+            // A delegated launch must not expose or allow browsing owner paths.
+            let target = workspace_cli::Target::resolve(&paths, cli.vault.as_deref())
+                .map_err(|_| anyhow::anyhow!("请核对登录文件和工作区"))?;
+            mcbtodo_client::desk::Desk::terminal(&paths, target, zone, date, cli.work_scope)
+                .map_err(|_| anyhow::anyhow!("成员登录失败，请核对工作区、服务和授权"))?
+        } else {
+            ensure!(cli.work_scope.is_none(), "请在打开工作区后再选择范围");
+            let Some(desk) = tui::choose_workspace(&paths, cli.vault.as_deref(), zone, date)?
+            else {
+                return Ok(());
+            };
+            desk
+        };
+        return tui::run_workspace_with_options(
+            desk,
+            chat,
+            tui_options(appearance, week || agenda, review, workbench),
+        );
+    }
     if matches!(command, Command::Init) {
         ensure!(
             cli.vault.is_none() && cli.timezone.is_none(),
@@ -524,7 +679,8 @@ fn run(cli: Cli) -> Result<()> {
     }
     if !matches!(
         command,
-        Command::Init
+        Command::Tui { markdown: true, .. }
+            | Command::Init
             | Command::Doctor { .. }
             | Command::Backup { .. }
             | Command::Restore { .. }
@@ -607,15 +763,29 @@ fn run(cli: Cli) -> Result<()> {
                 );
             }
             #[cfg(unix)]
-            if let Command::Tui { date, chat, .. } = command {
-                let desk = shell::desk(
+            if let Command::Tui {
+                date,
+                chat,
+                week,
+                agenda,
+                appearance,
+                review,
+                workbench,
+                ..
+            } = command
+            {
+                let desk = mcbtodo_client::desk::Desk::terminal(
                     &paths,
                     target,
                     workspace_cli::timezone(&paths, cli.timezone)?,
                     date,
                     cli.work_scope,
                 )?;
-                return tui::run_workspace(desk, chat);
+                return tui::run_workspace_with_options(
+                    desk,
+                    chat,
+                    tui_options(appearance, week || agenda, review, workbench),
+                );
             }
             let Command::Calendar {
                 daemon,
@@ -724,7 +894,26 @@ fn run(cli: Cli) -> Result<()> {
             review,
             workbench,
             chat,
+            week,
+            markdown,
+            agenda,
+            appearance,
+            ..
         } => {
+            if markdown {
+                let path = location
+                    .root_override
+                    .clone()
+                    .unwrap_or_else(|| paths.vault_root());
+                mcbtodo_vault::require_markdown(&path)?;
+                if location.root_override.is_none() {
+                    ensure!(
+                        paths.existing_markdown_config()?.is_some(),
+                        "请先配置独立 Markdown 工作区"
+                    );
+                }
+            }
+            ensure!(!week, "--week requires a SQLite workspace");
             ensure!(
                 !chat,
                 "--chat requires a SQLite workspace and its running daemon"
@@ -733,20 +922,18 @@ fn run(cli: Cli) -> Result<()> {
             let Some((root, timezone, config)) = location.resolve_tui(&paths)? else {
                 return Ok(());
             };
-            tui::run(
+            // Explicit Markdown on the service Vault starts at the board.
+            // A local --vault PATH remains usable without the Linux service.
+            let board = workbench
+                || (markdown && !agenda && !review && daemon_client::owns_vault(&paths, &root)?);
+            tui::run_with_options(
                 &root,
                 timezone,
                 date,
                 &paths,
                 config,
                 has_timezone_override,
-                if workbench {
-                    tui::TuiStart::Workbench
-                } else if review {
-                    tui::TuiStart::Review
-                } else {
-                    tui::TuiStart::Default
-                },
+                tui_options(appearance, agenda, review, board),
             )?;
         }
         Command::Workflow {
@@ -989,7 +1176,10 @@ fn run(cli: Cli) -> Result<()> {
         #[cfg(unix)]
         Command::Shell(_) => unreachable!("handled above"),
         #[cfg(target_os = "linux")]
-        Command::Serve(_) | Command::Service { .. } => unreachable!("handled above"),
+        Command::Serve(_)
+        | Command::Service { .. }
+        | Command::Agents { .. }
+        | Command::AgentTui { .. } => unreachable!("handled above"),
         Command::Workspace { .. } => unreachable!("handled above"),
         Command::Daily(_)
         | Command::Doctor { .. }
@@ -1152,6 +1342,52 @@ fn export_ical(entries: Vec<CalendarItem>, timezone: Tz, output: Option<&Path>) 
 #[cfg(test)]
 mod parser_tests {
     use super::{Cli, Parser};
+    #[test]
+    fn terminal_openings_are_exclusive_and_do_not_change_the_implicit_command() {
+        use super::{Appearance, Command, tui_options};
+        use mcbtodo_tui::TuiStart;
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(["mcbtodo", "tui"].into_iter().chain(args.iter().copied()))
+        };
+        for mode in ["--chat", "--review", "--week", "--workbench"] {
+            assert!(parse(&[mode, "--agenda"]).is_err());
+        }
+        assert!(parse(&["--markdown", "--week"]).is_err());
+        assert!(parse(&["--appearance", "neon"]).is_err());
+        assert!(Cli::try_parse_from(["mcbtodo"]).unwrap().command.is_none());
+        for (value, expected) in [
+            ("light", Some(true)),
+            ("dark", Some(false)),
+            ("system", None),
+        ] {
+            let Some(Command::Tui {
+                agenda,
+                appearance,
+                review,
+                workbench,
+                markdown,
+                ..
+            }) = parse(&["--markdown", "--agenda", "--appearance", value])
+                .unwrap()
+                .command
+            else {
+                panic!()
+            };
+            assert!(agenda && markdown);
+            assert_eq!(
+                tui_options(appearance, agenda, review, workbench).light,
+                expected
+            );
+        }
+        assert_eq!(
+            tui_options(Some(Appearance::Dark), false, true, false).start,
+            TuiStart::Review
+        );
+        assert_eq!(
+            tui_options(None, false, false, false).start,
+            TuiStart::Default
+        );
+    }
 
     #[cfg(unix)]
     #[test]

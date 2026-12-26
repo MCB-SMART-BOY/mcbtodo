@@ -27,6 +27,7 @@ fn released(home: &Path, corrupt: &str) -> Result<()> {
     let commit = id(&receipt["commit"]);
     db.execute_batch(
         "PRAGMA foreign_keys=OFF; BEGIN;
+        DROP TABLE citations;
         DROP TABLE roster;
         DROP TABLE local_binding;
         DROP TABLE sessions;

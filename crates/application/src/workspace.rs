@@ -272,6 +272,8 @@ impl Resident {
                         | Action::Access { .. }
                         | Action::RenameScope { .. }
                         | Action::Unlink { .. }
+                        | Action::Cite { .. }
+                        | Action::ReplaceCitation { .. }
                 ) {
                     return Err(FailureCode::InvalidRequest)
                         .context("use a reviewed plan or a management command");
@@ -345,6 +347,17 @@ impl Resident {
                     }
                     Management::RenameScope { id, name } => vec![RenameScope { id, name }],
                     Management::Unlink { id } => vec![Unlink { id }],
+                    Management::ReplaceCitation {
+                        id,
+                        replacement,
+                        target,
+                        binding,
+                    } => vec![ReplaceCitation {
+                        id,
+                        replacement,
+                        target,
+                        binding,
+                    }],
                     Management::FromResource {
                         resource,
                         revision,

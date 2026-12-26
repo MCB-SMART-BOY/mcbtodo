@@ -48,6 +48,17 @@ impl Inspector {
         }
     }
 
+    pub(super) fn target(&self) -> Option<Id> {
+        if let Page::Ready(details) = &self.page {
+            Some(
+                self.rows()
+                    .get(self.row)
+                    .map_or(details.item.id, |row| row.id),
+            )
+        } else {
+            None
+        }
+    }
     pub(super) fn schedulable(&self) -> Option<Id> {
         use mcbtodo_domain::WorkUnitStatus::{Cancelled, Completed};
         self.rows()
