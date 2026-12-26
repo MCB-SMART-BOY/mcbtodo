@@ -1,16 +1,23 @@
 //! Exercise a native release archive against trusted pre-merge binaries.
 pub(crate) mod history;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) mod previous;
+#[cfg(target_os = "linux")]
 mod install;
+#[cfg(target_os = "linux")]
 mod service;
 
+#[cfg(target_os = "linux")]
 use self::{install::Payload, service::Service};
 use anyhow::{Context, Result, ensure};
+#[cfg(target_os = "linux")]
 use mcbtodo_platform::WorkspacePaths;
 use serde_json::Value;
+#[cfg(target_os = "linux")]
+use std::io::Write;
+#[cfg(unix)]
+use std::{fs, os::unix::fs::PermissionsExt};
 use std::{
-    fs,
-    io::Write,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -20,9 +27,19 @@ fn command(home: &Path, binary: &Path) -> Command {
     cmd.current_dir(home)
         .env_clear()
         .env("HOME", home)
-        .env("PATH", "/usr/bin")
         .env("TZ", "UTC")
         .stdin(Stdio::null());
+    #[cfg(unix)]
+    cmd.env("PATH", "/usr/bin");
+    #[cfg(windows)]
+    {
+        cmd.env("USERPROFILE", home)
+            .env("TEMP", home)
+            .env("TMP", home);
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            cmd.env("SystemRoot", system_root);
+        }
+    }
     cmd
 }
 
@@ -73,7 +90,10 @@ impl Cli<'_> {
         );
         Ok(())
     }
+}
 
+#[cfg(target_os = "linux")]
+impl Cli<'_> {
     // Keep the stopped original in the disposable HOME. Publish the converted
     // root at the default path used by the installed service and cold-copy test.
     fn convert(&self, source: &Value) -> Result<Value> {
@@ -203,12 +223,19 @@ impl Cli<'_> {
     }
 }
 
+#[cfg(windows)]
+fn create_home(home: &Path) -> Result<()> {
+    mcbtodo_platform::private_file::ensure_private_dir(home)
+}
+
+#[cfg(unix)]
 fn create_home(home: &Path) -> Result<()> {
     fs::create_dir_all(home)?;
     fs::set_permissions(home, fs::Permissions::from_mode(0o700))?;
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn clean(home: &Path, usr: &Path, new: &Payload) -> Result<()> {
     create_home(home)?;
     install::conflicts(new)?;
@@ -252,6 +279,7 @@ fn clean(home: &Path, usr: &Path, new: &Payload) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn run(old_bin_dir: &Path, old_unit: &Path, archive: &Path) -> Result<()> {
     let trial = tempfile::Builder::new()
         .prefix("mcb-upgrade-")

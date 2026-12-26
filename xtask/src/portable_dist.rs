@@ -10,7 +10,7 @@ use std::{
 
 const CLIENT: &str = "mcbtodo";
 
-fn tar() -> Result<Command> {
+pub(crate) fn tar() -> Result<Command> {
     // A runner may have Git's GNU tar first in PATH. We need the system
     // libarchive tar on Windows for ZIP and native drive-letter support.
     #[cfg(windows)]
@@ -205,6 +205,7 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
         }
     }
     exercise(&extracted)?;
+    crate::upgrade::previous::if_requested(root, &extracted)?;
     crate::engineering::desktop_host(root, &extracted)?;
     let sum = digest(&archive)?;
     let check = format!("{name}.sha256");

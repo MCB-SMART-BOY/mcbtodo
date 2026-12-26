@@ -454,6 +454,7 @@ fn portable_clients(root: &Path) -> Result<()> {
     build.args(["build", "-p", "mcbtodo"]);
     let bin = artifacts(build, &["mcbtodo"], |_| Ok(()))?;
     desktop_host(root, &bin)?;
+    crate::upgrade::previous::if_requested(root, &bin)?;
     test(
         "mcbtodo-tui",
         &[

@@ -14,13 +14,13 @@ use std::{
 pub(crate) struct Options {
     /// Trusted earlier mcbtodo executable with SQLite support. Repeat for each release.
     #[arg(long, required = true)]
-    baseline: Vec<PathBuf>,
+    pub(super) baseline: Vec<PathBuf>,
     /// Trusted executable built from the candidate release.
     #[arg(long)]
-    candidate: PathBuf,
+    pub(super) candidate: PathBuf,
     /// Include a multi-interval history (requires a preview writer that supports it).
     #[arg(long)]
-    segments: bool,
+    pub(super) segments: bool,
 }
 
 impl Options {
@@ -32,9 +32,7 @@ impl Options {
             let old = root.join(path).canonicalize()?;
             let old_hash = digest(&old)?;
             ensure!(old_hash != hash, "identical writer and reader");
-            let trial = tempfile::Builder::new()
-                .prefix("mcb-history-")
-                .tempdir_in("/tmp")?;
+            let trial = tempfile::Builder::new().prefix("mcb-history-").tempdir()?;
             let dir = trial.path();
             let source = dir.join("writer");
             create_home(&source)?;
@@ -238,7 +236,9 @@ fn exercise(dir: &Path, writer: &Cli<'_>, candidate: &Path, segments: bool) -> R
     let source = WorkspacePaths::from_home(writer.home.into()).vault_root();
     let backup = dir.join("historical-backup");
     // 0.3 has no single-root SQLite backup; its complete directory includes the WAL.
-    let has_backup = source.join(".mcb/confirmed").is_file();
+    // Released Windows writers through 0.10.1 could only transfer a full
+    // offline root. The new reader must still back up and restore it.
+    let has_backup = !cfg!(windows) && source.join(".mcb/confirmed").is_file();
     if has_backup {
         let report = writer.json(&["backup", text(&backup)?])?;
         ensure!(report["cursor"] == original.snapshot["cursor"]);
@@ -247,7 +247,7 @@ fn exercise(dir: &Path, writer: &Cli<'_>, candidate: &Path, segments: bool) -> R
     let frozen_backup = has_backup.then(|| contents(&backup)).transpose()?;
     for (mode, input) in [("upgrade", &source), ("restore", &backup)] {
         if !has_backup && mode == "restore" {
-            println!("no SQLite backup in the pre-confirmation source format");
+            println!("historical writer has no SQLite backup command");
             continue;
         }
         let home = dir.join(mode);

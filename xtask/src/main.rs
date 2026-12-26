@@ -29,7 +29,7 @@ mod native_query;
 mod smoke;
 #[cfg(target_os = "linux")]
 mod systemd_smoke;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod upgrade;
 #[cfg(target_os = "linux")]
 mod workspace_bench;
@@ -116,7 +116,7 @@ enum Task {
         archive: PathBuf,
     },
     /// Exercise one SQLite writer and a new reader in separate disposable homes.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     UpgradeHistory(upgrade::history::Options),
     /// Build, extract and exercise the native offline client distribution.
     #[cfg(any(target_os = "macos", windows))]
@@ -357,7 +357,7 @@ fn main() -> Result<()> {
             old_unit,
             archive,
         } => upgrade::run(&old_bin_dir, &old_unit, &archive),
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         Task::UpgradeHistory(options) => options.run(root),
         #[cfg(target_os = "linux")]
         Task::Bench { case } => bench::measure(root, case),
