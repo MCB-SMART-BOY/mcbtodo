@@ -1,0 +1,28 @@
+# Android 签名覆盖验收
+
+[Android signed upgrade](../.github/workflows/android-device.yml) 只接受手动触发。选择已经审阅的提交，输入同仓签名 APK 的 GitHub release asset 数字 ID 和独立记录的 64 位十六进制 SHA-256。草稿候选和公开后的复测使用同一流程。只有下载步骤使用只读令牌请求 [GitHub Release 资产](https://docs.github.com/en/rest/releases/assets?apiVersion=2022-11-28)。若权限不足、资产不存在或摘要不匹配，任务会在启动模拟器之前失败。
+
+每条任务使用新的 GitHub 托管 Ubuntu 24.04 环境和独立的 Android 35 x86_64 虚拟设备。驱动只接受固定仓库、手动工作流和[托管运行器环境](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)。专用临时目录、空闲端口、唯一的 emulator-5554、QEMU 属性、本次生成的 AVD 名或专属标识必须全部通过检查。连接后按 adb transport ID 发送操作。该命令不提供本机设备入口。
+
+| 旧版公开 APK | versionCode | 旧界面新增标题 |
+|---|---:|---|
+| 0.1.0 | 1 | Meros-010-Offline |
+| 0.2.0 | 2 | Meros-020-Offline |
+| 0.2.1 | 3 | Meros-021-Offline |
+
+1. 逐份校验旧版和 GPUI 0.12.0（code 5）的摘要、正式签名、包名、启动 Activity、x86_64 支持和无联网权限。旧版摘要与签名证书指纹固定在 [Rust 驱动](../xtask/src/android_device.rs)中。
+2. 开启飞行模式并关闭 Wi-Fi 和移动数据。从旧版输入框输入标题并按 Enter，等待唯一的工作标题出现。通过覆盖安装保留原应用数据。
+3. 通过 UpgradeActivity 核对旧工作区、原世代和新世代、一项工作、无待核对请求及原库保留提示。按钮文字、所属应用和坐标都匹配才点击“确认使用副本”。受保护的核对页只记录已核对的摘要。
+4. 在 GPUI 工作项清单核对旧标题。打开新增表单，输入 GPUI-Offline-After，按实时画面定位创建按钮，提交并检查详情。随后连续两次停止应用进程并从公开启动入口重开。每次均要求冷启动、进入 GPUI，且两条标题位于不同清单行。
+
+## 复核结果
+
+三条任务均成功后，分别下载保留 14 天的 android-device 工件。核对 steps.txt 中的候选摘要、签名、安装版本、核对摘要和两次冷启动记录。对照 old-created.png、migrated.png、new-form.png、new-filled.png、created-detail.png、cold-1.png 和 cold-2.png，并检查相应的 OCR 坐标记录。失败时也会上传已产生的证据。工件不含 APK、应用数据目录或凭据。
+
+驱动按 720 × 1348、密度 290 的 GPUI 布局定位控件。布局、语言或字体变化可能导致识别失败，须结合失败截图复核。此流程仅覆盖 x86_64 API 35 上的三条单工作离线升级路径。ARM 真机、其他 API 级别和待核对请求场景需要独立证据。
+
+在 Linux 上可运行以下无设备单测。它们只使用合成输入和私有临时文件。
+
+~~~sh
+cargo +stable test --locked -p mcbtodo-xtask --bin xtask android_device::tests
+~~~

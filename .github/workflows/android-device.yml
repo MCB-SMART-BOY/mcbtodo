@@ -1,0 +1,89 @@
+name: Android signed upgrade
+
+on:
+  workflow_dispatch:
+    inputs:
+      asset_id:
+        description: Same-repository release asset ID for the signed GPUI APK
+        type: string
+        required: true
+      sha256:
+        description: SHA-256 of the exact candidate APK, 64 hex digits
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    if: github.repository == 'MCB-SMART-BOY/mcbtodo'
+    name: Signed Android ${{ matrix.old }} to GPUI on API 35
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        old: ["0.1.0", "0.2.0", "0.2.1"]
+    env:
+      OLD_VERSION: ${{ matrix.old }}
+      ASSET_ID: ${{ inputs.asset_id }}
+      EXPECTED_SHA256: ${{ inputs.sha256 }}
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      # No checkout, repository code, SDK tools or emulator in the authenticated step.
+      - name: Fetch the selected release asset
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$ASSET_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
+          token="$RELEASE_TOKEN"
+          unset RELEASE_TOKEN
+          umask 077
+          dir="$RUNNER_TEMP/mcbtodo-android"
+          mkdir -m 700 "$dir"
+          printf 'header = "Authorization: Bearer %s"\n' "$token" |
+            curl --disable --config - --fail --silent --show-error --location --retry 3 \
+              --proto '=https' --proto-redir '=https' --max-filesize 536870912 \
+              --header 'Accept: application/octet-stream' \
+              "https://api.github.com/repos/MCB-SMART-BOY/mcbtodo/releases/assets/$ASSET_ID" \
+              --output "$dir/candidate.apk"
+          unset token
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$dir/candidate.apk" | sha256sum --check -
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the official Android SDK and offline text recognition
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "build-tools;37.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
+          sudo chown "$USER" /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+      - name: Test the Rust driver without a device
+        run: cargo +stable test --locked -p mcbtodo-xtask --bin xtask android_device::tests
+      - name: Exercise the signed in-place upgrade on a new disposable AVD
+        timeout-minutes: 16
+        run: |
+          cargo +stable xtask android-device --old "$OLD_VERSION" \
+            --asset-id "$ASSET_ID" --sha256 "$EXPECTED_SHA256"
+      - name: Retain only the synthetic test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-device-${{ matrix.old }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mcbtodo-android/evidence/
+          if-no-files-found: warn
+          retention-days: 14

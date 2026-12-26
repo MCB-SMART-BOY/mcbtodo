@@ -1,0 +1,1276 @@
+//! In-place signed Android upgrades. Only the manual, disposable CI job can run this driver.
+use std::{
+    env, fs,
+    io::Write,
+    net::TcpListener,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail, ensure};
+
+const REPO: &str = "MCB-SMART-BOY/mcbtodo";
+const PACKAGE: &str = "io.github.mcbsmartboy.mcbtodo";
+const UPGRADE: &str = "dev.gpui.mobile.UpgradeActivity";
+const GPUI: &str = "dev.gpui.mobile.GpuiActivity";
+const SIGNER: &str = "7c42cc2b276e001133a710b4742d1901f5a9aa4fba2fd083fe21de22df26b278";
+const IMAGE: &str = "system-images;android-35;google_apis;x86_64";
+const SERIAL: &str = "emulator-5554";
+const NEW_ITEM: &str = "GPUI-Offline-After";
+const WIDTH: usize = 720;
+const HEIGHT: usize = 1348;
+
+#[derive(clap::Args)]
+pub(crate) struct Args {
+    /// Historical release installed before the signed update.
+    #[arg(long, value_parser = ["0.1.0", "0.2.0", "0.2.1"])]
+    old: String,
+    /// Numeric GitHub release asset ID, used to label the evidence.
+    #[arg(long)]
+    asset_id: String,
+    /// Expected SHA-256 of the candidate staged by the authenticated download step.
+    #[arg(long)]
+    sha256: String,
+}
+
+struct Apk<'a> {
+    version: &'a str,
+    code: u8,
+    sha: &'a str,
+}
+
+fn legacy(version: &str) -> Result<Apk<'_>> {
+    let (code, sha) = match version {
+        "0.1.0" => (
+            1,
+            "6b70e631ac906a97ecd73aebdbe3a0d0941e820b9a7f5c7fcfe5259d6f3635c6",
+        ),
+        "0.2.0" => (
+            2,
+            "dd83c604fc06fda9d300940fddef0a1fde7a009c934478f78f1b3d9eec6a6a7d",
+        ),
+        "0.2.1" => (
+            3,
+            "be2a1a1f4e668c710c3102a6dbfc10851612d31390d35321ff2c62e9e2ce35cb",
+        ),
+        _ => bail!("unapproved historical release"),
+    };
+    Ok(Apk { version, code, sha })
+}
+
+fn decimal(id: &str) -> bool {
+    (1..=19).contains(&id.len()) && !id.starts_with('0') && id.bytes().all(|n| n.is_ascii_digit())
+}
+
+fn validate_job(get: impl Fn(&str) -> Option<String>, args: &Args) -> Result<()> {
+    ensure!(decimal(&args.asset_id), "invalid asset ID");
+    ensure!(
+        args.sha256.len() == 64 && args.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid candidate digest"
+    );
+    for (var, expected) in [
+        ("GITHUB_ACTIONS", "true"),
+        ("RUNNER_ENVIRONMENT", "github-hosted"),
+        ("RUNNER_OS", "Linux"),
+        ("RUNNER_ARCH", "X64"),
+        ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+        ("GITHUB_REPOSITORY", REPO),
+        ("RUNNER_TEMP", "/home/runner/work/_temp"),
+        ("ASSET_ID", &args.asset_id),
+        ("EXPECTED_SHA256", &args.sha256),
+        ("OLD_VERSION", &args.old),
+    ] {
+        ensure!(
+            get(var).as_deref() == Some(expected),
+            "dedicated GitHub job required ({var})"
+        );
+    }
+    let workflow = format!("{REPO}/.github/workflows/android-device.yml@refs/");
+    ensure!(
+        get("GITHUB_WORKFLOW_REF").is_some_and(|v| v.starts_with(&workflow)),
+        "unexpected workflow"
+    );
+    for key in ["GITHUB_TOKEN", "GH_TOKEN", "RELEASE_TOKEN"] {
+        ensure!(get(key).is_none(), "remove {key} before running the test");
+    }
+    Ok(())
+}
+
+fn private(path: &Path) -> Result<fs::Metadata> {
+    let meta = path.symlink_metadata()?;
+    ensure!(
+        path.canonicalize()? == path
+            && meta.uid() == fs::metadata("/proc/self")?.uid()
+            && meta.mode() & 0o077 == 0,
+        "unsafe staging path {}",
+        path.display()
+    );
+    Ok(meta)
+}
+
+fn check_digest(path: &Path, apk: &Apk<'_>) -> Result<()> {
+    let meta = private(path)?;
+    ensure!(
+        meta.is_file() && meta.nlink() == 1 && (1..=536870912).contains(&meta.len()),
+        "unexpected APK file"
+    );
+    ensure!(
+        crate::engineering::digest(path)?.eq_ignore_ascii_case(apk.sha),
+        "SHA-256 mismatch for {}",
+        apk.version
+    );
+    Ok(())
+}
+
+fn check_identity(apk: &Apk<'_>, badging: &str, certs: &str) -> Result<()> {
+    let mut digests = certs.lines().filter_map(|line| {
+        line.split_once("certificate SHA-256 digest: ")
+            .map(|(_, sha)| sha)
+    });
+    ensure!(
+        certs.lines().any(|s| s == "Number of signers: 1")
+            && certs
+                .lines()
+                .any(|s| s.starts_with("Verified using v2 scheme ") && s.ends_with(": true"))
+            && digests.next() == Some(SIGNER)
+            && digests.all(|s| s == SIGNER),
+        "unexpected APK signer for {}",
+        apk.version
+    );
+    let launcher = if apk.code == 5 {
+        UPGRADE
+    } else {
+        "io.github.mcbsmartboy.mcbtodo.MainActivity"
+    };
+    for expected in [
+        format!(
+            "package: name='{PACKAGE}' versionCode='{}' versionName='{}'",
+            apk.code, apk.version
+        ),
+        format!("launchable-activity: name='{launcher}'"),
+    ] {
+        ensure!(
+            badging.lines().any(|s| s.starts_with(&expected)),
+            "missing {expected}"
+        );
+    }
+    ensure!(
+        badging
+            .lines()
+            .any(|s| s.starts_with("native-code: ") && s.contains("'x86_64'"))
+            && !badging.contains("application-debuggable")
+            && !badging.contains("android.permission.INTERNET"),
+        "expected a non-debuggable offline x86_64 APK"
+    );
+    Ok(())
+}
+
+struct Job {
+    stage: PathBuf,
+    sdk: PathBuf,
+    java: PathBuf,
+    name: String,
+}
+
+impl Job {
+    fn create(args: &Args) -> Result<Self> {
+        validate_job(|key| env::var(key).ok(), args)?;
+        ensure!(env::consts::ARCH == "x86_64", "x86_64 runner required");
+        let stage = Path::new(&env::var("RUNNER_TEMP")?).join("mcbtodo-android");
+        ensure!(private(&stage)?.is_dir(), "missing staging directory");
+        for dir in ["evidence", "home", "avd", "tmp", "android-user"] {
+            fs::DirBuilder::new().mode(0o700).create(stage.join(dir))?;
+        }
+        let sdk = PathBuf::from(env::var("ANDROID_HOME")?);
+        let java = PathBuf::from(env::var("JAVA_HOME")?);
+        ensure!(
+            sdk.is_absolute() && java.is_absolute(),
+            "absolute SDK and JDK paths required"
+        );
+        // New unpredictable marker on every attempt, including retries of the same job.
+        let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
+        let name = format!("mcbtodo_{}", id.trim().replace('-', ""));
+        Ok(Self {
+            stage,
+            sdk,
+            java,
+            name,
+        })
+    }
+
+    fn command(&self, exe: impl AsRef<Path>) -> Command {
+        let mut cmd = Command::new(exe.as_ref());
+        let home = self.stage.join("home");
+        cmd.env_clear()
+            .current_dir(&self.stage)
+            .env("PATH", format!("{}/bin:/usr/bin:/bin", self.java.display()))
+            .env("LANG", "C.UTF-8")
+            .env("JAVA_HOME", &self.java)
+            .env(
+                "JAVA_TOOL_OPTIONS",
+                format!("-Duser.home={}", home.display()),
+            )
+            .env("HOME", home)
+            .env("TMPDIR", self.stage.join("tmp"))
+            .env("ANDROID_HOME", &self.sdk)
+            .env("ANDROID_SDK_ROOT", &self.sdk)
+            .env("ANDROID_AVD_HOME", self.stage.join("avd"))
+            .env("ANDROID_USER_HOME", self.stage.join("android-user"))
+            .env("ANDROID_EMULATOR_HOME", self.stage.join("android-user"))
+            .env("OMP_THREAD_LIMIT", "1")
+            .stdin(Stdio::null());
+        cmd
+    }
+
+    fn tool(&self, exe: impl AsRef<Path>) -> Command {
+        let mut cmd = self.command("/usr/bin/timeout");
+        cmd.args(["--kill-after=5", "120"]).arg(exe.as_ref());
+        cmd
+    }
+
+    fn evidence(&self, file: &str) -> PathBuf {
+        self.stage.join("evidence").join(file)
+    }
+
+    fn record(&self, line: &str) -> Result<()> {
+        eprintln!("{line}");
+        writeln!(
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.evidence("steps.txt"))?,
+            "{line}"
+        )?;
+        Ok(())
+    }
+
+    fn verify(&self, apk: &Apk<'_>, path: &Path) -> Result<()> {
+        check_digest(path, apk)?;
+        let tools = self.sdk.join("build-tools/37.0.0");
+        let certs = output(
+            self.tool(tools.join("apksigner"))
+                .args(["verify", "--verbose", "--print-certs"])
+                .arg(path),
+        )?;
+        let badging = output(
+            self.tool(tools.join("aapt2"))
+                .args(["dump", "badging"])
+                .arg(path),
+        )?;
+        check_identity(apk, &badging, &certs)?;
+        self.record(&format!(
+            "{PACKAGE} {} code={} sha256={} signer={SIGNER} x86_64 offline",
+            apk.version, apk.code, apk.sha
+        ))
+    }
+
+    fn download(&self, apk: &Apk<'_>, path: &Path) -> Result<()> {
+        let version = apk.version;
+        let url = format!(
+            "https://github.com/{REPO}/releases/download/android-v{version}/mcbtodo-android-{version}.apk"
+        );
+        let file = fs::File::create_new(path)?;
+        // The inherited umask on a hosted runner need not be private.
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        let status = self
+            .tool("/usr/bin/curl")
+            .args([
+                "--disable",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--retry",
+                "3",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-filesize",
+                "536870912",
+                &url,
+            ])
+            .stdout(file)
+            .status()?;
+        ensure!(status.success(), "download failed for {version}");
+        self.verify(apk, path)
+    }
+
+    fn adb(&self) -> Command {
+        self.tool(self.sdk.join("platform-tools/adb"))
+    }
+
+    fn start(&self) -> Result<Phone<'_>> {
+        for port in [5037, 5554, 5555] {
+            TcpListener::bind(("127.0.0.1", port))
+                .with_context(|| format!("refusing a busy runner port {port}"))?;
+        }
+        let avd = self.stage.join("avd").join(format!("{}.avd", self.name));
+        let answer = self.stage.join("answer");
+        fs::write(&answer, "no\n")?;
+        output(
+            self.tool(self.sdk.join("cmdline-tools/latest/bin/avdmanager"))
+                .args([
+                    "create",
+                    "avd",
+                    "--name",
+                    &self.name,
+                    "--package",
+                    IMAGE,
+                    "--device",
+                    "pixel_6",
+                    "--path",
+                ])
+                .arg(&avd)
+                .stdin(fs::File::open(answer)?),
+        )?;
+        ensure!(
+            avd.canonicalize()? == avd && avd.join("config.ini").is_file(),
+            "invalid new AVD"
+        );
+        // Some SDK versions register AVDs under ANDROID_USER_HOME despite ANDROID_AVD_HOME.
+        let ini = avd.with_extension("ini");
+        if !ini.is_file() {
+            fs::write(
+                &ini,
+                format!(
+                    "avd.ini.encoding=UTF-8\npath={}\ntarget=android-35\n",
+                    avd.display()
+                ),
+            )?;
+        }
+        ensure!(
+            fs::read_to_string(ini)?
+                .lines()
+                .any(|s| s == format!("path={}", avd.display())),
+            "wrong AVD registration"
+        );
+        output(self.adb().arg("start-server"))?;
+        ensure!(
+            devices(&output(self.adb().arg("devices"))?)?.is_empty(),
+            "runner already has devices"
+        );
+        let log = fs::File::create_new(self.stage.join("emulator.log"))?;
+        let emulator = self
+            .command(self.sdk.join("emulator/emulator"))
+            .args([
+                "-avd",
+                &self.name,
+                "-port",
+                "5554",
+                "-no-snapshot",
+                "-no-window",
+                "-no-audio",
+                "-no-boot-anim",
+                "-gpu",
+                "swiftshader",
+                "-no-metrics",
+                "-accel",
+                "on",
+                "-camera-back",
+                "none",
+                "-camera-front",
+                "none",
+                "-prop",
+                &format!("qemu.mcbtodo={}", self.name),
+            ])
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()?;
+        let mut phone = Phone {
+            job: self,
+            emulator,
+            transport: String::new(),
+            dumps: 0,
+        };
+        phone.attach()?;
+        Ok(phone)
+    }
+}
+
+fn bytes(cmd: &mut Command) -> Result<Vec<u8>> {
+    let out = cmd.output().with_context(|| format!("starting {cmd:?}"))?;
+    ensure!(
+        out.status.success(),
+        "{cmd:?} exited with {}: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(out.stdout)
+}
+
+fn output(cmd: &mut Command) -> Result<String> {
+    Ok(String::from_utf8(bytes(cmd)?)?.trim().to_owned())
+}
+
+fn devices(list: &str) -> Result<Vec<&str>> {
+    let mut lines = list.lines();
+    ensure!(
+        lines.next() == Some("List of devices attached"),
+        "unexpected adb device report"
+    );
+    Ok(lines.filter(|line| !line.trim().is_empty()).collect())
+}
+
+fn transport(list: &str) -> Result<&str> {
+    let rows = devices(list)?;
+    let [row] = rows.as_slice() else {
+        bail!("expected exactly one new emulator")
+    };
+    let mut fields = row.split_ascii_whitespace();
+    ensure!(
+        fields.next() == Some(SERIAL) && fields.next() == Some("device"),
+        "unexpected adb device"
+    );
+    fields
+        .find_map(|field| field.strip_prefix("transport_id:"))
+        .filter(|id| decimal(id))
+        .context("no adb transport ID")
+}
+
+fn retry<T>(seconds: u64, mut check: impl FnMut() -> Result<T>) -> Result<T> {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        match check() {
+            Err(_) if Instant::now() < until => thread::sleep(Duration::from_millis(750)),
+            result => return result,
+        }
+    }
+}
+
+struct Phone<'a> {
+    job: &'a Job,
+    emulator: Child,
+    transport: String,
+    dumps: usize,
+}
+
+impl Drop for Phone<'_> {
+    fn drop(&mut self) {
+        // Only terminate the emulator process we spawned. Never target a device by port for cleanup.
+        let _ = self.emulator.kill();
+        let _ = self.emulator.wait();
+    }
+}
+
+fn check_phone(props: &str, name: &str) -> Result<()> {
+    let has = |key: &str, value: &str| {
+        let expected = format!("[{key}]: [{value}]");
+        props.lines().any(|line| line == expected)
+    };
+    ensure!(
+        has("ro.kernel.qemu", "1")
+            && has("ro.product.cpu.abi", "x86_64")
+            && has("ro.build.version.sdk", "35")
+            && has("sys.boot_completed", "1"),
+        "expected a booted x86_64 API 35 emulator"
+    );
+    ensure!(
+        [
+            "ro.boot.qemu.avd_name",
+            "ro.kernel.qemu.avd_name",
+            "qemu.avd_name",
+            "qemu.mcbtodo"
+        ]
+        .iter()
+        .any(|key| has(key, name)),
+        "emulator belongs to another job"
+    );
+    Ok(())
+}
+
+impl Phone<'_> {
+    fn attach(&mut self) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(300);
+        loop {
+            ensure!(
+                self.emulator.try_wait()?.is_none(),
+                "emulator exited during boot"
+            );
+            ensure!(
+                Instant::now() < deadline,
+                "timed out booting dedicated emulator"
+            );
+            let list = output(self.job.adb().args(["devices", "-l"]))?;
+            let rows = devices(&list)?;
+            ensure!(
+                rows.len() < 2
+                    && rows
+                        .iter()
+                        .all(|s| s.split_ascii_whitespace().next() == Some(SERIAL)),
+                "unexpected device during boot"
+            );
+            if let Ok(id) = transport(&list) {
+                self.transport = id.to_owned();
+                if let Ok(props) = self.shell(&["getprop"])
+                    && props.lines().any(|s| s == "[sys.boot_completed]: [1]")
+                {
+                    check_phone(&props, &self.job.name)?;
+                    return self.job.record(&format!(
+                        "{SERIAL} {} x86_64 API 35 booted, transport {id}",
+                        self.job.name
+                    ));
+                }
+            }
+            thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    // A disconnected transport cannot silently redirect a write to a new emulator on the same port.
+    fn adb(&self) -> Command {
+        let mut cmd = self.job.adb();
+        cmd.args(["-t", &self.transport]);
+        cmd
+    }
+
+    fn shell(&self, args: &[&str]) -> Result<String> {
+        output(self.adb().arg("shell").args(args))
+    }
+
+    fn guard(&self) -> Result<()> {
+        let list = output(self.job.adb().args(["devices", "-l"]))?;
+        ensure!(transport(&list)? == self.transport, "adb transport changed");
+        check_phone(&self.shell(&["getprop"])?, &self.job.name)
+    }
+
+    fn offline(&self) -> Result<()> {
+        self.guard()?;
+        ensure!(
+            self.shell(&["settings", "get", "global", "airplane_mode_on"])? == "1",
+            "airplane mode required"
+        );
+        Ok(())
+    }
+
+    fn configure(&self) -> Result<()> {
+        self.guard()?;
+        ensure!(
+            self.shell(&["pm", "list", "packages", PACKAGE])?.is_empty(),
+            "AVD already contains mcbtodo"
+        );
+        self.shell(&["svc", "power", "stayon", "true"])?;
+        self.shell(&["input", "keyevent", "KEYCODE_MENU"])?;
+        self.shell(&["wm", "size", "720x1348"])?;
+        self.shell(&["wm", "density", "290"])?;
+        for key in [
+            "window_animation_scale",
+            "transition_animation_scale",
+            "animator_duration_scale",
+        ] {
+            self.shell(&["settings", "put", "global", key, "0"])?;
+        }
+        self.shell(&[
+            "settings",
+            "put",
+            "secure",
+            "show_ime_with_hard_keyboard",
+            "1",
+        ])?;
+        self.shell(&["cmd", "connectivity", "airplane-mode", "enable"])?;
+        self.shell(&["svc", "wifi", "disable"])?;
+        self.shell(&["svc", "data", "disable"])?;
+        self.offline()?;
+        self.job
+            .record("Empty AVD, airplane mode, Wi-Fi and data disabled, 720x1348 density 290")
+    }
+
+    fn install(&self, apk: &Apk<'_>, path: &Path) -> Result<()> {
+        self.offline()?;
+        check_digest(path, apk)?;
+        let mut cmd = self.adb();
+        cmd.args(["install", "--no-incremental"]);
+        if apk.code == 5 {
+            cmd.arg("-r");
+        }
+        let report = output(cmd.arg(path))?;
+        ensure!(
+            report.lines().any(|s| s == "Success"),
+            "install failed: {report}"
+        );
+        let info = self.shell(&["dumpsys", "package", PACKAGE])?;
+        for field in [
+            format!("versionCode={}", apk.code),
+            format!("versionName={}", apk.version),
+        ] {
+            ensure!(
+                info.split_ascii_whitespace().any(|s| s == field),
+                "installed APK missing {field}"
+            );
+        }
+        self.job
+            .record(&format!("Installed {} (code {})", apk.version, apk.code))
+    }
+
+    fn cold_launch(&self, activity: &str) -> Result<()> {
+        self.offline()?;
+        self.shell(&["am", "force-stop", PACKAGE])?;
+        let log = self.shell(&["am", "start", "-W", "-n", &format!("{PACKAGE}/{activity}")])?;
+        ensure!(
+            log.lines().any(|s| s == "Status: ok") && log.lines().any(|s| s == "LaunchState: COLD"),
+            "expected cold launch: {log}"
+        );
+        self.job.record(&log)
+    }
+
+    fn foreground(&self, activity: &str) -> Result<()> {
+        let log = self.shell(&["dumpsys", "activity", "activities"])?;
+        let target = format!("{PACKAGE}/{activity}");
+        ensure!(
+            log.lines().any(|s| {
+                let line = s.trim();
+                (line.starts_with("topResumedActivity=")
+                    || line.starts_with("mResumedActivity:")
+                    || line.starts_with("ResumedActivity:"))
+                    && line.split_whitespace().any(|s| s == target)
+            }),
+            "{activity} is not resumed"
+        );
+        Ok(())
+    }
+
+    fn tap(&self, (x, y): (usize, usize)) -> Result<()> {
+        ensure!(x < WIDTH && y < HEIGHT, "tap outside display");
+        self.shell(&["input", "tap", &x.to_string(), &y.to_string()])?;
+        Ok(())
+    }
+
+    fn hierarchy(&mut self) -> Result<String> {
+        // A failed accessibility dump must never reuse coordinates from an earlier screen.
+        self.dumps += 1;
+        let xml = format!("/data/local/tmp/mcbtodo-{}.xml", self.dumps);
+        self.shell(&["uiautomator", "dump", &xml])?;
+        output(self.adb().args(["exec-out", "cat", &xml]))
+    }
+
+    fn screenshot(&self, activity: &str, name: &str) -> Result<PathBuf> {
+        ensure!(
+            matches!(activity, ".MainActivity" | GPUI),
+            "unexpected screenshot activity"
+        );
+        self.foreground(activity)?;
+        let png = bytes(self.adb().args(["exec-out", "screencap", "-p"]))?;
+        ensure!(
+            png.starts_with(b"\x89PNG\r\n\x1a\n")
+                && png.get(16..20) == Some(&(WIDTH as u32).to_be_bytes())
+                && png.get(20..24) == Some(&(HEIGHT as u32).to_be_bytes()),
+            "unexpected screenshot geometry"
+        );
+        let path = self.job.evidence(&format!("{name}.png"));
+        fs::write(&path, png)?;
+        Ok(path)
+    }
+
+    fn create_legacy(&mut self, marker: &str) -> Result<()> {
+        self.cold_launch(".MainActivity")?;
+        let point = retry(35, || {
+            self.foreground(".MainActivity")?;
+            let xml = self.hierarchy()?;
+            let field = node(
+                &xml,
+                &format!("{PACKAGE}:id/title"),
+                "android.widget.EditText",
+            )?;
+            clickable(field)
+        })?;
+        self.tap(point)?;
+        self.shell(&["input", "text", marker])?;
+        self.shell(&["input", "keyevent", "KEYCODE_ENTER"])?;
+        retry(30, || {
+            let xml = self.hierarchy()?;
+            let row = node(
+                &xml,
+                &format!("{PACKAGE}:id/item_title"),
+                "android.widget.TextView",
+            )?;
+            ensure!(attr(row, "text") == Some(marker), "legacy item missing");
+            Ok(())
+        })?;
+        self.screenshot(".MainActivity", "old-created")?;
+        self.job.record(&format!(
+            "Created via legacy EditText and Enter, verified item_title={marker}"
+        ))
+    }
+
+    fn confirm(&mut self) -> Result<()> {
+        self.cold_launch(UPGRADE)?;
+        // The secure review is never photographed. Only the validated copy summary is retained.
+        let (point, summary) = retry(45, || {
+            self.foreground(UPGRADE)?;
+            review(&self.hierarchy()?)
+        })?;
+        self.job.record(&format!(
+            "核对旧版工作区\n{summary}\n确认使用副本 {point:?}"
+        ))?;
+        self.offline()?;
+        self.foreground(UPGRADE)?;
+        self.tap(point)?;
+        retry(60, || self.foreground(GPUI))
+    }
+
+    fn button(&self, kind: Button) -> Result<(usize, usize)> {
+        self.foreground(GPUI)?;
+        let raw = bytes(self.adb().args(["exec-out", "screencap"]))?;
+        locate_button(&raw, kind)
+    }
+
+    fn read_screen(&self, name: &str, check: impl Fn(&str) -> Result<()>) -> Result<()> {
+        retry(30, || {
+            let path = self.screenshot(GPUI, name)?;
+            // Try sparse text first, then a uniform block for tightly packed list rows.
+            for mode in ["11", "6"] {
+                let tsv = output(
+                    self.job
+                        .tool("/usr/bin/tesseract")
+                        .arg(&path)
+                        .args(["stdout", "--psm", mode, "-l", "eng", "tsv"]),
+                )?;
+                let result = check(&tsv);
+                if result.is_ok() || mode == "6" {
+                    fs::write(self.job.evidence(&format!("{name}.tsv")), &tsv)?;
+                    return result;
+                }
+            }
+            unreachable!()
+        })
+        .with_context(|| format!("reading {name}"))
+    }
+
+    fn work_list(&self, name: &str, marker: &str, both: bool) -> Result<()> {
+        self.offline()?;
+        let (_, toolbar) = retry(55, || self.button(Button::Add)).inspect_err(|_| {
+            let _ = self.screenshot(GPUI, "missing-toolbar");
+        })?;
+        self.tap((540, toolbar))?;
+        self.read_screen(name, |tsv| check_list(tsv, marker, both))?;
+        self.job.record(&format!(
+            "{name}.png verified {marker}{}",
+            if both {
+                " and GPUI-Offline-After in distinct rows"
+            } else {
+                ""
+            }
+        ))
+    }
+
+    fn add_offline(&self) -> Result<()> {
+        self.offline()?;
+        self.tap(self.button(Button::Add)?)?;
+        retry(25, || self.button(Button::Create)).inspect_err(|_| {
+            let _ = self.screenshot(GPUI, "missing-form");
+        })?;
+        self.screenshot(GPUI, "new-form")?;
+        // The form focuses the title automatically. Wait for the IME and re-locate the
+        // button after text entry because adjustResize moves the sheet above the IME.
+        thread::sleep(Duration::from_secs(1));
+        self.shell(&["input", "text", NEW_ITEM])?;
+        self.read_screen("new-filled", |tsv| {
+            ensure!(
+                title_rows(tsv, NEW_ITEM, 50..145, 210..730).len() == 1,
+                "new title missing from form"
+            );
+            Ok(())
+        })?;
+        self.tap(retry(12, || self.button(Button::Create))?)?;
+        self.read_screen("created-detail", |tsv| {
+            ensure!(
+                title_rows(tsv, NEW_ITEM, 15..76, 170..460).len() == 1,
+                "new detail title missing"
+            );
+            Ok(())
+        })?;
+        self.job.record(&format!(
+            "Offline form submission verified in details: {NEW_ITEM}"
+        ))
+    }
+}
+
+pub(crate) fn run(args: Args) -> Result<()> {
+    let old = legacy(&args.old)?;
+    let update = Apk {
+        version: "0.12.0",
+        code: 5,
+        sha: &args.sha256,
+    };
+    let job = Job::create(&args)?;
+    let candidate = job.stage.join("candidate.apk");
+    let historical = job.stage.join("old.apk");
+    let marker = format!("Meros-{}-Offline", old.version.replace('.', ""));
+    job.record(&format!("Repository {REPO}, asset {}", args.asset_id))?;
+    job.verify(&update, &candidate)?;
+    job.download(&old, &historical)?;
+    let mut phone = job.start()?;
+    phone.configure()?;
+    phone.install(&old, &historical)?;
+    phone.create_legacy(&marker)?;
+    phone.install(&update, &candidate)?;
+    phone.confirm()?;
+    phone.work_list("migrated", &marker, false)?;
+    phone.add_offline()?;
+    for name in ["cold-1", "cold-2"] {
+        phone.cold_launch(UPGRADE)?;
+        phone.work_list(name, &marker, true)?;
+    }
+    phone.offline()?;
+    job.record("PASS: both offline items present after two cold launches")
+}
+
+// uiautomator emits one double-quoted attribute per key and escapes XML punctuation.
+fn attr<'a>(item: &'a str, key: &str) -> Option<&'a str> {
+    item.split_once(&format!(" {key}=\""))?
+        .1
+        .split_once('"')
+        .map(|p| p.0)
+}
+
+fn node<'a>(xml: &'a str, id: &str, class: &str) -> Result<&'a str> {
+    let mut nodes = xml
+        .split("<node ")
+        .skip(1)
+        .filter_map(|s| s.split_once('>').map(|p| p.0))
+        .filter(|item| attr(item, "resource-id") == Some(id));
+    let item = nodes.next().with_context(|| format!("missing {id}"))?;
+    ensure!(
+        nodes.next().is_none()
+            && attr(item, "package") == Some(PACKAGE)
+            && attr(item, "class") == Some(class)
+            && attr(item, "enabled") == Some("true"),
+        "unexpected node {id}"
+    );
+    Ok(item)
+}
+
+fn clickable(item: &str) -> Result<(usize, usize)> {
+    ensure!(
+        attr(item, "clickable") == Some("true"),
+        "node is not clickable"
+    );
+    let (start, end) = attr(item, "bounds")
+        .and_then(|s| s.strip_prefix('[')?.strip_suffix(']')?.split_once("]["))
+        .context("invalid node bounds")?;
+    let point = |s: &str| -> Result<(usize, usize)> {
+        let (x, y) = s.split_once(',').context("invalid point")?;
+        Ok((x.parse()?, y.parse()?))
+    };
+    let ((x1, y1), (x2, y2)) = (point(start)?, point(end)?);
+    ensure!(
+        x1 < x2 && y1 < y2 && x2 <= WIDTH && y2 <= HEIGHT,
+        "inaccessible control"
+    );
+    Ok(((x1 + x2) / 2, (y1 + y2) / 2))
+}
+
+fn uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, ch)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                ch == b'-'
+            } else {
+                ch.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn review(xml: &str) -> Result<((usize, usize), String)> {
+    let title = node(xml, "android:id/alertTitle", "android.widget.TextView")?;
+    let message = node(xml, "android:id/message", "android.widget.TextView")?;
+    let accept = node(xml, "android:id/button1", "android.widget.Button")?;
+    ensure!(
+        attr(title, "text") == Some("核对旧版工作区")
+            && attr(accept, "text") == Some("确认使用副本"),
+        "unexpected upgrade dialog"
+    );
+    let text = attr(message, "text")
+        .context("missing review text")?
+        .replace("&#10;", "\n");
+    let lines: Vec<_> = text.lines().filter(|s| !s.is_empty()).collect();
+    let [
+        "本机旧版",
+        workspace,
+        from,
+        to,
+        "共 1 项工作。",
+        "没有待核对请求。",
+        "请核对以上内容。确认后启用副本，原库保留。",
+    ] = lines.as_slice()
+    else {
+        bail!("review must show one old item, no pending requests, and a retained original");
+    };
+    let workspace = workspace
+        .strip_prefix("工作区 ")
+        .context("missing workspace")?;
+    let from = from
+        .strip_prefix("原世代 ")
+        .and_then(|s| s.strip_suffix(" · 版本 1"))
+        .context("unexpected source generation")?;
+    let to = to
+        .strip_prefix("新世代 ")
+        .context("missing new generation")?;
+    ensure!(
+        uuid(workspace) && uuid(from) && uuid(to) && !from.eq_ignore_ascii_case(to),
+        "invalid generation change"
+    );
+    Ok((clickable(accept)?, text))
+}
+
+#[derive(Clone, Copy)]
+enum Button {
+    Add,
+    Create,
+}
+
+// GPUI draws a single surface without accessible child views. Search only the two
+// known control regions. Reject ambiguous bands and thin borders instead of blind taps.
+fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
+    const SIZE: usize = WIDTH * HEIGHT * 4;
+    let header = raw
+        .len()
+        .checked_sub(SIZE)
+        .context("short RGBA screenshot")?;
+    ensure!(matches!(header, 12 | 16), "unsupported screencap header");
+    let field = |offset| u32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap());
+    ensure!(
+        field(0) == WIDTH as u32 && field(4) == HEIGHT as u32 && matches!(field(8), 1 | 2),
+        "unexpected screencap format"
+    );
+    let (xs, ys, minimum) = match kind {
+        Button::Add => (620..690, 90..255, 30),
+        Button::Create => (513..656, 380..920, 65),
+    };
+    let mut band = None;
+    let mut start = None;
+    for y in ys.clone().chain([ys.end]) {
+        let blue = y < ys.end
+            && xs
+                .clone()
+                .filter(|x| {
+                    let i = header + (y * WIDTH + x) * 4;
+                    let (r, g, b) = (raw[i], raw[i + 1], raw[i + 2]);
+                    r < 150 && b > 140 && b.saturating_sub(r.max(g)) > 65
+                })
+                .count()
+                >= minimum;
+        if blue {
+            start.get_or_insert(y);
+        } else if let Some(top) = start.take()
+            && (44..=78).contains(&(y - top))
+        {
+            ensure!(band.is_none(), "ambiguous button position");
+            band = Some((top + y) / 2);
+        }
+    }
+    Ok((
+        (xs.start + xs.end) / 2,
+        band.context("GPUI button not visible")?,
+    ))
+}
+
+fn title_rows(
+    tsv: &str,
+    title: &str,
+    xs: std::ops::Range<usize>,
+    ys: std::ops::Range<usize>,
+) -> Vec<usize> {
+    let normalize = |s: &str| {
+        s.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase()
+    };
+    let expected = normalize(title);
+    tsv.lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(12, '\t');
+            if fields.next()? != "5" {
+                return None;
+            }
+            let x = fields.nth(5)?.parse().ok()?;
+            let y = fields.next()?.parse().ok()?;
+            let word = fields.nth(3)?;
+            (xs.contains(&x) && ys.contains(&y) && normalize(word) == expected).then_some(y)
+        })
+        .collect()
+}
+
+fn check_list(tsv: &str, marker: &str, both: bool) -> Result<()> {
+    let rows = |text| title_rows(tsv, text, 170..275, 165..460);
+    let old = rows(marker);
+    let new = rows(NEW_ITEM);
+    ensure!(
+        old.len() == 1,
+        "expected exactly one migrated row for {marker}"
+    );
+    if both {
+        ensure!(
+            new.len() == 1 && new[0].abs_diff(old[0]) >= 40,
+            "expected a distinct new row"
+        );
+    } else {
+        ensure!(new.is_empty(), "new item already present before creation");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn only_dedicated_manual_job_accepts_the_downloaded_asset() -> Result<()> {
+        let mut args = Args {
+            old: "0.2.0".into(),
+            asset_id: "2381".into(),
+            sha256: "aF".repeat(32),
+        };
+        let mut vars = std::collections::HashMap::from([
+            ("GITHUB_ACTIONS", "true".into()),
+            ("RUNNER_ENVIRONMENT", "github-hosted".into()),
+            ("RUNNER_OS", "Linux".into()),
+            ("RUNNER_ARCH", "X64".into()),
+            ("GITHUB_EVENT_NAME", "workflow_dispatch".into()),
+            ("GITHUB_REPOSITORY", REPO.into()),
+            ("RUNNER_TEMP", "/home/runner/work/_temp".into()),
+            (
+                "GITHUB_WORKFLOW_REF",
+                format!("{REPO}/.github/workflows/android-device.yml@refs/heads/main"),
+            ),
+            ("ASSET_ID", args.asset_id.clone()),
+            ("EXPECTED_SHA256", args.sha256.clone()),
+            ("OLD_VERSION", args.old.clone()),
+        ]);
+        validate_job(|key| vars.get(key).cloned(), &args)?;
+        for key in vars.keys() {
+            assert!(
+                validate_job(
+                    |k| (k != *key).then(|| vars.get(k).cloned()).flatten(),
+                    &args
+                )
+                .is_err()
+            );
+        }
+        for (key, value) in [
+            ("GITHUB_REPOSITORY", "fork/mcbtodo"),
+            ("RUNNER_ENVIRONMENT", "self-hosted"),
+            ("RUNNER_TEMP", "/tmp"),
+            ("GITHUB_EVENT_NAME", "push"),
+            ("RELEASE_TOKEN", "unexpected"),
+            (
+                "GITHUB_WORKFLOW_REF",
+                "MCB-SMART-BOY/mcbtodo/.github/workflows/other.yml@refs/heads/main",
+            ),
+        ] {
+            let mut changed = vars.clone();
+            changed.insert(key, value.into());
+            assert!(validate_job(|k| changed.get(k).cloned(), &args).is_err());
+        }
+        args.asset_id = "10/other".into();
+        vars.insert("ASSET_ID", args.asset_id.clone());
+        assert!(validate_job(|key| vars.get(key).cloned(), &args).is_err());
+        args.asset_id = "1".into();
+        vars.insert("ASSET_ID", args.asset_id.clone());
+        for value in [
+            "a".repeat(63),
+            "z".repeat(64),
+            format!("{}\n", "f".repeat(64)),
+        ] {
+            args.sha256 = value.clone();
+            vars.insert("EXPECTED_SHA256", value);
+            assert!(validate_job(|key| vars.get(key).cloned(), &args).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn require_one_private_regular_file_with_exact_digest() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().canonicalize()?.join("staged");
+        fs::write(&path, "synthetic")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let sha = crate::engineering::digest(&path)?;
+        let apk = Apk {
+            version: "test",
+            code: 5,
+            sha: &sha,
+        };
+        check_digest(&path, &apk)?;
+        let link = path.with_extension("link");
+        symlink(&path, &link)?;
+        assert!(check_digest(&link, &apk).is_err());
+        fs::write(&path, "different")?;
+        assert!(check_digest(&path, &apk).is_err());
+        fs::write(&path, "synthetic")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+        assert!(check_digest(&path, &apk).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        fs::hard_link(&path, path.with_extension("hard"))?;
+        assert!(check_digest(&path, &apk).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pins_the_historical_apks_and_production_identity() -> Result<()> {
+        let cert = format!(
+            "Verified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: 1\nV3.0 Signer: certificate SHA-256 digest: {SIGNER}"
+        );
+        assert!(legacy("0.3.0").is_err());
+        for (version, code) in [("0.1.0", 1), ("0.2.0", 2), ("0.2.1", 3)] {
+            let old = legacy(version)?;
+            assert_eq!(old.code, code);
+            assert_eq!(hex::decode(old.sha)?.len(), 32);
+            check_identity(
+                &old,
+                &format!(
+                    "package: name='{PACKAGE}' versionCode='{code}' versionName='{version}'\nlaunchable-activity: name='{PACKAGE}.MainActivity'\nnative-code: 'arm64-v8a' 'x86_64'"
+                ),
+                &cert,
+            )?;
+        }
+        let apk = Apk {
+            version: "0.12.0",
+            code: 5,
+            sha: "",
+        };
+        let info = format!(
+            "package: name='{PACKAGE}' versionCode='5' versionName='0.12.0'\nlaunchable-activity: name='{UPGRADE}'\nnative-code: 'arm64-v8a' 'x86_64'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'"
+        );
+        check_identity(&apk, &info, &cert)?;
+        for wrong in [
+            cert.replace(SIGNER, "other"),
+            cert.replace("signers: 1", "signers: 2"),
+            cert.replace("true", "false"),
+            format!("{cert}\nSigner #2 certificate SHA-256 digest: other"),
+        ] {
+            assert!(check_identity(&apk, &info, &wrong).is_err());
+        }
+        for wrong in [
+            info.replace(PACKAGE, "preview"),
+            info.replace(UPGRADE, GPUI),
+            info.replace("'5'", "'4'"),
+            info.replace("0.12.0", "0.2.1"),
+            info.replace("x86_64", "x86"),
+            info.replace("POST_NOTIFICATIONS", "INTERNET"),
+            format!("{info}\napplication-debuggable"),
+        ] {
+            assert!(check_identity(&apk, &wrong, &cert).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refuse_existing_extra_physical_or_replaced_devices() -> Result<()> {
+        let serial = "List of devices attached\nemulator-5554 device product:sdk transport_id:2\n";
+        assert_eq!(transport(serial)?, "2");
+        for list in [
+            serial.replace("5554", "5556"),
+            serial.replace("emulator-5554", "usb"),
+            serial.replace(" device ", " offline "),
+            format!("{serial}extra device transport_id:8\n"),
+            serial.replace("transport_id:2", ""),
+        ] {
+            assert!(transport(&list).is_err());
+        }
+        let props = "[ro.kernel.qemu]: [1]\n[ro.product.cpu.abi]: [x86_64]\n[ro.build.version.sdk]: [35]\n[sys.boot_completed]: [1]\n[qemu.mcbtodo]: [unique_job]";
+        check_phone(props, "unique_job")?;
+        check_phone(
+            &props.replace("qemu.mcbtodo", "ro.boot.qemu.avd_name"),
+            "unique_job",
+        )?;
+        for piece in [
+            "ro.kernel.qemu",
+            "x86_64",
+            "35",
+            "sys.boot_completed",
+            "unique_job",
+        ] {
+            assert!(check_phone(&props.replace(piece, "other"), "unique_job").is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn accept_only_the_single_item_copy_review() -> Result<()> {
+        let xml = format!(
+            r#"<hierarchy>
+<node index="0" resource-id="android:id/alertTitle" text="核对旧版工作区" class="android.widget.TextView" package="{PACKAGE}" enabled="true"/>
+<node index="1" resource-id="android:id/message" text="本机旧版&#10;工作区 11111111-1111-4111-8111-111111111111&#10;原世代 22222222-2222-4222-8222-222222222222 · 版本 1&#10;新世代 33333333-3333-4333-8333-333333333333&#10;共 1 项工作。&#10;&#10;没有待核对请求。&#10;&#10;请核对以上内容。确认后启用副本，原库保留。" class="android.widget.TextView" package="{PACKAGE}" enabled="true"/>
+<node index="2" resource-id="android:id/button1" text="确认使用副本" class="android.widget.Button" package="{PACKAGE}" enabled="true" clickable="true" bounds="[458,928][650,1026]"/>
+</hierarchy>"#
+        );
+        assert_eq!(review(&xml)?.0, (554, 977));
+        for (before, after) in [
+            ("共 1", "共 2"),
+            ("没有待核对", "存在待核对"),
+            ("原库保留", "删除原库"),
+            (
+                "33333333-3333-4333-8333-333333333333",
+                "22222222-2222-4222-8222-222222222222",
+            ),
+            ("版本 1", "版本 2"),
+            ("650,1026", "750,1026"),
+            ("确认使用副本", "稍后核对"),
+            (PACKAGE, "other"),
+            ("true", "false"),
+        ] {
+            assert!(review(&xml.replace(before, after)).is_err());
+        }
+        assert!(review(&xml.repeat(2)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn locate_only_unambiguous_buttons_after_keyboard_resize() -> Result<()> {
+        let mut raw = vec![0_u8; 16 + WIDTH * HEIGHT * 4];
+        for (i, v) in [WIDTH as u32, HEIGHT as u32, 1].iter().enumerate() {
+            raw[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        assert!(locate_button(&raw, Button::Create).is_err());
+        for (xs, ys) in [
+            (625..683, 133..195),
+            (513..656, 381..383),
+            (513..656, 525..587),
+        ] {
+            for y in ys {
+                for x in xs.clone() {
+                    let i = 16 + (y * WIDTH + x) * 4;
+                    raw[i..i + 4].copy_from_slice(&[80, 91, 209, 255]);
+                }
+            }
+        }
+        assert_eq!(locate_button(&raw, Button::Add)?, (655, 164));
+        assert_eq!(locate_button(&raw, Button::Create)?, (584, 556));
+        raw.copy_within(
+            16 + 525 * WIDTH * 4..16 + 587 * WIDTH * 4,
+            16 + 784 * WIDTH * 4,
+        );
+        assert!(locate_button(&raw, Button::Create).is_err());
+        assert!(locate_button(&raw[..16], Button::Create).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn keyboard_and_details_cannot_satisfy_list_assertions() -> Result<()> {
+        let marker = "Meros-021-Offline";
+        let new = "5\t1\t10\t1\t1\t4\t222\t234\t181\t19\t85.61\tGPUI-Offline-After\n";
+        let old = "5\t1\t11\t1\t1\t4\t223\t310\t177\t18\t75.26\tMeros-021-Offline\n";
+        let both = format!("{new}{old}");
+        check_list(old, marker, false)?;
+        check_list(&both, marker, true)?;
+        assert!(check_list(&both, marker, false).is_err());
+        for wrong in [
+            new.to_owned(),
+            old.to_owned(),
+            both.replace("310", "234"),
+            both.replace("222", "35"),
+            both.replace("222", "86"),
+            both.replace("021", "020"),
+            format!("{both}{old}"),
+        ] {
+            assert!(check_list(&wrong, marker, true).is_err());
+        }
+        Ok(())
+    }
+}
