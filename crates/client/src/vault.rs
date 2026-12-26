@@ -240,7 +240,7 @@ impl Resource {
     pub fn can_ask(&self) -> bool {
         self.rights.allows(Intent::Agent)
     }
-    #[cfg(feature = "native-agent")]
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
     pub(crate) fn read_for_agent(&self) -> Result<String> {
         (self.reader)(Intent::Agent).map(|v| v.0)
     }
