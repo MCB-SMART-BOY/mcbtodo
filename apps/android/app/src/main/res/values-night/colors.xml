@@ -1,4 +1,7 @@
 <resources>
+    <color name="brand_background">#131B2C</color>
+    <color name="brand_prompt">#E6EEFF</color>
+    <color name="brand_check">#5DE5B6</color>
     <color name="paper">#0D1B22</color>
     <color name="surface">#182B34</color>
     <color name="ink">#F0F7F5</color>

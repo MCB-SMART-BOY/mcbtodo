@@ -1,7 +1,10 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/navy" />
+    <background android:drawable="@color/brand_background" />
+    <!-- Keep both layers inside the 66 dp safe circle on a 108 dp canvas. -->
     <foreground>
-        <inset android:drawable="@drawable/brand" android:inset="16%" />
+        <inset android:drawable="@drawable/brand" android:inset="23%" />
     </foreground>
-    <monochrome android:drawable="@drawable/brand_mono" />
+    <monochrome>
+        <inset android:drawable="@drawable/brand_mono" android:inset="23%" />
+    </monochrome>
 </adaptive-icon>

@@ -1,4 +1,10 @@
-# mcbtodo
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo-light.svg">
+    <img src="assets/brand/logo-light.svg" alt="mcbtodo" width="322">
+  </picture>
+</h1>
 
 在终端里安排一天，用 Markdown 记录说明。`mcbtodo today` 查看今天，`mcbtodo next` 找到现在能开始的工作，`mcbtodo why` 解释一件事卡在哪里。完成前置任务时，mcbtodo 会列出刚刚解锁的工作。
 

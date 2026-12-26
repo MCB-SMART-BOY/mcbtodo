@@ -1,7 +1,8 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeWidth="5" android:strokeLineCap="round"
-        android:strokeColor="#FFFFFF" android:pathData="M34,38h25M34,49h14M34,60h8"/>
-    <path android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:strokeColor="#FFFFFF" android:pathData="M51,62l8,8 17,-26"/>
+    android:width="108dp" android:height="108dp" android:viewportWidth="128" android:viewportHeight="128">
+    <group android:translateX="7" android:translateY="24.2869"
+        android:scaleX="0.9344" android:scaleY="0.9344">
+        <path android:fillColor="#FFFFFF" android:pathData="@string/brand_prompt_path"/>
+        <path android:fillColor="#FFFFFF" android:pathData="@string/brand_check_path"/>
+    </group>
 </vector>
