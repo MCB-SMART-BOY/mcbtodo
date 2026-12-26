@@ -32,6 +32,53 @@ fn device() -> Result<(tempfile::TempDir, WorkspacePaths)> {
     Ok((tmp, paths))
 }
 
+#[test]
+fn backup_uses_the_live_owner_and_restores_only_the_captured_work() -> Result<()> {
+    use mcbtodo_android_owner::handoff;
+    use serde_json::{Value, json};
+
+    let (_first, paths) = device()?;
+    let mut desk = open(&paths, paths.vault_root(), UTC)?;
+    let home = paths.home_dir();
+    let backup = || serde_json::from_str::<Value>(&handoff(home, r#"{"op":"backup"}"#));
+    desk.execute(DeskAction::Add("已入快照".into()))?;
+    let captured = desk.view.cursor.clone();
+    let journal = paths.state_dir().join("desktop-daily-other-window");
+    paths.write_state_file(&journal, b"unresolved\n")?;
+    assert_eq!(backup()?["ok"], false);
+    assert!(!home.join("workspace.out.tar").exists());
+    paths.write_state_file(&journal, b"")?;
+    let result = backup()?;
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["count"], 1);
+    desk.execute(DeskAction::Add("之后的新工作".into()))?;
+    assert_eq!(desk.view.rows.len(), 2);
+
+    let (_second, target) = device()?;
+    let files = target.home_dir();
+    fs::copy(
+        home.join("workspace.out.tar"),
+        files.join("workspace.in.tar"),
+    )?;
+    let review: Value = serde_json::from_str(&handoff(files, r#"{"op":"import","pending":null}"#))?;
+    assert_eq!(review["status"], "review");
+    assert_eq!(review["sha256"], result["sha256"]);
+    assert!(!target.vault_root().exists());
+    let confirm = json!({"op":"confirm", "pending":null, "token":review["token"]});
+    let ready: Value = serde_json::from_str(&handoff(files, &confirm.to_string()))?;
+    assert_eq!(ready["status"], "ready");
+    let restored = open(&target, target.vault_root(), UTC)?;
+    assert_eq!(restored.view.cursor.root, captured.root);
+    assert_ne!(restored.view.cursor.epoch, captured.epoch);
+    assert_eq!(restored.view.rows.len(), 1);
+    assert_eq!(restored.view.rows[0].item.title, "已入快照");
+    drop(desk);
+    fs::remove_file(home.join("workspace.out.tar"))?;
+    assert_eq!(backup()?["ok"], false);
+    assert!(!home.join("workspace.out.tar").exists());
+    Ok(())
+}
+
 // Submit execution records over the same SDK as a worker. The Agent is a
 // fixture label only. This exercises neither a model nor a child process.
 fn record_delivery(desk: &mut Desk, title: &str) -> Result<Id> {

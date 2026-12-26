@@ -123,8 +123,21 @@ fn attach(paths: &WorkspacePaths, root: &Path) -> Result<Attached> {
             if identity.0 != expected {
                 return Err(ProtocolError::Workspace("workspace root changed".into()));
             }
-            let mut resident = Resident::new(workspace, 64).map_err(err)?;
+            let resident = Resident::new(workspace, 64).map_err(err)?;
+            let owner = super::backup::live::register(root, resident).map_err(err)?;
             Ok((identity, move |caller, command| {
+                // A long snapshot must not trigger the SDK's request timeout
+                // and stop the owner. Reject before admitting any command.
+                let mut resident = match owner.try_lock() {
+                    Ok(resident) => resident,
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        return Some(Err((
+                            Some(FailureCode::Unavailable),
+                            "正在备份工作区，请稍后再试".into(),
+                        )));
+                    }
+                    Err(std::sync::TryLockError::Poisoned(_)) => return None,
+                };
                 let result = resident.handle_as(caller, command);
                 if resident.uncertain() {
                     return None;

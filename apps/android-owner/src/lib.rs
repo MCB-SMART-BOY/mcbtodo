@@ -5,6 +5,7 @@ use mcbtodo_platform::WorkspacePaths;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+mod backup;
 #[cfg(target_os = "android")]
 mod desk;
 #[cfg(target_os = "android")]
@@ -31,9 +32,9 @@ fn check_fresh(files: &Path) -> Result<()> {
     Ok(())
 }
 
-// Lab's SDK journal is device state, outside the portable workspace. Empty
+// The SDK journal is device state, outside the portable workspace. Empty
 // ledgers mean resolved. Never turn an unreadable ledger into an empty one.
-fn lab_export_ready(files: &Path) -> Result<()> {
+fn export_ready(files: &Path) -> Result<()> {
     ensure!(files.is_absolute() && files.is_dir() && !files.is_symlink());
     let paths = WorkspacePaths::from_home(files.to_owned());
     let state = paths.state_dir();
@@ -54,12 +55,17 @@ fn lab_export_ready(files: &Path) -> Result<()> {
 }
 
 /// The native preview and GPUI must use the same validator and publication
-/// point. The only additional input is the private SDK ledger of the Lab APK.
+/// point. The running Desktop owns its snapshot and checks the SDK ledger.
 pub fn handoff(files: &Path, request: &str) -> String {
     let Ok(value) = serde_json::from_str::<Value>(request) else {
         return json!({"ok":false, "error":"无法读取迁移请求。"}).to_string();
     };
-    if value["op"] == "export_lab" && lab_export_ready(files).is_err() {
+    if value == json!({"op":"backup"}) {
+        return backup::export(files).unwrap_or_else(|_| {
+            json!({"ok":false,"error":"未能备份本机工作区。请先核对待处理操作，确认工作区已打开且存储空间充足，再重试。"})
+        }).to_string();
+    }
+    if value["op"] == "export_lab" && export_ready(files).is_err() {
         return json!({"ok":false, "error":"Lab 有待核对的操作或状态目录无法读取。已停止迁出，请保留应用及数据。"}).to_string();
     }
     mcbtodo_mobile::handoff::dispatch(files, request)
@@ -106,7 +112,7 @@ mod tests {
         paths.prepare_state()?;
         let journal = paths.state_dir().join("desktop-daily-fixture");
         paths.write_state_file(&journal, b"")?;
-        lab_export_ready(home.path())?;
+        export_ready(home.path())?;
         paths.write_state_file(&journal, b"pending\n")?;
         let result: Value = serde_json::from_str(&handoff(home.path(), r#"{"op":"export_lab"}"#))?;
         assert_eq!(result["ok"], false);
@@ -114,7 +120,7 @@ mod tests {
         assert_eq!(fs::read(&journal)?, b"pending\n");
         fs::remove_file(&journal)?;
         fs::create_dir(&journal)?;
-        assert!(lab_export_ready(home.path()).is_err());
+        assert!(export_ready(home.path()).is_err());
         Ok(())
     }
 }
