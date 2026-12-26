@@ -146,6 +146,14 @@ fn verify_package(name: &str, metadata: &Value, badging: &str) -> Result<()> {
             "APK lacks {expected}"
         );
     }
+    if id.ends_with(".preview") {
+        ensure!(
+            badging
+                .lines()
+                .any(|line| line == "application-label:'mcbtodo 预览版迁出'"),
+            "unexpected migration app label"
+        );
+    }
     println!("Checked {id} {version} ({code})");
     Ok(())
 }
@@ -230,9 +238,11 @@ mod tests {
         let id = "io.github.mcbsmartboy.mcbtodo.preview";
         let metadata = serde_json::json!({"applicationId":id,
             "elements":[{"versionCode":5, "versionName":"0.3.0-migration.1","outputFile":file}]});
-        let manifest =
-            format!("package: name='{id}' versionCode='5' versionName='0.3.0-migration.1'");
+        let manifest = format!(
+            "package: name='{id}' versionCode='5' versionName='0.3.0-migration.1'\napplication-label:'mcbtodo 预览版迁出'"
+        );
         verify_package(file, &metadata, &manifest).unwrap();
+        assert!(verify_package(file, &metadata, &manifest.replace("预览版迁出", "P2")).is_err());
         assert!(verify_package(file, &metadata, &manifest.replace(".preview", "")).is_err());
         assert!(verify_package(file, &metadata, &manifest.replace("'5'", "'4'")).is_err());
         assert!(verify_package("app-release-unsigned.apk", &metadata, &manifest).is_err());
