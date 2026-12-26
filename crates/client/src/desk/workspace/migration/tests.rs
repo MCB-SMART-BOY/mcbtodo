@@ -72,6 +72,30 @@ fn plan_is_read_only_and_refuses_nested_output() -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn cold_copy_has_its_own_existing_lock_and_never_repairs_the_source() -> Result<()> {
+    use mcbtodo_platform::private_file::file_id;
+    let home = tempfile::tempdir()?;
+    let source = home.path().join("source");
+    super::super::tests::create_control(&source)?;
+    let control = source.join(".mcb");
+    let lock = control.join("owner.lock");
+    assert!(OwnerLock::acquire_existing(&control).is_err());
+    assert!(!lock.exists());
+    let owner = OwnerLock::acquire(&control)?;
+    let original = file_id(&lock)?;
+    let backup = home.path().join("copy");
+    copy::workspace(&source, &backup)?;
+    let other = backup.join(".mcb");
+    let independent = OwnerLock::acquire_existing(&other)?;
+    assert_ne!(file_id(&other.join("owner.lock"))?, original);
+    assert_eq!(file_id(&lock)?, original);
+    owner.check(&control)?;
+    independent.check(&other)?;
+    Ok(())
+}
+
 #[test]
 fn selected_upgrade_uses_fresh_reviewed_names_and_never_retargets_after_consent() -> Result<()> {
     use mcbtodo_platform::workspace::manifest::{CURRENT_CONTRACT, PERSONAL_SOURCE, manifest_for};

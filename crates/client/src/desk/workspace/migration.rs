@@ -156,21 +156,26 @@ impl Migration {
         let core = installed()?;
         paths.prepare_state()?;
         #[cfg(windows)]
-        let _data = mcbtodo_platform::private_file::private_directory(&paths.data_dir())?;
+        let _data = mcbtodo_platform::private_file::pin_local_directory(&paths.data_dir(), true)?;
         let _daemon = paths.lock_daemon_state()?;
         self.check(paths)?;
-        let mut builder = tempfile::Builder::new();
-        builder.prefix(".mcb-migration-");
         #[cfg(unix)]
-        builder.permissions(fs::Permissions::from_mode(0o700));
-        let staging = builder.tempdir_in(paths.data_dir())?;
+        let staging = tempfile::Builder::new()
+            .prefix(".mcb-migration-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(paths.data_dir())?;
+        #[cfg(windows)]
+        let staging = mcbtodo_platform::private_file::private_tempdir_in(
+            &paths.data_dir(),
+            ".mcb-migration-",
+        )?;
         #[cfg(windows)]
         let _staging = mcbtodo_platform::private_file::private_directory(staging.path())?;
         let old = staging.path().join("old");
         let new = staging.path().join("new");
         let owner = match &self.original {
             Source::Workspace(_, _) => {
-                let lock = OwnerLock::acquire(&self.source.join(".mcb"))?;
+                let lock = OwnerLock::acquire_existing(&self.source.join(".mcb"))?;
                 copy::workspace(&self.source, &old)?;
                 lock.check(&self.source.join(".mcb"))?;
                 ensure!(

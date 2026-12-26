@@ -270,6 +270,16 @@ session, cursor and home scope. The workbench does not enable tools, attach
 the focused task, or publish a plan for this operation. The encoded question
 and material together must fit within 64 KiB.
 
-The standalone consumer in `examples/sdk-daily` uses only the default SDK.
-Run `cargo xtask smoke sdk` from the source checkout to exercise it against
-an isolated service, including a deliberately lost write reply.
+## Development
+
+Use the latest stable Rust channel and the repository's Cargo workspace.
+The inherited `rust-version` declares the workspace compatibility floor.
+Run `cargo test --locked -p mcbtodo-client --all-features` from the repository
+root. On Linux, `cargo xtask smoke sdk` runs the standalone
+`examples/sdk-daily` consumer against an isolated service with only the default
+SDK features, including a deliberately lost write reply.
+
+With `MCB_RUNTIME_DIR` pointing to the matching local core, run
+`cargo test --locked -p mcbtodo-client --features host,interactive --test desktop_host -- --ignored --test-threads=1`
+to exercise owner windows, backup, reviewed restore and reopening on the native
+desktop platform. Use a test environment without an existing managed service.

@@ -2,9 +2,9 @@
 //! control directory. Drafts outside it may have ordinary user ACLs.
 use super::*;
 use mcbtodo_platform::private_file::{
-    create_private_dir, directory_id, file_id, handle_id, private_directory, read_regular_file,
+    create_private_dir, directory_handle_id, directory_id, file_id, handle_id, pin_local_directory,
+    private_directory, read_regular_file,
 };
-use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
 
 pub(super) fn workspace(from: &Path, to: &Path) -> Result<()> {
     let volume = directory_id(from)?.0;
@@ -12,30 +12,14 @@ pub(super) fn workspace(from: &Path, to: &Path) -> Result<()> {
         .context("无法创建旧库冷备份，请检查本地 NTFS 目录、空间、权限和文件类型")
 }
 
-fn pin_directory(path: &Path, private: bool) -> Result<File> {
-    if private {
-        return private_directory(path);
-    }
-    // Pin ordinary directories without granting delete sharing. The
-    // platform's directory_id checks disk type and rejects reparse points.
-    const LIST_DIRECTORY: u32 = 1;
-    const SHARE_READ_WRITE: u32 = 3;
-    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    let handle = OpenOptions::new()
-        .access_mode(LIST_DIRECTORY)
-        .share_mode(SHARE_READ_WRITE)
-        .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS)
-        .open(path)?;
-    ensure!(handle.metadata()?.is_dir(), "目录已变化");
-    Ok(handle)
-}
-
 fn copy_dir(from: &Path, to: &Path, volume: u64, private: bool, depth: usize) -> Result<()> {
     ensure!(depth <= 128, "工作区目录嵌套过深");
-    let source = pin_directory(from, private)?;
-    let id = directory_id(from)?;
-    ensure!(id.0 == volume, "不能跨卷复制工作区");
+    let source = pin_local_directory(from, private)?;
+    let id = directory_handle_id(&source)?;
+    ensure!(
+        id.0 == volume && id == directory_id(from)?,
+        "工作区目录已变化或跨卷"
+    );
     let stamp = source.metadata()?.modified()?;
     create_private_dir(to)?;
     let _dest = private_directory(to)?;
@@ -63,14 +47,16 @@ fn copy_dir(from: &Path, to: &Path, volume: u64, private: bool, depth: usize) ->
             let original = handle_id(&file)?;
             ensure!(original.0 == volume, "不能跨卷复制工作区");
             let before = file.metadata()?;
-            // The active owner's byte-range lock belongs to this process.
-            // The core acquires a fresh lock on the copy.
-            if private && depth == 1 && text.eq_ignore_ascii_case("owner.lock") {
-                ensure!(before.len() == 0, "工作区锁文件无效");
-                continue;
-            }
             let mut out = File::create_new(&output)?;
-            let copied = io::copy(&mut (&mut file).take(before.len()), &mut out)?;
+            // The core only opens existing locks on upgrade sources.
+            // Give the cold copy an independent empty file without reading
+            // the original owner's locked byte range.
+            let copied = if private && depth == 1 && text.eq_ignore_ascii_case("owner.lock") {
+                ensure!(before.len() == 0, "工作区锁文件无效");
+                0
+            } else {
+                io::copy(&mut (&mut file).take(before.len()), &mut out)?
+            };
             out.sync_all()?;
             let after = file.metadata()?;
             ensure!(
