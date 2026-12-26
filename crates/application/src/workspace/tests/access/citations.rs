@@ -339,3 +339,96 @@ fn a_moved_citation_is_replaced_atomically_and_replays_after_restart() -> Result
     assert!(state.prerequisites(C).any(|id| id == A));
     Ok(())
 }
+
+#[test]
+fn weekly_segments_survive_citation_revocation_and_cold_reopen() -> Result<()> {
+    let (dir, mut app) = setup(8)?;
+    let root = app.workspace.head().root;
+    let (reader, ticket) = user(&mut app, "reader")?;
+    grant(&mut app, reader, &[Right::Read])?;
+    let sharing = grant(&mut app, reader, &[Right::Read, Right::Citations])?;
+    let edge = Id::new_v4();
+    let source = binding();
+    let target = Id::new_v4();
+    let blocks = vec![
+        TimeBlock {
+            start: "2027-03-02T10:00:00Z".parse()?,
+            end: "2027-03-02T11:00:00Z".parse()?,
+        },
+        TimeBlock {
+            start: "2027-03-04T10:00:00Z".parse()?,
+            end: "2027-03-04T11:00:00Z".parse()?,
+        },
+    ];
+    let scheduled = submit(
+        &mut app,
+        vec![Action::Segments {
+            id: A,
+            blocks: blocks.clone(),
+        }],
+    )?;
+    let cite = manage(
+        &app,
+        Management::Batch(vec![
+            Action::Cite {
+                id: edge,
+                item: A,
+                target,
+                binding: source.clone(),
+            },
+            Action::Collect {
+                scope: root,
+                item: edge,
+            },
+        ]),
+    );
+    let accepted = app.handle(cite.clone())?;
+    let check = |app: &mut Resident, shared: bool| -> Result<()> {
+        let Reply::Week(week) = app.handle_as(
+            named(ticket),
+            Command::Week {
+                date: Some("2027-03-01".parse()?),
+                timezone: "UTC".into(),
+            },
+        )?
+        else {
+            unreachable!()
+        };
+        let rows = week
+            .rows
+            .iter()
+            .filter(|row| row.id == A)
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].blocks, blocks);
+        let json = serde_json::to_string(&week)?;
+        for id in [edge, target, source.vault, source.epoch] {
+            assert!(!json.contains(&id.to_string()));
+        }
+        let Reply::Environment(visible) = app.handle_as(named(ticket), inventory())? else {
+            unreachable!()
+        };
+        assert_eq!(visible.relations.iter().any(|r| r.id == edge), shared);
+        Ok(())
+    };
+    check(&mut app, true)?;
+    app.handle(Command::Admin(Admin::Revoke { id: sharing }))?;
+    check(&mut app, false)?;
+    let head = app.workspace.head().clone();
+    drop(app);
+    let mut cold = Resident::new(Workspace::open(dir.path())?, 8)?;
+    check(&mut cold, false)?;
+    assert_eq!(
+        cold.workspace.receipt(scheduled.request_id)?,
+        Some(scheduled)
+    );
+    assert_eq!(cold.handle(cite)?, accepted);
+    assert_eq!(*cold.workspace.head(), head);
+    let Reply::Environment(owner) = cold.handle(inventory())? else {
+        unreachable!()
+    };
+    let saved = owner.relations.iter().find(|r| r.id == edge).unwrap();
+    assert_eq!((saved.source, saved.target), (A, target));
+    assert_eq!(saved.binding.as_ref(), Some(&source));
+    Ok(())
+}
