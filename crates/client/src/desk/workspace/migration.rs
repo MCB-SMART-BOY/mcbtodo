@@ -35,7 +35,7 @@ fn destination(path: PathBuf) -> Result<PathBuf> {
     bail!(SetupIssue::DestinationExists)
 }
 
-fn selection(paths: &WorkspacePaths) -> Result<Option<String>> {
+pub(super) fn selection(paths: &WorkspacePaths) -> Result<Option<String>> {
     let path = paths.state_dir().join("workspace.json");
     metadata_if_present(&path)?
         .map(|_| paths.read_state_file(&path))
@@ -93,6 +93,9 @@ impl Migration {
         );
         let root = target.root.canonicalize()?;
         let data = paths.home_dir().canonicalize()?.join(".mcbtodo");
+        root.to_str()
+            .context("原工作区或备份路径需要有效的 UTF-8")?;
+        data.to_str().context("工作区目标路径需要有效的 UTF-8")?;
         ensure!(!data.starts_with(&root), "不能在原目录内备份或转换");
         for ancestor in data.ancestors() {
             ensure!(!is_workspace(ancestor)?, "新位置不能嵌套在工作区中");
@@ -443,35 +446,65 @@ impl Prepared {
         paths: &WorkspacePaths,
         open: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
-        let file = paths.state_dir().join("workspace.json");
-        let path = self.plan.destination().canonicalize()?;
-        let root = self.review.head.root;
-        let previous = self.plan.previous.as_deref();
-        let selected = serde_json::to_string(&serde_json::json!({"path": path, "root": root}))?;
-        let publish = || -> Result<()> {
-            ensure!(workspace_id(&path)? == root, SetupIssue::RootChanged);
-            paths.compare_write_state(&file, previous, selected.as_bytes())
-        };
-        // A managed login unit resolves the remembered root during startup.
-        // If the old root is missing or obsolete, an explicit --vault alone
-        // cannot start it. Restore the exact bytes on failure, never clobber
-        // another process's intervening choice.
-        #[cfg(target_os = "linux")]
-        if let Some(before) = previous
-            && location::resolve(paths, None).is_err()
-        {
-            publish()?;
-            return open().or_else(|error| {
-                paths
-                    .compare_write_state(&file, Some(&selected), before.as_bytes())
-                    .context("未能恢复原选择，请检查当前默认工作区")?;
-                Err(error)
-            });
-        }
-        let result = open()?;
-        publish()?;
-        Ok(result)
+        open_selected(
+            paths,
+            self.plan.destination(),
+            self.review.head.root,
+            self.plan.previous.as_deref(),
+            open,
+        )
     }
+}
+
+/// An owner may also reopen a published copy after closing the wizard.
+/// Both paths must use the same snapshot and a verified explicit root.
+pub(super) fn open_selected<T>(
+    paths: &WorkspacePaths,
+    destination: &Path,
+    root: Id,
+    previous: Option<&str>,
+    open: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let file = paths.state_dir().join("workspace.json");
+    let path = destination.canonicalize()?;
+    let text = path.to_str().context("工作区选择路径需要有效的 UTF-8")?;
+    let selected = serde_json::to_string(&serde_json::json!({"path": text, "root": root}))?;
+    let publish = || -> Result<()> {
+        ensure!(workspace_id(&path)? == root, SetupIssue::RootChanged);
+        paths.compare_write_state(&file, previous, selected.as_bytes())
+    };
+    let current = location::resolve(paths, None);
+    if previous.is_some() && current.as_deref().ok() == Some(path.as_path()) {
+        let result = open()?;
+        ensure!(
+            selection(paths)?.as_deref() == previous,
+            SetupIssue::RootChanged
+        );
+        return Ok(result);
+    }
+    // A managed login unit resolves the remembered root before it starts.
+    // A stale default must be replaced first. Do not keep a window or undo
+    // a concurrent selection made while the service was starting.
+    #[cfg(target_os = "linux")]
+    if let Some(before) = previous
+        && current.is_err()
+    {
+        publish()?;
+        let result = open();
+        ensure!(
+            selection(paths)?.as_deref() == Some(selected.as_str()),
+            SetupIssue::RootChanged
+        );
+        if result.is_err() {
+            paths
+                .compare_write_state(&file, Some(&selected), before.as_bytes())
+                .context("未能恢复原选择，请检查当前默认工作区")?;
+        }
+        return result;
+    }
+    let result = open()?;
+    publish()?;
+    Ok(result)
 }
 #[cfg(test)]
 mod tests;

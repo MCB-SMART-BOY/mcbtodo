@@ -344,27 +344,54 @@ impl Target {
                 Some(zone) => zone,
                 None => paths.workspace_timezone()?,
             };
-            let desk =
-                Desk::connect_interactive(paths, ready.root.clone(), zone, date, None, frontend)?;
-            ensure!(
-                expected.is_none_or(|root| root == desk.view.cursor.root),
-                SetupIssue::RootChanged
-            );
-            #[cfg(target_os = "linux")]
-            if matches!(frontend, super::Frontend::Terminal) {
+            let open = |expected: Option<mcbtodo_domain::Id>| -> Result<Desk> {
+                let desk = Desk::connect_interactive(
+                    paths,
+                    ready.root.clone(),
+                    zone,
+                    date,
+                    None,
+                    frontend,
+                )?;
                 ensure!(
-                    desk.is_owner() && desk.session_id().is_none(),
-                    crate::ClientError::PermissionDenied
+                    expected.is_none_or(|root| root == desk.view.cursor.root),
+                    SetupIssue::RootChanged
                 );
-                desk.verify_member_launch()?;
+                #[cfg(target_os = "linux")]
+                if matches!(frontend, super::Frontend::Terminal) {
+                    ensure!(
+                        desk.is_owner() && desk.session_id().is_none(),
+                        crate::ClientError::PermissionDenied
+                    );
+                    desk.verify_member_launch()?;
+                }
+                Ok(desk)
+            };
+            if std::env::var_os("MCB_SESSION").is_some() {
+                return open(expected);
             }
-            if std::env::var_os("MCB_SESSION").is_none()
-                && (location::resolve(paths, None).ok().as_deref() != Some(&ready.root)
-                    || !location::has_selection(paths)?)
+            #[cfg(not(target_os = "android"))]
             {
-                location::select(paths, &ready.root, desk.view.cursor.root)?;
+                let previous = migration::selection(paths)?;
+                let root = crate::host::workspace_id(&ready.root)?;
+                ensure!(
+                    expected.is_none_or(|id| id == root),
+                    SetupIssue::RootChanged
+                );
+                migration::open_selected(paths, &ready.root, root, previous.as_deref(), || {
+                    open(Some(root))
+                })
             }
-            Ok(desk)
+            #[cfg(target_os = "android")]
+            {
+                let desk = open(expected)?;
+                if location::resolve(paths, None).ok().as_deref() != Some(&ready.root)
+                    || !location::has_selection(paths)?
+                {
+                    location::select(paths, &ready.root, desk.view.cursor.root)?;
+                }
+                Ok(desk)
+            }
         })();
         (ready, result)
     }

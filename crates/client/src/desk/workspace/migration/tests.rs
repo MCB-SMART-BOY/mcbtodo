@@ -17,6 +17,34 @@ fn destination_never_reuses_a_directory_or_dangling_link() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn invalid_selection_paths_fail_before_open_but_unix_draft_names_are_preserved() -> Result<()> {
+    use mcbtodo_platform::workspace::manifest::{PERSONAL_SOURCE, manifest_for};
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().canonicalize()?);
+    let name = OsStr::from_bytes(b"draft-\xff");
+    let root = paths.home_dir().join(name);
+    super::super::tests::create_control(&root)?;
+    let id = Id::new_v4();
+    fs::write(
+        root.join(".mcb/manifest.toml"),
+        manifest_for(id, PERSONAL_SOURCE),
+    )?;
+    let target = Target::discover(&paths, Some(&root))?;
+    assert!(Migration::plan(&target, &paths).is_err());
+    assert!(open_selected::<()>(&paths, &root, id, None, || panic!("unexpected open")).is_err());
+    assert!(!paths.data_dir().exists());
+    let drafts = paths.home_dir().join("source");
+    fs::create_dir(&drafts)?;
+    fs::write(drafts.join(name), b"local")?;
+    let output = paths.home_dir().join("copy");
+    copy::workspace(&drafts, &output)?;
+    assert_eq!(fs::read(output.join(name))?, b"local");
+    Ok(())
+}
+
 #[test]
 fn copy_rejects_aliases_and_keeps_unpublished_drafts_private() -> Result<()> {
     let home = tempfile::tempdir()?;
@@ -167,6 +195,61 @@ fn publishing_a_reviewed_copy_never_replaces_even_an_empty_directory() -> Result
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn reopening_a_copy_can_start_the_selected_service_without_losing_a_concurrent_choice() -> Result<()>
+{
+    use mcbtodo_platform::workspace::manifest::{CURRENT_CONTRACT, manifest_for};
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().canonicalize()?);
+    paths.prepare_state()?;
+    let make = |name: &str| -> Result<_> {
+        let root = paths.data_dir().join(name);
+        let id = Id::new_v4();
+        super::super::tests::create_control(&root)?;
+        fs::write(
+            root.join(".mcb/manifest.toml"),
+            manifest_for(id, CURRENT_CONTRACT),
+        )?;
+        Ok((root, id))
+    };
+    let (copy, id) = make("upgraded-workspace-2")?;
+    let (other, other_id) = make("another")?;
+    let (missing, old_id) = make("upgraded-workspace")?;
+    location::select(&paths, &missing, old_id)?;
+    fs::rename(&missing, paths.home_dir().join("retired"))?;
+    let before = selection(&paths)?.unwrap();
+    let open = || -> Result<()> {
+        // The same resolution required by the managed unit before start.
+        assert_eq!(location::resolve(&paths, None)?, copy);
+        Ok(())
+    };
+    let select = |success: bool, concurrent: bool| {
+        open_selected(&paths, &copy, id, Some(&before), || {
+            open()?;
+            if concurrent {
+                location::select(&paths, &other, other_id)?;
+            }
+            ensure!(success, "service refused to start");
+            Ok(())
+        })
+    };
+    assert!(select(false, false).is_err());
+    assert_eq!(selection(&paths)?.as_deref(), Some(before.as_str()));
+    for success in [false, true] {
+        let error = select(success, true).unwrap_err();
+        assert_eq!(SetupIssue::classify(&error), Some(SetupIssue::RootChanged));
+        assert_eq!(location::resolve(&paths, None)?, other);
+        paths.compare_write_state(
+            &paths.state_dir().join("workspace.json"),
+            selection(&paths)?.as_deref(),
+            before.as_bytes(),
+        )?;
+    }
+    select(true, false)?;
+    open()
+}
+
 #[test]
 #[ignore = "requires MCB_TEST_OLD_CORE and MCB_RUNTIME_DIR pointing to a compatible new core"]
 fn real_migration_with_ordinary_grants_sessions_and_restore() -> Result<()> {
@@ -195,24 +278,28 @@ fn real_migration_with_ordinary_grants_sessions_and_restore() -> Result<()> {
     old(&["workspace", "init", "before"])?;
     old(&["workspace", "use"])?;
     old(&["workspace", "add", "keep this"])?;
-    old(&["user", "add", "Alice"])?;
-    let users = old(&["user", "list"])?;
-    let alice = users
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|u| u["name"] == "Alice")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    old(&["grant", alice, "--rights", "read,write"])?;
-    old(&[
-        "session",
-        "open",
-        alice,
-        "--out",
-        home.join("ticket").to_str().unwrap(),
-    ])?;
+    // The previous Windows writer exposed workspace operations only.
+    #[cfg(unix)]
+    {
+        old(&["user", "add", "Alice"])?;
+        let users = old(&["user", "list"])?;
+        let alice = users
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["name"] == "Alice")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap();
+        old(&["grant", alice, "--rights", "read,write"])?;
+        old(&[
+            "session",
+            "open",
+            alice,
+            "--out",
+            home.join("ticket").to_str().unwrap(),
+        ])?;
+    }
     fs::write(root.join("draft"), "preserve me")?;
     let source: Cursor = serde_json::from_value(old(&["workspace", "head"])?)?;
     let original = fs::read(root.join(".mcb/workspace.sqlite3"))?;
@@ -237,9 +324,10 @@ fn real_migration_with_ordinary_grants_sessions_and_restore() -> Result<()> {
     let ready = plan.prepare(&paths, None)?;
     assert_eq!(selection(&paths)?, initial);
     assert_eq!(ready.review().source, source);
-    assert_eq!(ready.review().users, 2);
-    assert_eq!(ready.review().closed_sessions, 1);
-    assert_eq!(ready.review().inactive_grants, 1);
+    let extra_member = usize::from(cfg!(unix));
+    assert_eq!(ready.review().users, 1 + extra_member);
+    assert_eq!(ready.review().closed_sessions, extra_member);
+    assert_eq!(ready.review().inactive_grants, extra_member);
     assert_eq!(ready.review().management_grants, 1);
     assert_eq!(fs::read(root.join(".mcb/workspace.sqlite3"))?, original);
     assert_eq!(
@@ -254,6 +342,36 @@ fn real_migration_with_ordinary_grants_sessions_and_restore() -> Result<()> {
     );
     assert_eq!(selection(&paths)?, initial);
     let report = ready.review().head.clone();
+    #[cfg(target_os = "linux")]
+    {
+        let alternate = home.join("another-current-root");
+        let core = installed()?;
+        let cursor: Cursor = read(
+            Kind::Empty,
+            core.workspace_command(&paths)
+                .arg("--vault")
+                .arg(&alternate)
+                .args(["workspace", "init", "another"]),
+        )?;
+        for success in [true, false] {
+            let result = ready.select_after(&paths, || {
+                assert_eq!(location::resolve(&paths, None)?, plan.destination());
+                location::select(&paths, &alternate, cursor.root)?;
+                ensure!(success, "connection failed");
+                Ok(())
+            });
+            assert_eq!(
+                SetupIssue::classify(&result.unwrap_err()),
+                Some(SetupIssue::RootChanged)
+            );
+            assert_eq!(location::resolve(&paths, None)?, alternate);
+            paths.compare_write_state(
+                &paths.state_dir().join("workspace.json"),
+                selection(&paths)?.as_deref(),
+                initial.as_ref().unwrap().as_bytes(),
+            )?;
+        }
+    }
     drop(ready);
     let core = installed()?;
     let archive = home.join("archive");
