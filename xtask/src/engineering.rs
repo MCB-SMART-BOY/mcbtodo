@@ -437,6 +437,8 @@ fn portable_clients(root: &Path) -> Result<()> {
     test("mcbtodo-xtask", &[])?;
     test("mcbtodo-platform", &["--lib", "--test", "workspace_paths"])?;
     test("mcbtodo-storage-sqlite", &["--lib", "workspace::"])?;
+    test("mcbtodo-vault", &["--lib", "workspace::"])?;
+    test("mcbtodo-vault", &["--test", "portable"])?;
     test("mcbtodo-application", &["--lib", "workspace::"])?;
     test(
         "mcbtodo-application",
@@ -474,6 +476,7 @@ fn portable_clients(root: &Path) -> Result<()> {
                 "cli",
                 "--",
                 "windows_unsupported_workspace_operations",
+                "portable_sqlite_transfer_uses_the_selected_root",
                 "same_documents_drive_calendar_outline_and_dependencies",
                 "doctor_reports_unsupported_linux_capabilities",
             ],

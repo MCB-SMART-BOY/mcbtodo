@@ -1575,8 +1575,8 @@ fn windows_unsupported_workspace_operations_fail_without_creating_state() {
         .output()
         .unwrap();
     for (result, message) in [
-        (backup, "workspace backup is unavailable on this platform"),
-        (restore, "workspace restore is unavailable on this platform"),
+        (backup, "Markdown backup is unavailable on this platform"),
+        (restore, "expected exactly one supported backup manifest"),
         (
             proposal,
             "the private proposal queue is unavailable on this platform",
@@ -1587,4 +1587,66 @@ fn windows_unsupported_workspace_operations_fail_without_creating_state() {
         assert!(stderr.contains(message), "{stderr}");
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn portable_sqlite_transfer_uses_the_selected_root_and_cannot_overwrite() -> anyhow::Result<()> {
+    let home = tempfile::tempdir()?;
+    let invoke = |args: &[&str]| {
+        cli_in_home(home.path())
+            .current_dir(home.path())
+            .env_remove("MCB_VAULT")
+            .env_remove("MCB_SESSION")
+            .args(args)
+            .output()
+    };
+    let json = |args: &[&str]| -> anyhow::Result<serde_json::Value> {
+        let result = invoke(args)?;
+        anyhow::ensure!(result.status.success(), "{args:?}: {result:?}");
+        Ok(serde_json::from_slice(&result.stdout)?)
+    };
+    json(&["--vault", "source", "workspace", "init", "Test"])?;
+    let added = json(&["--vault", "source", "add", "Original", "--json"])?;
+    let backup = json(&["--vault", "source", "backup", "snapshot"])?;
+    let verify = ["backup", "--verify", "snapshot"];
+    assert_eq!(backup["cursor"], added["cursor"]);
+    assert_eq!(json(&verify)?, backup);
+    let restore = ["restore", "snapshot", "destination"];
+    let restored = json(&restore)?;
+    assert_eq!(restored["snapshot"], backup);
+    assert_eq!(restored["head"]["root"], added["cursor"]["root"]);
+    assert_ne!(restored["head"]["epoch"], added["cursor"]["epoch"]);
+    let id = added["request_id"].as_str().expect("added request");
+    assert_eq!(
+        json(&["--vault", "destination", "workspace", "receipt", id])?,
+        added
+    );
+    let done = json(&["--vault", "destination", "done", "Original", "--json"])?;
+    assert_eq!(done["completed"], added["created"]);
+    for args in [
+        restore,
+        ["upgrade", "source", "destination"],
+        ["restore", "snapshot", "source"],
+    ] {
+        let failed = invoke(&args)?;
+        assert!(
+            !failed.status.success() && failed.stdout.is_empty(),
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        json(&["--vault", "destination", "workspace", "head"])?,
+        done["cursor"]
+    );
+    assert_eq!(
+        json(&["--vault", "source", "workspace", "head"])?,
+        added["cursor"]
+    );
+    assert_eq!(json(&verify)?, backup);
+    fs::write(home.path().join("snapshot/mcbtodo-backup-v2.json"), b"{}")?;
+    let mixed = invoke(&["restore", "snapshot", "mixed"])?;
+    assert!(!mixed.status.success() && !home.path().join("mixed").try_exists()?);
+    assert!(String::from_utf8_lossy(&mixed.stderr).contains("exactly one supported backup"));
+    Ok(())
 }

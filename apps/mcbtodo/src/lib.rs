@@ -1,4 +1,4 @@
-#[cfg_attr(not(unix), path = "backup_unsupported.rs")]
+#[cfg_attr(not(any(unix, windows)), path = "backup_unsupported.rs")]
 mod backup;
 mod daily;
 mod doctor;

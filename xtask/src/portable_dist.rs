@@ -48,9 +48,18 @@ fn guide() -> String {
 要查看自己的 Markdown 工作区，请将 example 替换为工作区路径。用 `{cli} help all` 查看命令。
 这里提供终端程序。图形界面、Daemon、Worker 和后台自动化不包含在内。
 
-**Desktop 0.10.1 使用 IPC 5，无法配合本包。** 请保留原核心和原工作区。
-使用兼容桌面版时，先核对桌面和核心的 `--build-info` 中 `workspace_ipc` 均为 {}，`workspace_contract` 均为 `{}`，再确认工作区磁盘格式兼容。升级旧 SQLite 工作区时先停写，保留完整原件，离线转换到新目录。macOS 和 Windows 均提供单根 SQLite 备份、校验和恢复。Windows 仅支持本机 NTFS 卷。
+请保留原核心和原工作区。使用兼容桌面版时，先核对桌面和核心的 `--build-info` 中 `workspace_ipc` 均为 {}，`workspace_contract` 均为 `{}`，再确认工作区磁盘格式兼容。
 核对后可将核心程序放在同架构的桌面程序或 .app 旁边。桌面按需启动私有子进程，同一进程中的窗口共用一个工作区写锁。常驻后台服务、原生 Agent 适配器仍限 Linux。Markdown 备份和私有提案仅适用于 Unix。
+
+### 旧 SQLite 工作区与备份
+
+退出桌面并停止全部写入后，保留原目录、日志和设备设置。以下示例使用相互独立的路径，请先换成实际位置。每次安装都使用不存在的新目录。Windows 工作区和副本须放在本地 NTFS 卷。
+
+* 从旧库转换用 `{cli} upgrade old-workspace new-workspace`。
+* 生成未加密的私有备份用 `{cli} --vault new-workspace backup snapshot`。
+* 试恢复验证用 `{cli} backup --verify snapshot`，确认无误后可用 `{cli} restore snapshot restored-workspace` 恢复到新位置。
+
+转换和恢复均保留根身份、开始新世代。核对历史和管理权限后再选择一个新目录接管，重新签发会话和普通授权。已有新增写入时切勿用旧库覆盖。Windows 上的 Markdown 工作区请另行保留。
 "#,
         env!("CARGO_PKG_VERSION"),
         mcbtodo_client::WORKSPACE_IPC,

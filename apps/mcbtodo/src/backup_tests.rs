@@ -316,12 +316,15 @@ fn unsupported_or_ambiguous_backup_manifest_is_not_installed() -> Result<()> {
     backup(&live, &bundle)?;
     let old = bundle.join("mcbtodo-backup-v1.json");
     fs::copy(bundle.join(MANIFEST), &old)?;
-    assert!(super::restore_or_verify(&bundle, None).is_err());
+    assert!(crate::backup::restore_or_verify(&bundle, None).is_err());
     fs::remove_file(bundle.join(MANIFEST))?;
-    assert!(super::restore_or_verify(&bundle, Some(&destination)).is_err());
+    assert!(crate::backup::restore_or_verify(&bundle, Some(&destination)).is_err());
     fs::rename(old, bundle.join(MANIFEST))?;
-    fs::write(bundle.join(super::BACKUP_MANIFEST), b"{}")?;
-    assert!(super::restore_or_verify(&bundle, Some(&destination)).is_err());
+    fs::write(
+        bundle.join(mcbtodo_vault::workspace::BACKUP_MANIFEST),
+        b"{}",
+    )?;
+    assert!(crate::backup::restore_or_verify(&bundle, Some(&destination)).is_err());
     assert!(!destination.exists());
     Ok(())
 }
