@@ -29,6 +29,41 @@ impl Origin {
     }
 }
 
+/// The verified return belongs to this worker and this conversation only.
+pub(in crate::desk) struct QuestionReply {
+    origin: Origin,
+    message: super::Message,
+}
+
+impl std::fmt::Debug for QuestionReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuestionReply").finish_non_exhaustive()
+    }
+}
+
+impl Desk {
+    /// Clear only the transient evidence before any checks for a new turn.
+    /// The conversation, active worker, pending writes and their keys are unchanged.
+    pub fn reset_turn_progress(&mut self) {
+        self.question = super::QuestionProgress::NotSent;
+        self.question_reply = None;
+    }
+
+    /// An authenticated final reply from this attempt, even if a later draft
+    /// failed. Never search a transcript by prompt to identify a reply.
+    pub fn question_reply(&self) -> Option<&super::Message> {
+        let reply = self.question_reply.as_ref()?;
+        (reply.origin == Origin::capture(self)).then_some(&reply.message)
+    }
+
+    pub(super) fn remember_reply(&mut self, message: super::Message) {
+        self.question_reply = Some(Arc::new(QuestionReply {
+            origin: Origin::capture(self),
+            message,
+        }));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentApproval {
     pub id: u64,
@@ -144,25 +179,6 @@ impl Desk {
         state.request = None;
         state.answer = None;
         true
-    }
-    pub fn retry_prompt(&self) -> Option<String> {
-        let mut messages = self.messages.iter().rev();
-        while let Some(reply) = messages.next() {
-            if reply.user {
-                continue;
-            }
-            let Some(question) = messages.find(|m| m.user) else {
-                break;
-            };
-            match super::split(question.text.trim()).0 {
-                "/agent" => continue,
-                "/ask" if reply.actor.is_some() && reply.text.starts_with("本轮未完成 · ") => {
-                    return Some(question.text.clone());
-                }
-                _ => break,
-            }
-        }
-        None
     }
 }
 

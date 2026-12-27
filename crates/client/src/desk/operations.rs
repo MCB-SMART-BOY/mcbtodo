@@ -118,8 +118,7 @@ impl DeskAction {
     }
 
     pub(super) fn checked_label(&self) -> Result<String> {
-        // An interrupted question can be restored into an editable command.
-        // Never let a bare prompt acquire --focus when that happens.
+        // Never let a bare prompt acquire --focus in the recorded label.
         if let Self::Ask {
             prompt,
             focus: false,
@@ -221,12 +220,75 @@ impl DeskAction {
     }
 }
 
-type Review = Option<(Id, String, PlanStatus)>;
+// Mirror DayPlan::approval, comparing typed edit intent and proof. Advisory
+// overlaps and presentation fields do not invalidate a reviewed decision.
+pub(super) fn same_intent(a: &DayPlan, b: &DayPlan) -> bool {
+    a.id == b.id
+        && a.status == b.status
+        && a.proof == b.proof
+        && a.source == b.source
+        && a.basis == b.basis
+        && a.issues == b.issues
+        && a.rows.len() == b.rows.len()
+        && a.rows
+            .iter()
+            .zip(&b.rows)
+            .all(|(l, r)| l.id == r.id && l.selected == r.selected && l.edit == r.edit)
+}
+
+#[derive(Debug)]
+pub(super) struct Reviewed {
+    plan: DayPlan,
+    scope: Id,
+    date: NaiveDate,
+    zone: Tz,
+}
+
+type Review = Option<Arc<Reviewed>>;
+
+impl Desk {
+    /// Only the exact intent reviewed in this scope and day may be confirmed.
+    /// Authorization is checked again by dispatch and by the service.
+    pub fn can_confirm(&self) -> bool {
+        self.confirm
+            && self
+                .reviewed
+                .as_ref()
+                .is_some_and(|review| self.reviewed_plan(review).is_ok())
+            && self.write_status() == WriteStatus::Ready
+    }
+
+    fn reviewed_plan(&self, review: &Reviewed) -> Result<&DayPlan> {
+        let current = self.current()?;
+        ensure!(
+            !self.plan_needs_recheck(current.id),
+            UnconfirmedPlan {
+                id: Some(current.id)
+            }
+        );
+        ensure!(
+            current.issues.is_empty(),
+            crate::ClientError::Reason(FailureReason::PlanBlocked)
+        );
+        ensure!(
+            self.scope == review.scope
+                && self.view.date == review.date
+                && self.zone == review.zone
+                && same_intent(&review.plan, current)
+                && crate::plans::valid_locations(current),
+            crate::ClientError::Reason(FailureReason::StalePlanProof)
+        );
+        Ok(current)
+    }
+}
 
 impl Desk {
     /// Run one UI action against this snapshot. The result is available in
     /// memory. Use execute_recorded for a message in the conversation archive.
     pub fn execute(&mut self, action: DeskAction) -> Result<()> {
+        if matches!(action, DeskAction::Ask { .. }) {
+            self.reset_turn_progress();
+        }
         let label = action.checked_label()?;
         self.execute_control(action, &label)
     }
@@ -250,8 +312,8 @@ impl Desk {
 
     pub(super) fn begin_action(&mut self, shown: String) -> Review {
         self.message(true, shown);
-        self.confirm = false;
-        self.reviewed.take()
+        let active = std::mem::take(&mut self.confirm);
+        self.reviewed.take().filter(|_| active)
     }
 
     pub(super) fn dispatch_action(
@@ -396,6 +458,10 @@ impl Desk {
             }
             Op::Review => {
                 let p = self.current()?;
+                ensure!(
+                    !self.plan_needs_recheck(p.id),
+                    UnconfirmedPlan { id: Some(p.id) }
+                );
                 ensure!(p.status != PlanStatus::Undone, "这份计划已撤回");
                 if let Some(issue) = p.issues.first() {
                     return Err(anyhow::Error::new(crate::ClientError::Reason(
@@ -403,7 +469,10 @@ impl Desk {
                     ))
                     .context(*issue));
                 }
-                ensure!(!p.proof.is_empty(), crate::ClientError::InvalidResponse);
+                ensure!(
+                    !p.id.is_nil() && !p.proof.is_empty() && crate::plans::valid_locations(p),
+                    crate::ClientError::InvalidResponse
+                );
                 if !can_decide {
                     self.say(format!("只读预览 · 已选 {} 项，{} 条同时段提示。当前缺少 decide 权限，请由有权的 User 复核。",p.summary().selected,p.conflicts.len()));
                     return Ok(());
@@ -425,13 +494,20 @@ impl Desk {
                         basis.omitted_count()
                     ));
                 }
-                self.reviewed = Some((p.id, p.proof.clone(), p.status));
+                self.reviewed = Some(Arc::new(Reviewed {
+                    plan: p.clone(),
+                    scope: self.scope,
+                    date: self.view.date,
+                    zone: self.zone,
+                }));
                 self.confirm = true;
                 self.say(text);
             }
             Op::Confirm => {
                 ensure!(can_decide, "当前缺少 decide 权限，请由有权的 User 复核。");
-                let (id, proof, status) = reviewed.context("请先 /review 核对新差异")?;
+                let review = reviewed.context("请先 /review 核对新差异")?;
+                let p = self.reviewed_plan(&review)?;
+                let (id, proof, status) = (p.id, p.proof.clone(), p.status);
                 self.change(if status == PlanStatus::Draft {
                     PlanRequest::Apply { id, proof }
                 } else {

@@ -45,13 +45,17 @@ fn failed_handshake_cannot_switch_to_local_after_the_listener_disappears() -> Re
 fn only_an_explicit_local_owner_can_handle_a_missing_listener() -> Result<()> {
     let home = tempfile::tempdir()?;
     let mut online = fixture(home.path(), None);
-    let mut offline = fixture(home.path(), Some(|_| bail!("local owner selected")));
-    for workspace in [&mut online, &mut offline] {
+    let mut offline = fixture(
+        home.path(),
+        Some(|_| bail!(crate::ClientError::PermissionDenied)),
+    );
+    for (workspace, cause) in [
+        (&mut online, crate::ClientError::Unavailable),
+        (&mut offline, crate::ClientError::PermissionDenied),
+    ] {
         let error = workspace.head().unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<WorkspaceError>().unwrap().phase,
-            Phase::NotSent
-        );
+        let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+        assert_eq!((failure.phase, failure.cause), (Phase::NotSent, cause));
     }
     Ok(())
 }
@@ -174,4 +178,65 @@ fn rejected_apply_has_no_recovery_hint_or_host_diagnostic() {
     assert_eq!(failure.phase, Phase::Rejected);
     assert_eq!(failure.code, Some(FailureCode::InvalidRequest));
     assert_eq!(failure.recovery(), None);
+}
+
+#[test]
+fn unknown_administration_and_untyped_local_errors_require_review() {
+    let req = request();
+    let mut workspace = Workspace {
+        material: Default::default(),
+        root: PathBuf::new(),
+        scope: None,
+        route: Route::Local(
+            Box::new(|_| Some(Ok(Reply::Users(vec![])))),
+            owner_context(&req.base),
+        ),
+    };
+    let error = workspace.close_session(Id::new_v4()).unwrap_err();
+    let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(failure.recovery(), Some(OperationEffect::Administration));
+    assert!(failure.request_id.is_none());
+
+    workspace.route = Route::Local(
+        Box::new(|_| Some(Err(anyhow::anyhow!("stale plan proof")))),
+        owner_context(&req.base),
+    );
+    let error = workspace.work(req).unwrap_err();
+    let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(failure.phase, Phase::Unknown);
+    assert_eq!(failure.reason, None);
+}
+
+#[test]
+fn local_plan_refusal_uses_typed_reason_not_the_outer_context() {
+    let req = request();
+    let id = Id::new_v4();
+    let mut workspace = Workspace {
+        material: Default::default(),
+        root: PathBuf::new(),
+        scope: Some(req.base.root),
+        route: Route::Local(
+            Box::new(|_| {
+                Some(Err(anyhow::Error::new(FailureCode::Conflict)
+                    .context(FailureReason::StalePlanProof)
+                    .context("unrelated host diagnostic")))
+            }),
+            owner_context(&req.base),
+        ),
+    };
+    let error = workspace
+        .plan(
+            chrono_tz::UTC,
+            PlanRequest::Apply {
+                id,
+                proof: "private proof".into(),
+            },
+        )
+        .unwrap_err();
+    let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(failure.phase, Phase::Rejected);
+    assert_eq!(failure.reason, Some(FailureReason::StalePlanProof));
+    assert_eq!(failure.plan_id, Some(id));
+    assert_eq!(failure.recovery(), None);
+    assert!(!format!("{error:#}").contains("host diagnostic"));
 }

@@ -7,7 +7,7 @@ mod resource;
 pub use resource::ResourceTurn;
 mod skills;
 pub use control::AgentApproval;
-pub(super) use control::Control;
+pub(super) use control::{Control, QuestionReply};
 pub use skills::{AgentProgram, VaultSkill};
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 pub(super) mod background;
@@ -17,7 +17,6 @@ mod codex;
 mod native;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod opencode;
-#[cfg(any(test, all(target_os = "linux", feature = "native-agent")))]
 use super::Message;
 use super::{AgentSelection, Desk, FocusEdit, PlanRequest, Tool, split};
 #[cfg_attr(
@@ -574,7 +573,7 @@ impl Desk {
     }
 
     pub(super) fn ask_question(&mut self, prompt: &str, focus: bool) -> Result<()> {
-        self.question = QuestionProgress::NotSent;
+        self.reset_turn_progress();
         let adapter = self
             .agent
             .as_ref()
@@ -645,9 +644,15 @@ impl Desk {
                 if self.turn.sent() {
                     self.question = QuestionProgress::Unknown;
                 }
-                if let Some(mut msg) = last
-                    && self.identity().is_ok()
-                {
+                if self.question == QuestionProgress::Unknown && self.identity().is_ok() {
+                    let mut msg = last.unwrap_or_else(|| Message {
+                        model: None,
+                        user: false,
+                        text: String::new(),
+                        plan: None,
+                        actor: Some(name.clone()),
+                        tools: vec![],
+                    });
                     for tool in &mut msg.tools {
                         if tool.status == "pending" {
                             tool.status = "cancelled".into();
@@ -659,7 +664,9 @@ impl Desk {
                         .text
                         .strip_prefix(&format!("{name} · "))
                         .unwrap_or(&msg.text);
-                    msg.text = format!("本轮未完成 · {error}\n{body}").trim_end().into();
+                    msg.text = format!("本轮未完成 · 请先核对工具和共享计划。\n{body}")
+                        .trim_end()
+                        .into();
                     self.messages.push(msg);
                 }
                 return Err(error);
@@ -672,34 +679,59 @@ impl Desk {
         } else {
             format!("{name} · {}", message.trim())
         };
-        if edits.is_empty() {
-            self.say(text);
-        } else if !policy.draft {
-            self.say(format!(
-                "{text}\n当前范围不允许 Agent 起草共享计划，建议未保存为草案。"
-            ));
+        // Keep the private answer independent of publishing an optional draft.
+        // A bind error or a lost plan receipt must not resurrect an older turn.
+        let received = Message {
+            user: false,
+            text,
+            actor: Some(name.clone()),
+            model: last.and_then(|preview| preview.model),
+            tools,
+            plan: None,
+        };
+        if !message.trim().is_empty() || !received.tools.is_empty() {
+            self.remember_reply(received.clone());
+        }
+        let edits_allowed = edits.is_empty() || policy.draft;
+        let draft = !edits.is_empty() && policy.draft;
+        let result = if draft {
+            (|| {
+                let edits = edits
+                    .into_iter()
+                    .map(|e| e.bind(self))
+                    .collect::<Result<_>>()?;
+                let source = format!("agent:{name}");
+                self.check_agent_rules(policy)?;
+                self.change_as(
+                    PlanRequest::Draft {
+                        source: source.clone(),
+                        edits,
+                    },
+                    Some(&source),
+                    None,
+                )
+            })()
         } else {
-            let edits = edits
-                .into_iter()
-                .map(|e| e.bind(self))
-                .collect::<Result<_>>()?;
-            let source = format!("agent:{name}");
-            self.check_agent_rules(policy)?;
-            self.change_as(
-                PlanRequest::Draft {
-                    source: source.clone(),
-                    edits,
-                },
-                Some(&source),
-                None,
-            )?;
+            Ok(())
+        };
+        if draft && result.is_ok() {
+            let published = self.last_reply_mut().expect("posted draft");
+            if !message.trim().is_empty() {
+                published.text = format!("{}\n{}", received.text, published.text);
+            }
+            published.actor = received.actor;
+            published.model = received.model;
+            published.tools = received.tools;
+        } else {
+            let mut reply = received;
+            if !edits_allowed {
+                reply
+                    .text
+                    .push_str("\n当前范围不允许 Agent 起草共享计划，建议未保存为草案。");
+            }
+            self.post_message(reply);
         }
-        if let Some(reply) = self.last_reply_mut() {
-            reply.actor = Some(name);
-            reply.model = last.and_then(|preview| preview.model);
-            reply.tools = tools;
-        }
-        Ok(())
+        result
     }
 }
 

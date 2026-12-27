@@ -85,6 +85,7 @@ impl Desk {
         skills: &[VaultSkill],
     ) -> Result<()> {
         use crate::desk::DeskAction;
+        self.reset_turn_progress();
         let action = DeskAction::Ask {
             prompt: prompt.to_owned(),
             focus,

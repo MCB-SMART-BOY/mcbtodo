@@ -338,24 +338,47 @@ impl Desk {
         let output = job.execute(&mut desk);
         let update = job.settle(&paths, &path, output)?;
         journal::stage(&paths, &path, &update)?;
-        desk.publish_background(job.item, job.run, update)?;
+        desk.publish_background(job.item, job.run, update, 5)?;
         cleanup(&path);
         Ok(())
     }
 
-    fn publish_background(&mut self, item: Id, run: Id, update: RunUpdate) -> Result<()> {
+    pub(in crate::desk) fn publish_background(
+        &mut self,
+        item: Id,
+        run: Id,
+        update: RunUpdate,
+        max_rebases: u8,
+    ) -> Result<()> {
         ensure!(
             matches!(&update, RunUpdate::Finish{item:i,run:r,..} | RunUpdate::Stop{item:i,run:r,..} if (*i,*r)==(item,run)),
             "结果归属不符"
         );
-        for attempt in 0..=5 {
+        let owner = self.sdk_session()?.context;
+        let original = self
+            .view
+            .rows
+            .iter()
+            .find(|r| r.item.id == item)
+            .context("工作已移出当前视图")?
+            .item
+            .clone();
+        for attempt in 0..=max_rebases {
+            let prior = self.view.cursor.seq;
             self.refresh()?;
             self.own_job(item, run)?;
+            ensure!(
+                self.sdk_session()?.context == owner
+                    && self.view.rows.iter().any(|r| r.item == original)
+                    && (attempt == 0 || self.view.cursor.seq > prior),
+                "工作或执行状态已变化，请核对后再补记"
+            );
             ensure!(self.write_status() == WriteStatus::Ready, "请先核对回执");
-            // Only a definite stale cursor can be rebased. A lost response
-            // leaves the receipt and original end timestamp for inspection.
+            // Only a worker with an immutable, staged outcome may rebase
+            // after an unrelated commit. Never repeat the external call.
             if let Err(e) = self.update_runs(vec![update.clone()]) {
-                if attempt < 5
+                if attempt < max_rebases
+                    && !self.write_cleanup_failed()
                     && e.downcast_ref::<crate::workspace::WorkspaceError>()
                         .is_some_and(|failure| {
                             failure.phase == crate::workspace::Phase::Rejected
@@ -443,7 +466,8 @@ impl Desk {
             },
             _ => anyhow::bail!("进程仍在运行"),
         };
-        self.publish_background(item, run, update)?;
+        // A manual decision is single-use, even after a definite rejection.
+        self.publish_background(item, run, update, 0)?;
         cleanup(&path);
         Ok(())
     }
@@ -666,7 +690,7 @@ args = ["-c", "{message: (.focus.title + .prompt)}"]
             let body = "汉字\n\"".repeat(1024);
             let update = job.settle(&paths, &path, Ok(body.clone()))?;
             journal::stage(&paths, &path, &update)?;
-            let published = desk.publish_background(item, job.run, update.clone());
+            let published = desk.publish_background(item, job.run, update.clone(), 5);
             fs::rename(offline, socket)?;
             assert!(published.is_err());
             assert_eq!(journal::load(&paths, &path)?, update);

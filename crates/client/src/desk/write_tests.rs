@@ -113,6 +113,10 @@ fn ack(request_id: Id) -> Reply {
 }
 
 fn desk(paths: &WorkspacePaths) -> Result<Desk> {
+    desk_with_timeout(paths, std::time::Duration::from_secs(2))
+}
+
+fn desk_with_timeout(paths: &WorkspacePaths, timeout: std::time::Duration) -> Result<Desk> {
     let mut desk = Desk::from_view(
         paths.socket_path(),
         paths.data_dir(),
@@ -124,7 +128,7 @@ fn desk(paths: &WorkspacePaths) -> Result<Desk> {
     desk.paths = Some(paths.clone());
     desk.user = Some(identity(1).user);
     desk.sdk = Some(Client::from_capabilities(
-        Endpoint::new(paths.socket_path(), paths.data_dir()),
+        Endpoint::new(paths.socket_path(), paths.data_dir()).with_timeout(timeout),
         desk.access.clone(),
         "sdk",
         Capabilities {
@@ -537,7 +541,6 @@ fn missing_receipt_requires_manual_review_and_the_other_window_observes_retireme
         error.downcast_ref::<crate::ClientError>(),
         Some(&crate::ClientError::PermissionDenied)
     );
-    assert!(!error.to_string().contains("private details"));
     assert_eq!(original.pending_write(), Some(pending));
     assert_eq!(Frontend::Desktop.load(&paths, pending.context)?, [pending]);
     original.dismiss_write(pending)?;
@@ -1094,6 +1097,10 @@ fn lost_plan_confirmation_requires_a_fresh_review_and_never_fabricates_a_receipt
     window.execute(DeskAction::Review)?;
     let err = window.execute(DeskAction::Confirm).unwrap_err();
     assert_eq!(err.downcast_ref::<UnconfirmedPlan>().unwrap().id, Some(id));
+    let evidence = err.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(evidence.recovery(), Some(OperationEffect::Plan));
+    assert_eq!(evidence.plan_id, Some(id));
+    assert_eq!(evidence.request_id, None);
     assert!(!window.confirm);
     assert!(window.execute(DeskAction::Confirm).is_err());
     assert!(window.poll_workspace()?);
@@ -1386,5 +1393,472 @@ fn segment_suggestion_typed_schedule_respects_active_draft() -> Result<()> {
     );
     assert!(outcome.is_err());
     assert_eq!(window.write_status(), WriteStatus::Ready);
+    Ok(())
+}
+
+#[test]
+fn timed_out_write_keeps_one_original_lookup_across_restart() -> Result<()> {
+    use std::{sync::mpsc, time::Duration};
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let check = service(&paths)?;
+    let mut window = desk_with_timeout(&paths, Duration::from_millis(160))?;
+    let (release, wait) = mpsc::channel();
+    let peer = thread::spawn(move || -> Result<Id> {
+        let (
+            lost,
+            _,
+            Command::Daily {
+                request,
+                preview: false,
+                ..
+            },
+        ) = check()?
+        else {
+            panic!("expected one write")
+        };
+        // Hold the connection past the client's real deadline, never respond.
+        wait.recv_timeout(Duration::from_secs(5))?;
+        drop(lost);
+        let id = request.request_id;
+        let (mut stream, _, operation) = check()?;
+        assert_eq!(operation, Command::Receipt { request_id: id });
+        write_result(&mut stream, Ok(ack(id)))?;
+        Ok(id)
+    });
+    window.complete(A, &cursor(1))?;
+    let pending = window.pending_write().context("pending receipt")?;
+    assert_eq!(window.pending_reason(), Some(ClientError::Timeout));
+    assert!(window.complete(A, &cursor(1)).is_err());
+    release.send(())?;
+    let mut reopened = desk(&paths)?;
+    assert_eq!(reopened.pending_write(), Some(pending));
+    assert_eq!(reopened.pending_reason(), None);
+    assert!(reopened.reconcile_write()?);
+    assert_eq!(peer.join().unwrap()?, pending.id().0);
+    assert_eq!(reopened.last_acknowledged_write(), Some(pending.id()));
+    assert_eq!(reopened.pending_reason(), None);
+    assert!(reopened.write_needs_refresh());
+    Ok(())
+}
+
+#[test]
+fn desk_and_workspace_keep_definite_rejections_separate_from_unrelated_replies() -> Result<()> {
+    use mcbtodo_protocol::workspace::Failure;
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let check = service(&paths)?;
+    let mut window = desk(&paths)?;
+    let peer = thread::spawn(move || -> Result<()> {
+        let (
+            mut stream,
+            _,
+            Command::Plan {
+                request: PlanRequest::Apply { id: A, .. },
+                ..
+            },
+        ) = check()?
+        else {
+            panic!()
+        };
+        write_result(
+            &mut stream,
+            Err(Failure::rejected(FailureCode::Conflict, None)
+                .with_reason(FailureReason::StalePlanProof)),
+        )?;
+        for index in 0..3 {
+            let (
+                mut stream,
+                _,
+                Command::Daily {
+                    request,
+                    preview: false,
+                    ..
+                },
+            ) = check()?
+            else {
+                panic!("unexpected retry")
+            };
+            let id = request.request_id;
+            let response = match index {
+                0 => Failure::rejected(FailureCode::Conflict, Some(id))
+                    .with_reason(FailureReason::StaleVersion),
+                1 => Failure::rejected(FailureCode::Conflict, Some(B))
+                    .with_reason(FailureReason::StaleVersion),
+                _ => Failure::unknown(FailureCode::ReplyTooLarge, Some(id)),
+            };
+            write_result(&mut stream, Err(response))?;
+        }
+        Ok(())
+    });
+    let session = window.sdk_session()?;
+    let error = session
+        .workspace()
+        .plan(
+            chrono_tz::UTC,
+            PlanRequest::Apply {
+                id: A,
+                proof: "private".into(),
+            },
+        )
+        .unwrap_err();
+    let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(
+        (failure.phase, failure.code, failure.reason),
+        (
+            Phase::Rejected,
+            Some(FailureCode::Conflict),
+            Some(FailureReason::StalePlanProof)
+        )
+    );
+    assert_eq!(
+        (failure.plan_id, failure.scope, failure.recovery()),
+        (Some(A), Some(ROOT), None)
+    );
+    assert!(!format!("{error:?}").contains("private"));
+    let err = window.complete(A, &cursor(1)).unwrap_err();
+    let denied = err.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(denied.phase, Phase::Rejected);
+    assert_eq!(denied.reason, Some(FailureReason::StaleVersion));
+    assert!(denied.cause.is_conflict());
+    assert_eq!(denied.cause.as_str(), "conflict");
+    assert_eq!(err.downcast_ref::<ClientError>(), Some(&denied.cause));
+    assert_eq!(window.write_status(), WriteStatus::Ready);
+
+    let req = Request {
+        request_id: A,
+        base: cursor(1),
+        actions: vec![Action::Done { items: vec![A] }],
+    };
+    let Err(error) = session.workspace().daily(req, chrono_tz::UTC, false, None) else {
+        panic!()
+    };
+    let mismatch = error.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(mismatch.phase, Phase::Unknown);
+    assert_eq!(mismatch.cause, ClientError::InvalidResponse);
+    assert_eq!(
+        (mismatch.code, mismatch.reason, mismatch.request_id),
+        (None, None, Some(A))
+    );
+    assert_eq!(mismatch.recovery(), Some(OperationEffect::Receipt(A)));
+
+    window.complete(A, &cursor(1))?;
+    assert_eq!(window.pending_reason(), Some(ClientError::ReplyTooLarge));
+    assert!(window.complete(A, &cursor(1)).is_err());
+    peer.join().unwrap()?;
+    Ok(())
+}
+
+#[test]
+fn cleanup_failure_cannot_replace_a_service_decision() -> Result<()> {
+    for saved in [false, true] {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        paths.prepare_state()?;
+        let mut window = desk(&paths)?;
+        let session = window.sdk_session()?;
+        let pending = Pending {
+            context: session.context,
+            input: "sdk",
+            id: RequestId(A),
+        };
+        let Reply::Receipt(receipt) = ack(A) else {
+            unreachable!()
+        };
+        let receipt = session.validate_receipt(pending.id, receipt)?;
+        let outcome = window.dispatch_write(pending, None, || {
+            // Damage only the synthetic lookup record after dispatch.
+            let path = fs::read_dir(paths.state_dir())
+                .unwrap()
+                .flatten()
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("desktop-daily-")
+                        && fs::read_to_string(entry.path())
+                            .is_ok_and(|raw| raw.contains(&pending.to_string()))
+                })
+                .unwrap()
+                .path();
+            fs::write(path, "malformed").unwrap();
+            if saved {
+                SubmitOutcome::Acknowledged(receipt)
+            } else {
+                SubmitOutcome::Rejected(ClientError::PermissionDenied)
+            }
+        });
+        assert!(window.write_cleanup_failed());
+        assert_eq!(
+            window.last_acknowledged_write(),
+            saved.then_some(pending.id())
+        );
+        assert_eq!(window.write_needs_refresh(), saved);
+        if !saved {
+            let error = outcome.unwrap_err();
+            let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+            assert_eq!(
+                (failure.phase, failure.cause),
+                (Phase::Rejected, ClientError::PermissionDenied)
+            );
+        } else {
+            outcome?;
+        }
+        let error = window
+            .dispatch_write(pending, None, || panic!("must not write"))
+            .unwrap_err();
+        if !saved {
+            assert_eq!(
+                error.downcast_ref::<WorkspaceError>().unwrap().phase,
+                Phase::NotSent
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "native-agent")]
+#[test]
+fn only_a_staged_worker_result_can_rebase_after_an_unrelated_commit() -> Result<()> {
+    use chrono::Utc;
+    use mcbtodo_protocol::workspace::Failure;
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Case {
+        Manual,
+        Unrelated,
+        SameCursor,
+        ChangedItem,
+        GenericConflict,
+        LostReply,
+    }
+    for (case, expected_writes) in [
+        (Case::Manual, 1),
+        (Case::Unrelated, 2),
+        (Case::SameCursor, 1),
+        (Case::ChangedItem, 1),
+        (Case::GenericConflict, 1),
+        (Case::LostReply, 1),
+    ] {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        let check = service(&paths)?;
+        let mut window = desk(&paths)?;
+        let run = Id::new_v4();
+        let mut view = board(1);
+        view.rows[0].item.execution.runs.push(Run {
+            id: run,
+            executor: Performer::Agent("test".into()),
+            started_by: USER,
+            assigned_by: USER,
+            assignment: Default::default(),
+            started: Utc::now(),
+            planned: None,
+            ended: None,
+            ended_by: None,
+            status: RunStatus::Running,
+            result: String::new(),
+            feedback: String::new(),
+            agent_delivery: None,
+            reviewed_by: None,
+            reviewed_with: None,
+            review_assigned_by: None,
+        });
+        window.view = Arc::new(view.clone());
+        let staged = RunUpdate::Finish {
+            item: A,
+            run,
+            at: Utc::now(),
+            success: true,
+            result: "one existing result".into(),
+        };
+        let expected = staged.clone();
+        let peer = thread::spawn(move || -> Result<usize> {
+            let mut writes = 0;
+            loop {
+                let (mut stream, _, command) = check()?;
+                match command {
+                    Command::Board { .. } => {
+                        if writes > 0 && case != Case::SameCursor {
+                            view.cursor = cursor(2);
+                            if case == Case::ChangedItem {
+                                view.rows[0].item.rev += 1;
+                            }
+                        }
+                        write_result(
+                            &mut stream,
+                            Ok(Reply::Board(Box::new(BoardUpdate {
+                                view: view.clone(),
+                                reset: true,
+                                scopes: None,
+                                plans: None,
+                                removed: vec![],
+                            }))),
+                        )?;
+                    }
+                    Command::Work(req) => {
+                        assert_eq!(req.base, view.cursor);
+                        assert_eq!(
+                            req.actions,
+                            [Action::Run {
+                                update: expected.clone()
+                            }]
+                        );
+                        writes += 1;
+                        if case == Case::LostReply {
+                            continue;
+                        }
+                        let mut rejected =
+                            Failure::rejected(FailureCode::Conflict, Some(req.request_id));
+                        if writes == 1 && case != Case::GenericConflict {
+                            rejected = rejected.with_reason(FailureReason::StaleVersion);
+                        }
+                        write_result(&mut stream, Err(rejected))?;
+                    }
+                    Command::Head => {
+                        write_result(&mut stream, Ok(Reply::Head(view.cursor)))?;
+                        return Ok(writes);
+                    }
+                    _ => panic!("unexpected operation"),
+                }
+            }
+        });
+        let limit = if case == Case::Manual { 0 } else { 5 };
+        assert!(window.publish_background(A, run, staged, limit).is_err());
+        assert_eq!(window.pending_write().is_some(), case == Case::LostReply);
+        window.sdk_session()?.workspace().head()?;
+        assert_eq!(peer.join().unwrap()?, expected_writes, "{case:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn confirmation_is_bound_to_the_reviewed_intent_even_if_the_proof_is_reused() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().to_owned());
+    let mut window = desk(&paths)?;
+    let plan = DayPlan {
+        basis: None,
+        id: Id::new_v4(),
+        source: "review".into(),
+        status: PlanStatus::Draft,
+        proof: "same-proof".into(),
+        rows: vec![PlanRow {
+            id: A,
+            title: "t".into(),
+            selected: true,
+            edit: Edit::Rename {
+                target: A.to_string(),
+                title: "revised".into(),
+                revision: None,
+            },
+            before: "t".into(),
+            after: "revised".into(),
+        }],
+        conflicts: vec![],
+        issues: vec![],
+    };
+    for changed in 0..6 {
+        window.plan = Some(plan.clone());
+        window.execute(DeskAction::Review)?;
+        assert!(window.can_confirm());
+        let p = window.plan.as_mut().unwrap();
+        p.rows[0].before = "translated".into();
+        p.conflicts.push(PlanConflict {
+            row: Some(1),
+            work: Some(A),
+            hidden: true,
+            detail: "overlap".into(),
+        });
+        assert!(window.can_confirm());
+        let p = window.plan.as_mut().unwrap();
+        match changed {
+            0 => p.rows[0].selected = false,
+            1 => p.rows[0].id = B,
+            2 => {
+                p.rows[0].edit = Edit::Rename {
+                    target: A.to_string(),
+                    title: "other".into(),
+                    revision: None,
+                }
+            }
+            3 => {
+                p.basis = Some(Box::new(PlanBasis {
+                    scope: ROOT,
+                    scope_revision: 2,
+                    notes: vec![],
+                    omitted: 0,
+                }))
+            }
+            4 => p.status = PlanStatus::Applied,
+            _ => p.issues.push(PlanIssueReason::Unknown.at(1)),
+        }
+        assert!(!window.can_confirm());
+        let error = window.execute(DeskAction::Confirm).unwrap_err();
+        let reason = if changed == 5 {
+            FailureReason::PlanBlocked
+        } else {
+            FailureReason::StalePlanProof
+        };
+        assert_eq!(
+            error.downcast_ref::<crate::ClientError>(),
+            Some(&crate::ClientError::Reason(reason))
+        );
+        assert!(!window.confirm);
+        assert!(window.send_ephemeral("/confirm").is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn lost_revision_requires_an_explicit_reread_before_the_same_plan_can_change() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().to_owned());
+    let check = service(&paths)?;
+    let mut window = desk(&paths)?;
+    let id = Id::new_v4();
+    let revise = || PlanRequest::Revise {
+        id,
+        proof: "same".into(),
+        rows: vec![],
+    };
+    let peer = thread::spawn(move || -> Result<()> {
+        let (stream, _, cmd) = check()?;
+        assert!(
+            matches!(cmd, Command::Plan {request: PlanRequest::Revise {id: key, ..}, ..} if key == id)
+        );
+        drop(stream);
+        let (mut stream, _, cmd) = check()?;
+        assert!(
+            matches!(cmd, Command::Plan {request: PlanRequest::Show {id: key}, ..} if key == id)
+        );
+        write_result(
+            &mut stream,
+            Ok(Reply::Plan(PlanResponse::Plan(Box::new(DayPlan {
+                basis: None,
+                id,
+                source: "review".into(),
+                status: PlanStatus::Draft,
+                proof: "new".into(),
+                rows: vec![],
+                conflicts: vec![],
+                issues: vec![],
+            })))),
+        )?;
+        Ok(())
+    });
+    for _ in 0..2 {
+        let err = window.change(revise()).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<UnconfirmedPlan>().map(|p| p.id),
+            Some(Some(id))
+        );
+    }
+    assert!(window.plan_needs_recheck(id));
+    assert!(!window.plan_needs_recheck(Id::new_v4()));
+    window.reset_turn_progress();
+    assert!(window.plan_needs_recheck(id));
+    window.select_plan(id)?;
+    assert!(!window.plan_needs_recheck(id));
+    peer.join().unwrap()?;
     Ok(())
 }

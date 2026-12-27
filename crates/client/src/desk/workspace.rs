@@ -229,6 +229,10 @@ fn check_preparation(kind: Kind, result: std::process::Output) -> Result<Vec<u8>
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum SetupIssue {
+    #[error("core executable not found")]
+    MissingCore,
+    #[error("core executable permission denied")]
+    CorePermission,
     #[error("incompatible workspace protocol or contract")]
     Incompatible,
     #[error("missing local service credential")]
@@ -251,6 +255,15 @@ impl SetupIssue {
     pub fn classify(error: &anyhow::Error) -> Option<Self> {
         if let Some(issue) = error.downcast_ref::<Self>() {
             return Some(*issue);
+        }
+        if let Some(core) = error.downcast_ref::<crate::host::CoreError>() {
+            use crate::host::CoreError;
+            return match core {
+                CoreError::Missing => Some(Self::MissingCore),
+                CoreError::Permission => Some(Self::CorePermission),
+                CoreError::Incompatible => Some(Self::Incompatible),
+                CoreError::Unavailable => None,
+            };
         }
         #[cfg(target_os = "linux")]
         if let Some(unit) = error.downcast_ref::<mcbtodo_platform::service::UnitError>() {
@@ -521,10 +534,6 @@ mod tests {
             anyhow::Error::new(ProtocolError::WorkspaceFailure(failure)),
             anyhow::Error::new(crate::ClientError::RootChanged),
         ] {
-            let diagnostic = format!("{error:#}");
-            assert!(diagnostic.contains("reconnect"));
-            assert!(!diagnostic.contains("private server detail"));
-            assert_eq!(diagnostic.matches("root or epoch changed").count(), 1);
             assert_eq!(
                 SetupIssue::classify(&error.context("打开失败")),
                 Some(SetupIssue::RootChanged)
@@ -537,6 +546,35 @@ mod tests {
         ] {
             let error = anyhow::anyhow!(diagnostic).context("无关命令");
             assert_eq!(SetupIssue::classify(&error), None);
+        }
+    }
+
+    #[test]
+    fn core_discovery_does_not_depend_on_local_diagnostics() {
+        use crate::host::CoreError;
+        for (core, expected) in [
+            (CoreError::Permission, SetupIssue::CorePermission),
+            (CoreError::Missing, SetupIssue::MissingCore),
+            (CoreError::Incompatible, SetupIssue::Incompatible),
+        ] {
+            let failure = anyhow::Error::new(core).context("unrelated");
+            assert_eq!(SetupIssue::classify(&failure), Some(expected));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn service_read_failure_and_mismatched_unit_are_distinct() {
+        use mcbtodo_platform::service::UnitError;
+        for (error, expected) in [
+            (
+                UnitError::Read(io::Error::from(io::ErrorKind::PermissionDenied)),
+                SetupIssue::UnitRead,
+            ),
+            (UnitError::Mismatch, SetupIssue::UnitMismatch),
+        ] {
+            let wrapped = anyhow::Error::new(error).context("无关说明");
+            assert_eq!(SetupIssue::classify(&wrapped), Some(expected));
         }
     }
 

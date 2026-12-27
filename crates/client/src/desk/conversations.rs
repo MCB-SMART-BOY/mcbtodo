@@ -43,6 +43,8 @@ struct Chat {
     messages: Vec<Message>,
     #[serde(default)]
     pending: Option<Id>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    interrupted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_model: Option<ModelHint>,
 }
@@ -64,6 +66,7 @@ impl Chat {
             updated: 0,
             messages: vec![],
             pending: None,
+            interrupted: false,
             last_model: None,
         }
     }
@@ -238,6 +241,19 @@ impl Desk {
         self.chats.entries.iter().map(Chat::summary).collect()
     }
 
+    /// Read-only record of the interrupted turn. This may contain expanded
+    /// private material and focus flags. It is never editable recovery text.
+    pub fn interrupted_prompt(&self) -> Option<&str> {
+        let chat = &self.chats.entries[0];
+        if !chat.interrupted && chat.pending.is_none() {
+            return None;
+        }
+        let [.., question, reply] = chat.messages.as_slice() else {
+            return None;
+        };
+        (question.user && !reply.user && reply.actor.is_some()).then_some(&question.text)
+    }
+
     pub fn conversation_id(&self) -> Id {
         self.chats.entries[0].id
     }
@@ -361,6 +377,7 @@ impl Desk {
         title: Option<String>,
         additions: Vec<Message>,
         turn: Option<(Id, bool)>,
+        interrupted: bool,
     ) {
         let original = &self.chats.entries[0];
         let hint = if matches!(turn, Some((_, false)))
@@ -409,6 +426,9 @@ impl Desk {
                 }
             } else if !additions.is_empty() {
                 target.pending = None;
+            }
+            if !additions.is_empty() || turn.is_some() {
+                target.interrupted = interrupted;
             }
             target.messages.extend_from_slice(&additions);
             target
@@ -496,7 +516,7 @@ impl Desk {
             }
             self.agent = self.chats.adapters.remove(&target.id);
         }
-        self.record(target, title, vec![], None);
+        self.record(target, title, vec![], None, false);
         Ok(())
     }
 
@@ -527,6 +547,9 @@ impl Desk {
 
     /// Submit a control with the same local history and recovery rules as chat.
     pub fn execute_recorded(&mut self, action: DeskAction) -> Result<()> {
+        if matches!(action, DeskAction::Ask { .. }) {
+            self.reset_turn_progress();
+        }
         let shared = match &action {
             DeskAction::NewChat(_)
             | DeskAction::ChatTitle(_)
@@ -547,6 +570,9 @@ impl Desk {
     /// Interpret text entered by a user. Programmatic actions use execute or
     /// execute_recorded and never go through this command parser.
     pub fn send(&mut self, input: &str) -> Result<()> {
+        if split(input.trim()).0 == "/ask" {
+            self.reset_turn_progress();
+        }
         ensure!(input.trim().len() <= 4096, "请输入 1 至 4096 字节的内容");
         let (cmd, arg) = split(input.trim());
         match cmd {
@@ -573,7 +599,7 @@ impl Desk {
         }
         if cmd == "/recover" {
             self.identity()?;
-            let prompt = self.retry_prompt().context("没有未完成的提问")?;
+            let prompt = self.interrupted_prompt().context("没有未完成的提问")?;
             self.say(format!("上次提问（未重发）\n{prompt}"));
             return Ok(());
         }
@@ -613,7 +639,7 @@ impl Desk {
         skills: &[super::VaultSkill],
         before: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
-        self.question = super::QuestionProgress::NotSent;
+        self.reset_turn_progress();
         let DeskAction::Ask { ref prompt, focus } = action else {
             anyhow::bail!("请提交提问");
         };
@@ -691,6 +717,7 @@ impl Desk {
                 None,
                 vec![question, unknown],
                 Some((id, true)),
+                false,
             );
             ensure!(self.chats.warning.is_none(), "无法保存对话，尚未发送");
             pending = Some((id, false));
@@ -708,9 +735,15 @@ impl Desk {
                     .last()
                     .is_some_and(|m| !m.user && m.actor.is_some()))
         {
-            self.record(self.chats.entries[0].clone(), None, additions, pending);
+            self.record(
+                self.chats.entries[0].clone(),
+                None,
+                additions,
+                pending,
+                ask.is_some() && self.question == super::QuestionProgress::Unknown,
+            );
         } else if pending.is_some() {
-            self.record(self.chats.entries[0].clone(), None, vec![], pending);
+            self.record(self.chats.entries[0].clone(), None, vec![], pending, false);
         }
         result
     }
@@ -901,6 +934,7 @@ mod tests {
             None,
             vec![],
             Some((turn, true)),
+            false,
         );
         let reply = Message {
             user: false,
@@ -915,6 +949,7 @@ mod tests {
             None,
             vec![reply],
             Some((turn, false)),
+            false,
         );
         assert_eq!(desk.last_model(), Some(("opencode", "org/first", false)));
         desk.send("/chat-new 隔离")?;
@@ -1148,7 +1183,7 @@ mod control_tests {
                     .contains("--focus")
             );
             assert!(desk.messages.is_empty());
-            assert!(desk.retry_prompt().is_none());
+            assert!(desk.interrupted_prompt().is_none());
             assert_eq!(desk.conversations()[0].count, 0);
         }
         Ok(())
