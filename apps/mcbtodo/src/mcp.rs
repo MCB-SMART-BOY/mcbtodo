@@ -1,6 +1,7 @@
 //! Local MCP stdio adapter for the configured Vault.
 
 mod daily;
+mod failure;
 mod tools;
 #[cfg(unix)]
 mod workspace;
@@ -14,6 +15,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use chrono_tz::Tz;
+use failure::Failure;
 use mcbtodo_client::daemon_client;
 use mcbtodo_platform::WorkspacePaths;
 use serde_json::{Map, Value, json};
@@ -154,10 +156,15 @@ enum Access {
 impl Server<'_> {
     // Re-check the selected Vault before a call can cross the daemon boundary.
     // A local session must not gain access if the default path is retargeted.
-    fn check_vault(&self) -> Result<(), String> {
+    fn check_vault(&self) -> Result<(), Failure> {
         match daemon_client::owns_vault(self.paths, self.root) {
             Ok(owned) if owned == matches!(self.access, Access::Markdown(Some(_))) => Ok(()),
-            _ => Err("Vault identity changed. Reopen the MCP connection.".into()),
+            _ => Err(Failure::new(
+                mcbtodo_client::workspace::Phase::NotSent,
+                "root_changed",
+                "reconnect",
+                "Vault identity changed. Reopen the MCP connection.",
+            )),
         }
     }
 
@@ -306,14 +313,15 @@ impl Server<'_> {
                 };
                 match response {
                     Ok(data) => {
-                        let mut result =
-                            json!({"content": [{"type": "text", "text": data.to_string()}]});
+                        let mut content = vec![json!({"type": "text", "text": data.to_string()})];
+                        if data["outcome"] == "confirmed" && !data["projection_warning"].is_null() {
+                            content.push(json!({"type":"text","text":"Write confirmed. Refresh and inspect the work. Do not submit it again."}));
+                        }
+                        let mut result = json!({"content":content});
                         result["structuredContent"] = data;
                         result
                     }
-                    Err(message) => json!({
-                        "content": [{"type": "text", "text": message}], "isError": true
-                    }),
+                    Err(failure) => failure.result(),
                 }
             }
             _ => return rpc_error(id, -32601, "Method not found"),

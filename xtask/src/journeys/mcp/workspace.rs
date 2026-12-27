@@ -79,7 +79,11 @@ pub(super) fn single_root(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
     let mut planner = Session::planner(ws)?;
     let tools = reader.inventory()?;
     let delegated = planner.inventory()?;
-    reader.rejected("daily_workbench", json!({"previous_date":DATE}), "base")?;
+    reader.rejected(
+        "daily_workbench",
+        json!({"previous_date":DATE}),
+        "invalid_arguments",
+    )?;
     for name in ["daily_plan_revise", "daily_plan_apply", "daily_plan_undo"] {
         ensure!(
             tools.get(name).is_none() && delegated[name]["annotations"]["destructiveHint"] == true,
@@ -123,7 +127,7 @@ pub(super) fn single_root(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
     reader.rejected(
         "daily_plan_draft",
         json!({"edits":edits,"apply":true}),
-        "unknown",
+        "invalid_arguments",
     )?;
     let plan = reader.call("daily_plan_draft", json!({"edits":edits}))?;
     let id = text(&plan["id"])?;
@@ -154,7 +158,12 @@ pub(super) fn single_root(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
         other.finish()?;
     }
     reader.denied("daily_plan_apply", reviewed(&plan))?;
-    reader.rejected("daily_plan_draft", json!({"edits":edits}), "stale")?;
+    let stale = reader.rejected("daily_plan_draft", json!({"edits":edits}), "stale_version")?;
+    ensure!(
+        stale["outcome"] == "rejected"
+            && stale["code"] == "conflict"
+            && stale["action"] == "refresh"
+    );
     let draft = reader.call("daily_workbench", follow.clone())?;
     ensure!(
         draft["reset"] == false
@@ -164,21 +173,40 @@ pub(super) fn single_root(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
     );
     // A concurrent CLI edit invalidates exactly the decision we reviewed.
     ws.cli(&["edit", a, "草稿"])?;
-    planner.rejected("daily_plan_apply", reviewed(&plan), "stale")?;
+    let expired = planner.rejected("daily_plan_apply", reviewed(&plan), "stale_plan_proof")?;
+    ensure!(
+        expired["outcome"] == "rejected"
+            && expired["action"] == "check_plan"
+            && expired["code"] == "conflict"
+            && expired["plan_id"] == id
+            && expired.get("proof").is_none()
+    );
+    let local = planner.rejected(
+        "daily_plan_revise",
+        json!({"id":id,"only":[1],"proof":plan["proof"]}),
+        "stale_plan_proof",
+    )?;
+    ensure!(
+        local["outcome"] == "not_sent" && local["action"] == "check_plan" && local["plan_id"] == id
+    );
     let fresh = reader.call("daily_plan_show", json!({"id":id}))?;
     ensure!(
         fresh["proof"] != plan["proof"] && fresh["rows"][1]["before"] == "草稿",
         "stale preview"
     );
     let choose = |only: Value| json!({"id":id,"proof":fresh["proof"],"only":only});
-    planner.rejected("daily_plan_revise", choose(json!([0])), "")?;
-    planner.rejected("daily_plan_revise", choose(json!([1, 1])), "duplicate")?;
+    planner.rejected("daily_plan_revise", choose(json!([0])), "invalid_arguments")?;
+    planner.rejected(
+        "daily_plan_revise",
+        choose(json!([1, 1])),
+        "invalid_arguments",
+    )?;
     let revised = planner.call("daily_plan_revise", choose(json!([1, 2])))?;
     ensure!(
         revised["rows"][2]["selected"] == false && shown()? == revised,
         "partial acceptance lost"
     );
-    planner.rejected("daily_plan_apply", reviewed(&fresh), "stale")?;
+    planner.rejected("daily_plan_apply", reviewed(&fresh), "stale_plan_proof")?;
     let current = reader.call("daily_show", json!({"target":a}))?;
     let mut alternatives = edits;
     for edit in alternatives
@@ -225,7 +253,7 @@ pub(super) fn single_root(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
         "missed day rollover"
     );
     daemon.stop()?;
-    reader.rejected("daily_workbench", json!({}), "daemon")?;
+    reader.rejected("daily_workbench", json!({}), "unavailable")?;
     if ws.paths.socket_path().try_exists()? {
         fs::remove_file(ws.paths.socket_path())?;
     }
@@ -257,8 +285,8 @@ pub(super) fn single_root(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
     fs::rename(ws.paths.vault_root(), ws.paths.home_dir().join("original"))?;
     ws.cli(&["workspace", "init", "Replacement"])?;
     let _other = ws.start()?;
-    reader.rejected("daily_plan_list", json!({}), "reconnect")?;
-    planner.rejected("daily_plan_undo", reviewed(&applied), "reconnect")?;
+    reader.rejected("daily_plan_list", json!({}), "root_changed")?;
+    planner.rejected("daily_plan_undo", reviewed(&applied), "root_changed")?;
     reader.finish()?;
     planner.finish()
 }
@@ -379,25 +407,41 @@ fn scoped_session(
             && list(&board["plans"])?.is_empty(),
         "unexpected scope view"
     );
-    session.rejected("daily_show", json!({"target":outside}), "scope")?;
-    session.rejected("daily_plan_show", json!({"id":outside_plan}), "scope")?;
+    session.rejected("daily_show", json!({"target":outside}), "invalid_request")?;
+    session.rejected(
+        "daily_plan_show",
+        json!({"id":outside_plan}),
+        "invalid_request",
+    )?;
     let revision = &board["view"]["cursor"]["digest"];
     let due = |id| json!({"action":"due","id":id,"date":DATE,"expected_revision":revision});
     ensure!(
         root.call("daily_show", json!({"target":item}))?["rows"][0]["item"]["id"] == item,
         "global view omitted a child scope"
     );
-    root.rejected("daily_plan_draft", json!({"edits":[due(item)]}), "scope")?;
+    root.rejected(
+        "daily_plan_draft",
+        json!({"edits":[due(item)]}),
+        "invalid_request",
+    )?;
     session.rejected(
         "daily_plan_draft",
         json!({"edits":[due(item),due(outside)]}),
-        "scope",
+        "invalid_request",
     )?;
     let link =
         json!({"action":"depend","id":item,"prerequisite":outside,"expected_revision":revision});
-    session.rejected("daily_plan_draft", json!({"edits":[link]}), "scope")?;
+    session.rejected(
+        "daily_plan_draft",
+        json!({"edits":[link]}),
+        "invalid_request",
+    )?;
     let draft = session.call("daily_plan_draft", json!({"edits":[due(item)]}))?;
-    root.rejected("daily_plan_show", json!({"id":draft["id"]}), "scope")?;
+    root.rejected(
+        "daily_plan_show",
+        json!({"id":draft["id"]}),
+        "invalid_request",
+    )?;
     let id = text(&draft["id"])?;
     let proposal = ws.json(&["--scope", scope, "plan", "show", id])?;
     let hint = ws.cli(&["--scope", scope, "plan", "show", id])?;
@@ -490,16 +534,21 @@ fn delegated_work(
         json!({"op":"put","id":new,"home":scope,"media":"text/plain","text":"forbidden"}),
         json!({"op":"undo","commit":new}),
     ] {
-        actor.rejected(submit, request(1, base, json!([forbidden])), "scope")?;
+        let code = if matches!(forbidden["op"].as_str(), Some("scope" | "put" | "undo")) {
+            "invalid_arguments"
+        } else {
+            "permission_denied"
+        };
+        actor.rejected(submit, request(1, base, json!([forbidden])), code)?;
     }
     let receipt = actor.call(submit, create.clone())?;
     ensure!(
         receipt["created"] == json!([new]) && actor.call(submit, create)? == receipt,
         "work admission or receipt replay failed"
     );
-    actor.rejected(submit, request(1, base, json!([add])), "reused")?;
+    actor.rejected(submit, request(1, base, json!([add])), "conflict")?;
     let change = json!([{"op":"done","items":[item]}]);
-    actor.rejected(submit, request(2, base, change.clone()), "stale")?;
+    actor.rejected(submit, request(2, base, change.clone()), "stale_version")?;
     let complete = request(2, &receipt["cursor"], change);
     let done = actor.call(submit, complete.clone())?;
     let replay: Value = serde_json::from_str(&ws.cli(&["workspace", "receipt", &key(2)])?)?;
@@ -528,7 +577,7 @@ fn delegated_work(
         replacement.rejected(
             submit,
             request(4, &reopened["cursor"], json!([malformed])),
-            "expected a work request",
+            "invalid_arguments",
         )?;
     }
     let block = json!({"start":"2026-12-19T11:00:00Z","end":"2026-12-19T11:30:00Z"});

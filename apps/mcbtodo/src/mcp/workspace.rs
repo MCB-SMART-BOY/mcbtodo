@@ -1,12 +1,15 @@
 //! One stdio session is bound to one daemon root and epoch. A proof names a
 //! preview. It grants no authority. The catalog also gates dispatch by name.
 use super::{
-    Server,
+    Failure, Server,
     daily::{self, Tool, available, draft, read, write},
 };
 use crate::planning::{self, Caller};
-use anyhow::{Context, Result, bail, ensure};
-use mcbtodo_client::workspace::ToolSession;
+use anyhow::Result;
+use mcbtodo_client::{
+    ClientError,
+    workspace::{FailureReason, OperationEffect, Phase, ToolSession, WorkspaceError},
+};
 use mcbtodo_domain::{
     Id,
     planning::{MAX_PLAN_ROWS, PlanChoice, PlanRequest, PlanResponse},
@@ -27,7 +30,7 @@ const NOTES: Tool = read(
 );
 const SUBMIT: Tool = write(
     "workspace_submit",
-    "Submit one work transaction. Copy base from daily_workbench view.cursor. For add, use the workspace's scope as home. Generate fresh request and item UUIDs. Retry uncertain outcomes only with the identical request. Done and reopen must be standalone actions. Use schedule only for work with at most one interval. For segments, replace all intervals in order, including the original block. Use an empty array to clear them.",
+    "Submit one work transaction. Copy base from daily_workbench view.cursor. For add, use the workspace's scope as home. Generate fresh request and item UUIDs. If the reply is lost, check the receipt using the original identity, scope and request UUID. Never resubmit automatically. Done and reopen must be standalone actions. Use schedule only for work with at most one interval. For segments, replace all intervals in order, including the original block. Use an empty array to clear them.",
     &["request"],
     &[],
 );
@@ -91,7 +94,7 @@ const TOOLS: &[Tool] = &[
     ),
     read(
         "daily_plan_list",
-        "List shared plans, newest decision first. Check before retrying a missing draft reply.",
+        "List shared plans, newest decision first. Check here if a draft reply is lost. Do not resubmit automatically.",
         &[],
         &[],
     ),
@@ -257,98 +260,121 @@ impl Access {
         server: &Server<'_>,
         name: &str,
         args: &Map<String, Value>,
-    ) -> Option<Result<Value, String>> {
+    ) -> Option<Result<Value, Failure>> {
         let tool = self.tools().find(|tool| tool.name == name)?;
         Some(
             tool.validate(args)
-                .and_then(|()| self.execute(server, name, args))
-                .map_err(|error| format!("{error:#}")),
+                .and_then(|()| self.execute(server, name, args)),
         )
     }
 
-    fn execute(&self, server: &Server<'_>, name: &str, args: &Map<String, Value>) -> Result<Value> {
+    fn execute(
+        &self,
+        server: &Server<'_>,
+        name: &str,
+        args: &Map<String, Value>,
+    ) -> Result<Value, Failure> {
         let mut workspace = self.session.workspace();
         let timezone = server.timezone;
-        let text = |key: &str| {
+        let text = |key: &'static str| {
             args.get(key)
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
-                .with_context(|| format!("Expected a nonempty string for {key}"))
+                .ok_or_else(|| Failure::invalid(key))
         };
-        let date = |key: &str| {
+        let date = |key: &'static str| {
             args.get(key)
-                .map(|_| parse_date(text(key)?).context("Expected YYYY-MM-DD"))
+                .map(|_| parse_date(text(key)?).map_err(|_| Failure::invalid(key)))
                 .transpose()
         };
         let cursor = || {
             serde_json::from_value::<Cursor>(args["base"].clone())
-                .context("Expected a complete base cursor")
+                .map_err(|_| Failure::invalid("base"))
         };
         let limit = args
             .get("limit")
             .map(|v| serde_json::from_value::<usize>(v.clone()))
-            .transpose()?
+            .transpose()
+            .map_err(|_| Failure::invalid("limit"))?
             .unwrap_or(25);
-        ensure!((1..=100).contains(&limit), "Expected limit in 1..=100");
+        if !(1..=100).contains(&limit) {
+            return Err(Failure::invalid("limit"));
+        }
         match name {
             "scope_notes" => {
-                return Ok(serde_json::to_value(workspace.notes()?)?);
+                return Ok(json!(workspace.notes().map_err(read_error)?));
             }
             "daily_whoami" => {
-                return Ok(serde_json::to_value(workspace.whoami()?)?);
+                return Ok(json!(workspace.whoami().map_err(read_error)?));
             }
             "workspace_submit" => {
                 let req = serde_json::from_value::<Request>(args["request"].clone())
-                    .context("Expected a work request")?;
-                ensure!(
-                    !req.actions
-                        .iter()
-                        .any(|a| matches!(a, mcbtodo_domain::workspace::Action::Undo { .. })),
-                    "completion undo is outside the MCP work scope"
-                );
-                ensure!(
-                    !req.actions
-                        .iter()
-                        .any(|a| matches!(a, Action::Assign { .. } | Action::Run { .. })),
-                    "assignments and execution records are outside the MCP work scope"
-                );
-                let receipt = workspace.work(req)?;
-                return Ok(serde_json::to_value(receipt)?);
+                    .map_err(|_| Failure::invalid("request"))?;
+                // Admit exactly the operations described by work_schema.
+                if req.actions.iter().any(|action| {
+                    !matches!(
+                        action,
+                        Action::Add { .. }
+                            | Action::Edit { .. }
+                            | Action::Due { .. }
+                            | Action::Schedule { .. }
+                            | Action::Segments { .. }
+                            | Action::Inbox { .. }
+                            | Action::Require { .. }
+                            | Action::Done { .. }
+                            | Action::Reopen { .. }
+                    )
+                }) {
+                    return Err(Failure::invalid("request.actions"));
+                }
+                let key = req.request_id;
+                let receipt = workspace.work(req).map_err(|error| {
+                    workspace_error(
+                        error,
+                        OperationEffect::Receipt(key),
+                        self.session.scope(),
+                        None,
+                    )
+                })?;
+                return Ok(json!(receipt));
             }
             "daily_week" => {
-                return Ok(serde_json::to_value(
-                    workspace.week(timezone, date("date")?)?,
-                )?);
+                return Ok(json!(
+                    workspace
+                        .week(timezone, date("date")?)
+                        .map_err(read_error)?
+                ));
             }
             "workspace_scopes" => {
-                let scopes = workspace.scopes(date("date")?)?;
+                let scopes = workspace.scopes(date("date")?).map_err(read_error)?;
                 return Ok(json!({"scopes":scopes}));
             }
             "daily_workbench" => {
-                ensure!(
-                    args.contains_key("base") == args.contains_key("previous_date"),
-                    "Supply both base and previous_date for an update"
-                );
+                if args.contains_key("base") != args.contains_key("previous_date") {
+                    return Err("Supply both base and previous_date for an update.".into());
+                }
                 let since = date("previous_date")?
                     .map(|d| cursor().map(|base| (base, d)))
                     .transpose()?;
-                let mut update = workspace.board(timezone, date("date")?, since)?;
+                let mut update = workspace
+                    .board(timezone, date("date")?, since)
+                    .map_err(read_error)?;
                 if self.session.scope().is_some() {
                     update.scopes = None;
                 }
                 update.view.omit_execution();
-                let mut response = serde_json::to_value(update)?;
+                let mut response = json!(update);
                 response["scope"] = json!(self.session.home());
                 return Ok(response);
             }
             "workspace_changes" => {
-                let mut page = workspace.changes(cursor()?, limit)?;
+                let mut page = workspace.changes(cursor()?, limit).map_err(read_error)?;
                 for change in page.batches.iter_mut().flat_map(|b| &mut b.changes) {
                     if let Change::Item(item) | Change::RemovedItem(item) = change {
                         item.execution = Default::default();
                     }
                 }
-                return Ok(serde_json::to_value(page)?);
+                return Ok(json!(page));
             }
             _ => {}
         }
@@ -365,29 +391,35 @@ impl Access {
                 targets: targets()?,
             },
             _ => {
-                return proposal(name, args, |request| workspace.plan(timezone, request));
+                return proposal(name, args, self.session.scope(), |request| {
+                    workspace.plan(timezone, request)
+                });
             }
         };
-        let mut view = workspace.query(timezone, query, date("date")?, Some(limit))?;
+        let mut view = workspace
+            .query(timezone, query, date("date")?, Some(limit))
+            .map_err(read_error)?;
         view.omit_execution();
-        Ok(serde_json::to_value(view)?)
+        Ok(json!(view))
     }
 }
 
 fn proposal(
     name: &str,
     args: &Map<String, Value>,
+    scope: Option<Id>,
     mut plan: impl FnMut(PlanRequest) -> Result<PlanResponse>,
-) -> Result<Value> {
-    let id = || serde_json::from_value::<Id>(args["id"].clone()).context("Expected a plan UUID");
+) -> Result<Value, Failure> {
+    let id =
+        || serde_json::from_value::<Id>(args["id"].clone()).map_err(|_| Failure::invalid("id"));
     let proof = || {
         args["proof"]
             .as_str()
             .filter(|p| !p.is_empty())
             .map(str::to_owned)
-            .context("Expected a plan proof")
+            .ok_or_else(|| Failure::invalid("proof"))
     };
-    let edits = || planning::edits(&args["edits"], Caller::Mcp);
+    let edits = || planning::edits(&args["edits"], Caller::Mcp).map_err(Failure::edits);
     let request = match name {
         "daily_plan_list" => PlanRequest::List,
         "daily_plan_show" => PlanRequest::Show { id: id()? },
@@ -406,7 +438,7 @@ fn proposal(
         "daily_plan_revise" => {
             let (id, proof) = (id()?, proof()?);
             let only = serde_json::from_value::<Vec<NonZeroUsize>>(args["only"].clone())
-                .context("Expected one-based row numbers")?;
+                .map_err(|_| Failure::invalid("only"))?;
             let mut rows = if args.contains_key("edits") {
                 edits()?
                     .into_iter()
@@ -416,25 +448,164 @@ fn proposal(
                     })
                     .collect()
             } else {
-                let PlanResponse::Plan(current) = plan(PlanRequest::Show { id })? else {
-                    bail!("Expected a plan")
+                // Failure of the preliminary read means no revise was sent.
+                let current = plan(PlanRequest::Show { id }).map_err(|error| {
+                    let cause = error
+                        .downcast_ref::<WorkspaceError>()
+                        .map_or(ClientError::InvalidResponse, |e| e.cause);
+                    preflight(cause, scope, id)
+                })?;
+                let PlanResponse::Plan(current) = current else {
+                    return Err(preflight(ClientError::InvalidResponse, scope, id));
                 };
-                ensure!(
-                    current.proof == proof,
-                    "Stale plan proof. Review the new differences."
-                );
+                if current.proof != proof {
+                    return Err(preflight(
+                        ClientError::Reason(FailureReason::StalePlanProof),
+                        scope,
+                        id,
+                    ));
+                }
                 current.choices()
             };
-            planning::select(&mut rows, &only)?;
+            planning::select(&mut rows, &only).map_err(|_| Failure::invalid("only"))?;
             PlanRequest::Revise { id, proof, rows }
         }
-        _ => bail!("Unknown plan operation"),
+        _ => unreachable!("tool catalog restricts plan operations"),
     };
-    match plan(request)? {
+    let (effect, key) = match &request {
+        PlanRequest::List | PlanRequest::Show { .. } | PlanRequest::Workbench { .. } => {
+            (OperationEffect::ReadOnly, None)
+        }
+        PlanRequest::Apply { id, .. }
+        | PlanRequest::Undo { id, .. }
+        | PlanRequest::Revise { id, .. } => (OperationEffect::Plan, Some(*id)),
+        PlanRequest::Draft { .. } | PlanRequest::DraftFromNotes { .. } => {
+            (OperationEffect::Plan, None)
+        }
+    };
+    let failed = |error| workspace_error(error, effect, scope, key);
+    match plan(request).map_err(failed)? {
         PlanResponse::Plans(plans) => Ok(json!({"plans":plans})),
-        PlanResponse::Plan(plan) => Ok(serde_json::to_value(plan)?),
-        _ => bail!("Unexpected plan response"),
+        PlanResponse::Plan(plan) => Ok(json!(plan)),
+        _ => Err(failed(ClientError::InvalidResponse.into())),
     }
+}
+
+fn read_error(error: anyhow::Error) -> Failure {
+    workspace_error(error, OperationEffect::ReadOnly, None, None)
+}
+
+fn preflight(cause: ClientError, scope: Option<Id>, id: Id) -> Failure {
+    describe(WorkspaceError {
+        phase: Phase::NotSent,
+        code: None,
+        reason: cause.reason(),
+        cause,
+        effect: OperationEffect::Plan,
+        scope,
+        plan_id: Some(id),
+        request_id: None,
+    })
+}
+
+fn workspace_error(
+    error: anyhow::Error,
+    effect: OperationEffect,
+    scope: Option<Id>,
+    plan_id: Option<Id>,
+) -> Failure {
+    if let Some(failure) = error.downcast_ref::<WorkspaceError>() {
+        return describe(*failure);
+    }
+    // Unexpected SDK validation failures still cannot disprove a commit.
+    describe(WorkspaceError {
+        phase: if effect.is_write() {
+            Phase::Unknown
+        } else {
+            Phase::ReadFailed
+        },
+        cause: error
+            .downcast_ref::<ClientError>()
+            .copied()
+            .unwrap_or(ClientError::InvalidResponse),
+        code: None,
+        reason: None,
+        effect,
+        scope,
+        plan_id,
+        request_id: if let OperationEffect::Receipt(key) = effect {
+            Some(key)
+        } else {
+            None
+        },
+    })
+}
+
+fn describe(error: WorkspaceError) -> Failure {
+    use ClientError::*;
+    let (action, advice) = match error.recovery() {
+        Some(OperationEffect::Receipt(_)) => (
+            "check_receipt",
+            "Check the original request receipt under the same identity and scope. A missing receipt is inconclusive.",
+        ),
+        Some(OperationEffect::Plan) if error.plan_id.is_some() => (
+            "check_plan",
+            "Use daily_plan_show under the same identity and scope.",
+        ),
+        Some(OperationEffect::Plan) => (
+            "check_plans",
+            "Inspect daily_plan_list under the same identity and scope.",
+        ),
+        Some(_) => ("check_workspace", "Verify the original workspace state."),
+        None => match error.cause {
+            PermissionDenied | Authentication => {
+                ("check_access", "Verify the session and scope permissions.")
+            }
+            RootChanged | ContextMismatch => (
+                "reconnect",
+                "Check the workspace identity and reopen the connection.",
+            ),
+            Unavailable | Timeout | Incompatible | InvalidResponse => {
+                ("check_service", "Check the service and its version.")
+            }
+            ReplyTooLarge => ("reduce_size", "Request a smaller result."),
+            Reason(FailureReason::PlanRequired) => {
+                ("review_request", "Use the reviewed plan operation.")
+            }
+            _ if error.plan_id.is_some() && error.reason.is_some() => (
+                "check_plan",
+                "Use daily_plan_show to review the current status, selection and proof.",
+            ),
+            _ if error.cause.is_conflict() => {
+                ("refresh", "Refresh daily_workbench and review the changes.")
+            }
+            _ => (
+                "review_request",
+                "Check the requested operation, scope and arguments.",
+            ),
+        },
+    };
+    let code = error
+        .code
+        .map_or_else(|| json!(error.cause.as_str()), |code| json!(code));
+    let mut failure = Failure::new(error.phase, code, action, advice);
+    failure.message = format!("{}. {}", error.cause, failure.message);
+    if let Some(reason) = error.reason {
+        failure.data["reason"] = json!(reason);
+    }
+    // Only expose keys from the original request where needed for recovery.
+    if error.phase == Phase::Unknown || error.reason.is_some() {
+        if let Some(id) = error.scope {
+            failure.data["scope"] = json!(id);
+        }
+        if let Some(id) = error.plan_id {
+            failure.data["plan_id"] = json!(id);
+        }
+        if let Some(id) = error.request_id {
+            failure.data["request_id"] = json!(id);
+        }
+    }
+    failure
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -519,11 +690,19 @@ fn missing_work_reply_reports_the_request_key_and_replays_after_reopen() -> Resu
             Ok(caller.join().expect("MCP client"))
         })?;
         if drop_reply {
-            let message = result.unwrap_err();
-            assert!(
-                message.contains("outcome unknown") && message.contains(&key.to_string()),
-                "{message}"
+            let failure = result.unwrap_err().result();
+            let data = &failure["structuredContent"];
+            assert_eq!(failure["isError"], true);
+            assert_eq!(data["outcome"], "unknown");
+            assert_eq!(data["request_id"], json!(key));
+            assert_eq!(data["scope"], json!(base.root));
+            assert_eq!(data["action"], "check_receipt");
+            assert!(!failure.to_string().contains(&work.to_string()));
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
             );
+            assert_eq!(owner.status()?.published, 1);
         } else {
             let receipt = result.unwrap();
             assert_eq!(receipt["created"], json!([work]));
