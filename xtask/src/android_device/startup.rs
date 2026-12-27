@@ -163,16 +163,16 @@ fn window_security(dump: &str, focus: &str) -> &'static str {
     }
 }
 
-fn launcher_ready(home: &str, activities: &str, windows: &str) -> bool {
+fn launcher_focus<'a>(home: &str, activities: &str, windows: &'a str) -> Option<(u32, &'a str)> {
     let ours = |component: &str| {
         component
             .split_once('/')
             .is_some_and(|(pkg, activity)| pkg == home && !activity.is_empty())
     };
-    resumed(activities).is_ok_and(|(component, _)| ours(component))
-        && focus_window(windows)
-            .and_then(|id| id.split_once(" u0 "))
-            .is_some_and(|(_, name)| ours(name))
+    let (component, task) = resumed(activities).ok()?;
+    let focus = focus_window(windows)?;
+    let (_, name) = focus.split_once(" u0 ")?;
+    (ours(component) && ours(name)).then_some((task, focus))
 }
 
 impl Phone<'_> {
@@ -248,7 +248,10 @@ mod tests {
     fn only_the_resolved_home_can_finish_initialization() {
         let active = "topResumedActivity=ActivityRecord{123 u0 home/.Main t7}";
         let window = "mCurrentFocus=Window{123 u0 home/.Main}";
-        assert!(launcher_ready("home", active, window));
+        assert_eq!(
+            launcher_focus("home", active, window),
+            Some((7, "123 u0 home/.Main"))
+        );
         for other in [
             "home.other/.Main",
             "Application Error: home",
@@ -256,14 +259,10 @@ mod tests {
             "home/",
         ] {
             let foreign = window.replace("home/.Main", other);
-            assert!(!launcher_ready("home", active, &foreign));
+            assert!(launcher_focus("home", active, &foreign).is_none());
         }
-        assert!(!launcher_ready(
-            "home",
-            &active.replace("home/", "other/"),
-            window
-        ));
-        assert!(!launcher_ready("home", active, "mCurrentFocus=null"));
+        assert!(launcher_focus("home", &active.replace("home/", "other/"), window).is_none());
+        assert!(launcher_focus("home", active, "mCurrentFocus=null").is_none());
         let xml = format!(
             r#"<node index="0" package="{PACKAGE}" resource-id="{PACKAGE}:id/title" text="NEVER-LOG"/>"#
         );
