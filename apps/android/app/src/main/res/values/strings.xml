@@ -8,8 +8,10 @@
     <string name="handoff_writing">正在迁出并校验…</string>
     <string name="handoff_cancelled">已取消迁出，原数据仍保留在本机。</string>
     <string name="handoff_failed">迁出未完成。请勿导入未验证的文件。请检查存储空间和文件读写权限，换一个新位置重试。</string>
+    <string name="handoff_failed_cleanup">未能核对迁出文件，请勿导入。应用内临时副本也未能清理，请保留原始数据，检查文件读写权限和可用空间。</string>
     <string name="handoff_retry">重新选择位置并迁出</string>
     <string name="handoff_again">再迁出一份</string>
+    <string name="handoff_done_cleanup">已读回并验证 %1$d 项工作。应用内临时副本未能清理，无需再次迁出。\n\nSHA-256\n%2$s\n\n请在正式版导入时核对摘要和工作数量。</string>
     <string name="handoff_done">迁出成功，已读回并验证 %1$d 项工作。\n\nSHA-256\n%2$s\n\n请在正式版首次启动时选择“导入工作区”，选取刚保存的文件，核对上述摘要和任务数量。</string>
     <string name="provider_missing">找不到可以打开文件的应用。</string>
 </resources>

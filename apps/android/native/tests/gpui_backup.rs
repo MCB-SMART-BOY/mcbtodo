@@ -2,7 +2,10 @@
 //! explicit approval protocol as UpgradeActivity. No Android runtime required.
 use mcbtodo_application::workspace::Workspace;
 use mcbtodo_domain::Id;
-use mcbtodo_mobile::{dispatch, handoff};
+use mcbtodo_mobile::{
+    dispatch,
+    handoff::{self, Failure},
+};
 use mcbtodo_platform::private_file::open_private_file;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -262,8 +265,9 @@ fn two_restores_keep_the_original_decision_read_only_and_include_new_work() {
     }
 }
 
-fn rejected(files: &Path, backup: &Path) {
-    assert!(handoff::export_gpui(files, backup).is_err());
+fn rejected(files: &Path, backup: &Path, expected: Failure) {
+    let error = handoff::export_gpui(files, backup).unwrap_err();
+    assert_eq!(error.downcast_ref::<Failure>(), Some(&expected));
     assert!(
         fs::symlink_metadata(files.join(OUTPUT))
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -313,9 +317,13 @@ fn unapproved_or_inconsistent_history_cannot_be_exported() {
     wrong_epoch["target"]["epoch"] = json!(Id::new_v4());
     let mut false_receipt = original.clone();
     false_receipt["receipt"] = json!({"matched":original["receipt"]["missing"]});
-    for bad in [unapproved, wrong_epoch, false_receipt] {
+    for (bad, expected) in [
+        (unapproved, Failure::WrongInstallation),
+        (wrong_epoch, Failure::WrongInstallation),
+        (false_receipt, Failure::Verification),
+    ] {
         fs::write(files.join(RECORD), bad.to_string()).unwrap();
-        rejected(files, &backup);
+        rejected(files, &backup, expected);
     }
     fs::write(files.join(RECORD), original.to_string()).unwrap();
     assert!(handoff::export_gpui(files, &backup).is_ok());
@@ -329,19 +337,51 @@ fn foreign_damaged_expired_or_busy_snapshots_publish_no_document() {
     let other = tempfile::tempdir().unwrap();
     let foreign = Workspace::create(&other.path().join("other"), "其他库").unwrap();
     let unrelated = snapshot(files, &foreign);
-    rejected(files, &unrelated.path().join("backup"));
+    rejected(
+        files,
+        &unrelated.path().join("backup"),
+        Failure::WrongInstallation,
+    );
 
     let work = snapshot(files, &db);
     let backup = work.path().join("backup");
     let lock = open_private_file(&files.join(".mcbtodo/state/android-open.lock")).unwrap();
     lock.lock().unwrap();
-    rejected(files, &backup);
+    rejected(files, &backup, Failure::VerifyBusy);
     drop(lock);
     fs::write(files.join(INPUT), b"incomplete").unwrap();
-    rejected(files, &backup);
+    rejected(files, &backup, Failure::WrongInstallation);
     fs::remove_file(files.join(INPUT)).unwrap();
     fs::write(backup.join("workspace.sqlite3"), b"truncated").unwrap();
-    rejected(files, &backup);
+    rejected(files, &backup, Failure::Verification);
     work.close().unwrap();
-    rejected(files, &backup);
+    rejected(files, &backup, Failure::Verification);
+}
+
+#[test]
+fn capture_never_replays_an_uncertain_owner_or_exposes_private_errors() {
+    use anyhow::Context;
+    let home = fresh();
+    let files = home.path();
+    let _db = Workspace::create(&files.join(VAULT), "private fixture").unwrap();
+    let original = files.join(OUTPUT);
+    fs::write(&original, "previous export").unwrap();
+    let raw = handoff::with_owner(files, r#"{"op":"backup"}"#, |paths, _| {
+        for name in ["android-backup.lock", "android-open.lock", ".settings.lock"] {
+            let lock = open_private_file(&paths.state_dir().join(name))?;
+            assert!(matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)));
+        }
+        // A duplicate attempt would find this marker and fail the test.
+        fs::File::create_new(paths.home_dir().join("once"))?;
+        Err(std::io::Error::other("private URI, token, and request"))
+            .context(Failure::RecoveryRequired)
+    });
+    assert_eq!(
+        serde_json::from_str::<Value>(&raw).unwrap(),
+        json!({
+            "ok":false, "stage":"owner", "code":"recovery_required"
+        })
+    );
+    assert!(files.join("once").is_file());
+    assert_eq!(fs::read(original).unwrap(), b"previous export");
 }

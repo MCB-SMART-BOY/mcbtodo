@@ -25,7 +25,7 @@ fn reject(root: &Path, payload: &Value, code: &str) {
     let error = send(root, payload);
     assert_eq!(error["ok"], false, "{error}");
     assert_eq!(error["code"], code, "{error}");
-    assert!(!error["error"].as_str().unwrap().is_empty());
+    assert!(error.get("error").is_none());
     assert_eq!(error["items"], json!([]));
     assert!(error.get("cursor").is_none());
 }

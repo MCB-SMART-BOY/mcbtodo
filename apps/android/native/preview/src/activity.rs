@@ -93,19 +93,30 @@ fn render(env: &mut JNIEnv, a: &JObject) -> Result<()> {
         Flow::Writing => ("handoff_writing", None),
         Flow::Unavailable => ("handoff_retry", Some("provider_missing")),
         Flow::Failed => ("handoff_retry", Some("handoff_failed")),
+        Flow::FailedCleanup => ("handoff_retry", Some("handoff_failed_cleanup")),
         Flow::Cancelled => ("handoff_retry", Some("handoff_cancelled")),
-        Flow::Done { .. } => ("handoff_again", None),
+        Flow::Done(_) => ("handoff_again", None),
     };
     text(env, a, &action, caption)?;
     if state == Flow::Writing {
         schedule_update(env, a, &action)?;
     }
-    let visible = message.is_some() || matches!(state, Flow::Done { .. });
+    let visible = message.is_some() || matches!(state, Flow::Done(_));
     if let Some(name) = message {
         text(env, a, &status, name)?;
     }
-    if let Flow::Done { count, digest } = state {
-        let id = resource(env, a, "string", "handoff_done")?;
+    if let Flow::Done(transfer::Verified {
+        count,
+        digest,
+        cleanup_failed,
+    }) = state
+    {
+        let name = if cleanup_failed {
+            "handoff_done_cleanup"
+        } else {
+            "handoff_done"
+        };
+        let id = resource(env, a, "string", name)?;
         let fmt = env
             .call_method(a, "getString", "(I)Ljava/lang/String;", &[JValue::Int(id)])?
             .l()?;
@@ -233,11 +244,14 @@ fn write(env: &mut JNIEnv, a: &JObject, uri: JObject) -> Result<()> {
         .spawn(move || {
             // A failed VM attachment also needs to wake the retry UI. The
             // foreground View schedules its own update while a write is active.
-            let summary = vm.attach_current_thread().ok().and_then(|mut worker| {
-                let result = transfer::export(&mut worker, app.as_obj(), target.as_obj());
-                drop((app, target));
-                result.ok()
-            });
+            let summary = vm
+                .attach_current_thread()
+                .map_err(anyhow::Error::from)
+                .and_then(|mut worker| {
+                    let result = transfer::export(&mut worker, app.as_obj(), target.as_obj());
+                    drop((app, target));
+                    result
+                });
             screen().state = Flow::complete(summary);
         })?;
     Ok(())

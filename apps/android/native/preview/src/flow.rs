@@ -1,5 +1,6 @@
 //! Persist only presentation state. A URI, permission or unconfirmed result must
 //! never be replayed on process recreation.
+use crate::transfer::{Cleanup, Verified};
 use serde::{Deserialize, Serialize};
 
 pub const REQUEST: i32 = 4103;
@@ -14,10 +15,8 @@ pub enum Flow {
     Unavailable,
     Writing,
     Failed,
-    Done {
-        count: u64,
-        digest: String,
-    },
+    FailedCleanup,
+    Done(Verified),
 }
 
 impl Flow {
@@ -30,28 +29,32 @@ impl Flow {
         }
         match serde_json::from_slice(bytes) {
             Ok(Self::Writing) | Err(_) => Self::Failed,
-            Ok(Self::Done { count, digest }) => Self::complete(Some((count, digest))),
+            Ok(Self::Done(verified)) => Self::complete(Ok(verified)),
             Ok(other) => other,
         }
     }
     pub fn reattach(&mut self, saved: Self) {
         // A live worker owns the transfer. A result obtained after Android
         // saved the writing state wins over its conservative failure fallback.
-        if *self == Self::Writing || (matches!(self, Self::Done { .. }) && saved == Self::Failed) {
+        if *self == Self::Writing
+            || (matches!(self, Self::Done(_) | Self::FailedCleanup) && saved == Self::Failed)
+        {
             return;
         }
         *self = saved;
     }
-    pub fn complete(summary: Option<(u64, String)>) -> Self {
+    pub fn complete(summary: anyhow::Result<Verified>) -> Self {
         match summary {
-            Some((count, digest))
-                if digest.len() == 64
-                    && digest
+            Ok(receipt)
+                if receipt.digest.len() == 64
+                    && receipt
+                        .digest
                         .bytes()
                         .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) =>
             {
-                Self::Done { count, digest }
+                Self::Done(receipt)
             }
+            Err(error) if error.is::<Cleanup>() => Self::FailedCleanup,
             _ => Self::Failed,
         }
     }
@@ -99,7 +102,11 @@ mod tests {
         let mut live = Flow::Writing;
         live.reattach(Flow::Failed);
         assert_eq!(live, Flow::Writing);
-        let done = Flow::complete(Some((2, "a".repeat(64))));
+        let done = Flow::complete(Ok(Verified {
+            count: 2,
+            digest: "a".repeat(64),
+            cleanup_failed: false,
+        }));
         let mut completed = done.clone();
         completed.reattach(Flow::restore(&serde_json::to_vec(&Flow::Writing).unwrap()));
         assert_eq!(completed, done);
@@ -124,9 +131,22 @@ mod tests {
         assert_eq!(Flow::restore(&[]), Flow::Idle);
         assert_eq!(Flow::restore(b"invalid"), Flow::Failed);
         assert_eq!(Flow::restore(&[1; MAX_SAVED + 1]), Flow::Failed);
-        assert_eq!(Flow::complete(Some((4, "no".to_owned()))), Flow::Failed);
-        let done = Flow::complete(Some((4, "a".repeat(64))));
-        assert!(matches!(done, Flow::Done { .. }));
+        let receipt = |digest| {
+            Ok(Verified {
+                count: 4,
+                digest,
+                cleanup_failed: true,
+            })
+        };
+        assert_eq!(Flow::complete(receipt("no".to_owned())), Flow::Failed);
+        let done = Flow::complete(receipt("a".repeat(64)));
+        assert!(matches!(
+            done,
+            Flow::Done(Verified {
+                cleanup_failed: true,
+                ..
+            })
+        ));
         assert_eq!(Flow::restore(&serde_json::to_vec(&done).unwrap()), done);
         let mut again = Flow::Unavailable;
         assert!(again.begin());

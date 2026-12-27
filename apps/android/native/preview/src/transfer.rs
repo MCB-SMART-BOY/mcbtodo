@@ -19,6 +19,22 @@ const ARCHIVE_LIMIT: u64 = 256 * 1024 * 1024;
 const RECORD_LIMIT: u64 = 4 * 1024 * 1024;
 const CHUNK: usize = 32 * 1024;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Verified {
+    pub count: u64,
+    pub digest: String,
+    pub cleanup_failed: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct Cleanup(io::Error);
+
+impl std::fmt::Display for Cleanup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "private cleanup ({:?})", self.0.kind())
+    }
+}
+
 // Read UTF-16 strictly. A lossy UTF-8 conversion would change the original
 // request, including damaged evidence that must never be parsed and resubmitted.
 fn text(env: &mut JNIEnv, value: &JObject) -> Result<String> {
@@ -201,7 +217,7 @@ fn read_count(n: i32) -> Result<usize> {
 fn finish<T>(env: &JNIEnv, result: Result<T>) -> Result<T> {
     if env.exception_check()? {
         env.exception_clear()?;
-        bail!("Android operation failed");
+        return result.and_then(|_| bail!("Android operation failed"));
     }
     result
 }
@@ -214,8 +230,10 @@ fn with_stream(
     ensure!(!stream.is_null(), "provider returned no stream");
     let result = transfer(env);
     let result = finish(env, result);
-    env.call_method(stream, "close", "()V", &[])?.v()?;
-    result
+    let close = env
+        .call_method(stream, "close", "()V", &[])
+        .and_then(|v| v.v());
+    result.and(finish(env, close.map_err(Into::into)))
 }
 
 fn send(
@@ -297,7 +315,7 @@ fn archive(
     files: &Path,
     command: &Value,
     transfer: impl FnOnce(&mut File, u64, &str) -> Result<()>,
-) -> Result<(u64, String)> {
+) -> Result<Verified> {
     // The dispatch lock covers snapshot creation only. Keep the fixed output
     // path exclusive through readback and cleanup across activity recreation.
     static BUSY: Mutex<()> = Mutex::new(());
@@ -328,17 +346,26 @@ fn archive(
             "invalid archive"
         );
         transfer(&mut File::open(&path)?, meta.len(), digest)?;
-        Ok((count, digest.to_owned()))
+        Ok(Verified {
+            count,
+            digest: digest.to_owned(),
+            cleanup_failed: false,
+        })
     })();
     match fs::remove_file(path) {
         Ok(()) => result,
-        Err(e) if e.kind() == io::ErrorKind::NotFound && result.is_err() => result,
-        Err(e) => Err(e.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => result,
+        Err(e) => result
+            .map(|v| Verified {
+                cleanup_failed: true,
+                ..v
+            })
+            .context(Cleanup(e)),
     }
 }
 
 /// Called on an attached worker thread with application and URI global references.
-pub fn export(env: &mut JNIEnv<'_>, app: &JObject<'_>, uri: &JObject<'_>) -> Result<(u64, String)> {
+pub fn export(env: &mut JNIEnv<'_>, app: &JObject<'_>, uri: &JObject<'_>) -> Result<Verified> {
     let result = env.with_local_frame(48, |env| -> Result<_> {
         ensure!(
             property(env, app, "getPackageName")? == PREVIEW,
@@ -489,9 +516,37 @@ mod tests {
         assert!(archive(files, &command, |_, _, _| bail!("provider unavailable")).is_err());
         assert!(!stage.exists());
 
+        // Inject a real unlink error only after the provider has finished.
+        let obstruct = || -> Result<()> {
+            fs::remove_file(&stage)?;
+            fs::create_dir(&stage)?;
+            Ok(())
+        };
+        let verified = archive(files, &command, |file, size, digest| {
+            checked_copy(size, digest, |buf| Ok(file.read(buf)?), |_| Ok(()))?;
+            obstruct()
+        });
+        assert!(verified?.cleanup_failed);
+        fs::remove_dir(&stage)?;
+        let failed = archive(files, &command, |_, _, _| {
+            obstruct()?;
+            Err(io::Error::from(io::ErrorKind::UnexpectedEof).into())
+        })
+        .unwrap_err();
+        assert_eq!(
+            failed.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert!(failed.is::<Cleanup>());
+        fs::remove_dir(&stage)?;
+
         let dest = tempfile::tempdir()?;
         let input = dest.path().join("workspace.in.tar");
-        let (count, digest) = archive(files, &command, |file, size, sha| {
+        let Verified {
+            count,
+            digest,
+            cleanup_failed,
+        } = archive(files, &command, |file, size, sha| {
             assert!(archive(files, &command, |_, _, _| Ok(())).is_err());
             let mut output = File::create(&input)?;
             checked_copy(
@@ -505,6 +560,7 @@ mod tests {
             )
         })?;
         assert_eq!(count, 0);
+        assert!(!cleanup_failed);
         assert!(!stage.exists());
         let review: Value = serde_json::from_str(&mcbtodo_mobile::handoff::dispatch(
             dest.path(),

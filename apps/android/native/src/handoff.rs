@@ -21,8 +21,12 @@ use std::{
 };
 
 mod backup;
+mod failure;
 use backup::Trace;
 pub use backup::export_gpui;
+pub use failure::Failure;
+
+type Snapshot = fn(&WorkspacePaths, &Path) -> Result<()>;
 
 const RECORD_LIMIT: u64 = 8 * 1024 * 1024;
 const JOURNAL: &str = "android-handoff.json";
@@ -52,6 +56,7 @@ enum Operation {
     },
     Review {},
     ExportLab {},
+    Backup {},
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]
@@ -183,8 +188,9 @@ fn export(
         },
     };
     note.sha256 = note.checksum()?;
+    let count = db.current()?.items().count();
     let sha256 = archive::export_with(&db, out, Some(&serde_json::to_vec(&note)?))?;
-    Ok(json!({"ok":true, "count":db.current()?.items().count(), "sha256":sha256}))
+    Ok(json!({"ok":true, "count":count, "sha256":sha256}))
 }
 
 pub(super) fn export_preview(
@@ -316,7 +322,7 @@ enum Stage {
 struct Install {
     base: PathBuf,
     input: PathBuf,
-    data: PathBuf,
+    paths: WorkspacePaths,
     vault: PathBuf,
     review: PathBuf,
 }
@@ -350,7 +356,7 @@ impl Install {
             input: files.join(INPUT),
             vault: paths.vault_root(),
             review: data.join("android-handoff"),
-            data,
+            paths,
         })
     }
 
@@ -373,7 +379,7 @@ impl Install {
     }
 
     fn stage(&self, pending: Option<String>, mode: Stage) -> Result<Value> {
-        let temp = tempfile::tempdir_in(&self.data)?;
+        let temp = tempfile::tempdir_in(self.paths.data_dir())?;
         let staged = temp.path().join("candidate");
         let (source, sha256, source_seal) = if mode == Stage::Import {
             let (sha, note, snapshot) = archive::restore(&self.input, &staged, true)?;
@@ -429,7 +435,7 @@ impl Install {
             // Exchange only our own superseded, unapproved same-package copy.
             // On a crash either complete review is usable, never half of each.
             renameat_with(CWD, temp.path(), CWD, &self.review, RenameFlags::EXCHANGE)?;
-            File::open(&self.data)?.sync_all()?;
+            File::open(self.paths.data_dir())?.sync_all()?;
         } else {
             publish(temp.path(), &self.review)?;
             let _ = temp.keep();
@@ -482,7 +488,7 @@ impl Install {
             let root = selection(&self.base)?.root(&self.base)?;
             ensure!(root.symlink_metadata()?.is_dir(), "invalid root");
             let current = if requires_upgrade(&root)? {
-                let scratch = tempfile::tempdir_in(&self.data)?;
+                let scratch = tempfile::tempdir_in(self.paths.data_dir())?;
                 Workspace::upgrade(&root, &scratch.path().join("verify"))?.source
             } else {
                 Workspace::open(&root)?.head().clone()
@@ -525,7 +531,7 @@ impl Install {
                 && !legacy_exists(&self.base)?,
             "not a cancellable import"
         );
-        let scratch = tempfile::tempdir_in(&self.data)?;
+        let scratch = tempfile::tempdir_in(self.paths.data_dir())?;
         if exists(&self.input)? {
             fs::remove_file(&self.input)?;
         }
@@ -533,9 +539,23 @@ impl Install {
         Ok(status("fresh"))
     }
 
-    fn run(&self, operation: Operation) -> Result<Value> {
-        let lock = open_private_file(&self.data.join("state/android-open.lock"))?;
-        lock.lock()?;
+    fn run(&self, operation: Operation, snapshot: Snapshot) -> Result<Value> {
+        let state = self.paths.state_dir();
+        let setup = open_private_file(&state.join("android-open.lock"))
+            .context(Failure::SetupUnreadable)?;
+        let _export = match operation {
+            Operation::Backup {} | Operation::ExportLab {} => {
+                let export = open_private_file(&state.join("android-backup.lock"))
+                    .context(Failure::SetupUnreadable)?;
+                backup::try_setup(&export)?;
+                backup::try_setup(&setup)?;
+                Some(export)
+            }
+            _ => {
+                setup.lock().context(Failure::SetupUnreadable)?;
+                None
+            }
+        };
         match operation {
             Operation::Review {} => {
                 let record = self.record()?;
@@ -548,17 +568,21 @@ impl Install {
                 Ok(record.view())
             }
             Operation::Cancel { token } => self.cancel(token),
-            Operation::ExportLab {} => export(
-                &self.vault,
-                &self.base.with_added_extension("out.tar"),
-                Package::Lab,
-                None,
-                Decisions {
-                    pending: None,
-                    retired: None,
-                    acknowledged: None,
-                },
-            ),
+            Operation::Backup {} => backup::capture(&self.paths, setup, snapshot),
+            Operation::ExportLab {} => {
+                let _ledger = backup::ledger(&self.paths)?;
+                export(
+                    &self.vault,
+                    &self.base.with_added_extension("out.tar"),
+                    Package::Lab,
+                    None,
+                    Decisions {
+                        pending: None,
+                        retired: None,
+                        acknowledged: None,
+                    },
+                )
+            }
             Operation::Confirm {
                 pending,
                 has_history,
@@ -637,12 +661,39 @@ pub(super) fn has_selection_data(base: &Path) -> Result<bool> {
 /// Local JNI adapter for UpgradeActivity. The pending key is mandatory even
 /// when its value is null. No request contains an arbitrary filesystem path.
 pub fn dispatch(files: &Path, request: &str) -> String {
+    with_owner(files, request, |_, _| Err(Failure::OwnerUnavailable.into()))
+}
+
+/// Only the GPUI owner can supply the snapshot operation. The Activity
+/// never gets to select the source or the private snapshot destination.
+pub fn with_owner(files: &Path, request: &str, snapshot: Snapshot) -> String {
     let result = std::panic::catch_unwind(|| {
-        let op = serde_json::from_str(request)?;
-        Install::open(files)?.run(op)
+        let op = serde_json::from_str(request).context(Failure::InvalidRequest)?;
+        let exporting = matches!(op, Operation::Backup {} | Operation::ExportLab {});
+        if exporting {
+            ensure!(
+                std::env::var_os("MCB_SESSION").is_none(),
+                Failure::IdentityDenied
+            );
+        }
+        let install = Install::open(files).context(Failure::SetupUnreadable)?;
+        let result = install.run(op, snapshot);
+        if exporting {
+            result
+        } else {
+            result.map_err(|e| {
+                if e.is::<Failure>() {
+                    e
+                } else {
+                    e.context(Failure::Migration)
+                }
+            })
+        }
     });
     match result {
         Ok(Ok(view)) => view,
-        _ => json!({"ok":false,"error":"无法核对本机工作区或迁移文件。请保留原应用、数据及请求，检查文件和可用空间后重试。"}),
-    }.to_string()
+        Ok(Err(e)) => failure::reply(e),
+        Err(_) => failure::reply(Failure::Internal.into()),
+    }
+    .to_string()
 }
