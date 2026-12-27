@@ -565,6 +565,10 @@ fn describe(error: WorkspaceError) -> Failure {
                 "reconnect",
                 "Check the workspace identity and reopen the connection.",
             ),
+            UpgradeRequired => (
+                "upgrade_workspace",
+                "Ask the owner to upgrade the workspace before reconnecting.",
+            ),
             Unavailable | Timeout | Incompatible | InvalidResponse => {
                 ("check_service", "Check the service and its version.")
             }
@@ -606,6 +610,20 @@ fn describe(error: WorkspaceError) -> Failure {
         }
     }
     failure
+}
+
+#[cfg(test)]
+#[test]
+fn upgrade_during_preflight_needs_the_owner_not_a_plan_retry() {
+    let error = preflight(
+        ClientError::UpgradeRequired,
+        Some(Id::new_v4()),
+        Id::new_v4(),
+    );
+    assert_eq!(
+        error.data,
+        json!({"outcome":"not_sent","code":"upgrade_required","action":"upgrade_workspace"})
+    );
 }
 
 #[cfg(test)]
