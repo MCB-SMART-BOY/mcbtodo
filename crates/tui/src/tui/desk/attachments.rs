@@ -742,8 +742,32 @@ pub(super) fn input(ui: &mut Ui, event: Event) -> Action {
     ui.attachments.panel = Some(panel);
     Action::Draw
 }
-pub(super) fn submit(ui: &mut Ui) -> Option<Action> {
+pub(super) enum Delivery {
+    Message,
+    Timed,
+    Background,
+}
+
+// Check before building a request, even for commands and empty selections.
+// Multiple shortcuts can enter here without generating a physical Enter.
+pub(super) fn submit(ui: &mut Ui, kind: Delivery) -> Option<Action> {
     let draft = ui.composer.as_ref()?;
+    if draft
+        .recalled_for
+        .as_deref()
+        .is_some_and(|to| *to != Recipient::of(&ui.desk))
+    {
+        ui.error = Some("接收方已变化，未发送。请切回原会话和程序，或按 Ctrl+U 清空".into());
+        return Some(Action::Draw);
+    }
+    match kind {
+        Delivery::Timed => return Some(timed(ui)),
+        Delivery::Background => {
+            ui.leave_chat(false);
+            return Some(items::tasks::chat_background(ui));
+        }
+        Delivery::Message => {}
+    }
     let line = draft.text.trim();
     if matches!(line, "/attach" | "@") {
         ui.compose("");
@@ -866,7 +890,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
     );
 }
 
-pub(super) fn timed(ui: &mut Ui) -> Action {
+fn timed(ui: &mut Ui) -> Action {
     let selection = &ui.attachments.selection;
     if !selection.docs.is_empty() {
         ui.error = Some("计时提问仅允许当前工作和技能，请先移除普通材料".into());
