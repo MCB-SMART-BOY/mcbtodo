@@ -359,6 +359,16 @@ impl Job {
         if self.scoped {
             ui.inbox.cursor = None;
             ui.inbox.panel = None;
+            if self.pending.is_none() && self.response.is_none() {
+                ui.error = Some(
+                    if !self.attached && matches!(self.intent, Intent::Import(..)) {
+                        "收件主题已保存，请核对收件后补充原文，勿重复导入"
+                    } else {
+                        "已保存，按 r 重读收件箱，勿重复提交"
+                    }
+                    .into(),
+                );
+            }
             if !self.attached
                 && let Intent::Import(title, sources) = self.intent
             {
@@ -467,6 +477,8 @@ mod tests {
         job.scoped = true;
         job.receive(&mut ui, request.seen);
         assert!(ui.inbox.unattached.is_some());
+        assert!(ui.error.as_ref().unwrap().contains("已保存"));
+        assert!(ui.error.as_ref().unwrap().contains("勿重复导入"));
         let Action::Send(Submission::Inbox(mut read)) = ui.load_inbox() else {
             panic!()
         };

@@ -117,6 +117,34 @@ fn journal_binds_multiline_edits_to_a_scope_period_and_original_cursor() {
 }
 
 #[test]
+fn contract_acknowledged_journal_save_then_failed_read_closes_the_editor() {
+    let mut ui = journal();
+    press(&mut ui, KeyCode::Char('e'));
+    ui.handle(Event::Paste("新日记".into()));
+    let Action::Send(Submission::Library(mut write)) = ui.handle(save_event()) else {
+        panic!()
+    };
+    write.saved = true;
+    ui.receive(crate::tui::desk::Update {
+        version: ui.version + 1,
+        desk: ui.desk.clone(),
+        feedback: None,
+        reply: Some(Submission::Library(write)),
+        error: Some(anyhow::Error::new(mcbtodo_client::ClientError::Timeout).context("PRIVATE")),
+    });
+    assert!(!ui.library.editing());
+    assert!(ui.library.snapshot.is_none());
+    let frame = screen(&ui, 120, 25);
+    assert!(
+        frame.contains("已保存，按 r 重新读取") && !frame.contains("PRIVATE"),
+        "{frame}"
+    );
+    assert!(
+        !matches!(ui.handle(save_event()), Action::Send(Submission::Library(r)) if r.edit.is_some())
+    );
+}
+
+#[test]
 fn membership_preserves_identity_and_never_uses_home_or_sibling_links() {
     let mut ui = journal();
     let snapshot = ui.library.snapshot.as_mut().unwrap();

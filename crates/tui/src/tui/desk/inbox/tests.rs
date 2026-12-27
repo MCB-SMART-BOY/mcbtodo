@@ -134,10 +134,19 @@ fn rejection_retains_text_but_acknowledged_write_with_failed_reread_closes_form(
     assert_eq!(key(&mut ui, Enter), Action::Draw);
     let mut request = submitted(&mut ui);
     request.outcome = Some(Outcome::Saved);
-    reply(&mut ui, request, Some("已保存，按 r 重读收件箱"));
+    ui.receive(Update {
+        version: ui.version + 1,
+        desk: ui.desk.clone(),
+        feedback: None,
+        reply: Some(Submission::Inbox(request)),
+        error: Some(anyhow::Error::new(mcbtodo_client::ClientError::Timeout).context("PRIVATE")),
+    });
     assert!(ui.composer.is_none());
     assert!(!ui.inbox.current(&ui.desk));
-    assert_eq!(ui.error.as_deref(), Some("已保存，按 r 重读收件箱"));
+    assert_eq!(
+        ui.error.as_deref(),
+        Some("已保存，按 r 重读收件箱 · 等待响应超时")
+    );
 }
 
 #[test]
