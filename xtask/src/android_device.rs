@@ -710,7 +710,7 @@ impl Phone<'_> {
         Ok(())
     }
 
-    fn configure(&self) -> Result<()> {
+    fn configure(&mut self) -> Result<()> {
         self.guard()?;
         ensure!(
             self.shell(&["pm", "list", "packages", PACKAGE])?.is_empty(),
@@ -739,7 +739,7 @@ impl Phone<'_> {
         self.shell(&["svc", "wifi", "disable"])?;
         self.shell(&["svc", "data", "disable"])?;
         self.offline()?;
-        self.wait_for_launcher()?;
+        self.await_home()?;
         self.job
             .record("Empty AVD, airplane mode, Wi-Fi and data disabled, 720x1348 density 290")
     }
@@ -1941,7 +1941,12 @@ fn chinese_title(raw: &[u8], tsv: &str, stage: TextStage) -> Result<()> {
     let (start, xs, ys) = match stage {
         TextStage::Composing | TextStage::Committed => (70, 220..290, 350..760),
         TextStage::Detail => (20, 215..290, 180..460),
-        TextStage::List => (205, 320..410, 170..475),
+        TextStage::List => {
+            // A cold start can sort the new title into any of three 76 px rows.
+            // Anchor the full search area to the measured toolbar (API 35/37).
+            let (_, toolbar) = locate_button(raw, Button::Add)?;
+            (205, 320..410, toolbar + 40..toolbar + 40 + 3 * 76)
+        }
     };
     let (emoji_x, line) = yellow_glyph(rgba, xs, ys)?;
     let mut text = String::new();
@@ -2009,7 +2014,7 @@ fn title_rows(
 
 fn check_list(tsv: &str, marker: &str, both: bool, display: Display) -> Result<()> {
     let rows = |text| match display {
-        Display::Portrait => title_rows(tsv, text, 170..275, 165..460),
+        Display::Portrait => title_rows(tsv, text, 170..275, PORTRAIT_ROWS),
         // The right-hand details pane can repeat the same title. Only count the list.
         Display::Landscape => title_rows(tsv, text, 150..500, 155..470),
     };
@@ -2029,6 +2034,10 @@ fn check_list(tsv: &str, marker: &str, both: bool, display: Display) -> Result<(
     }
     Ok(())
 }
+
+// The OCR-only list checks run without a raw frame. Cover three rows on both
+// supported displays, including the last row at y=469 on API 35.
+const PORTRAIT_ROWS: std::ops::Range<usize> = 195..518;
 
 #[cfg(test)]
 mod tests {
@@ -2538,6 +2547,29 @@ mod tests {
         assert!(chinese_title(&raw, title, TextStage::Committed).is_err());
         assert!(chinese_title(&raw, &title.repeat(2), TextStage::Composing).is_err());
         assert!(chinese_title(&raw, title, TextStage::List).is_err());
+        for toolbar in [164, 248] {
+            for row in 1..=3 {
+                raw[16..].fill(255);
+                paint(
+                    &mut raw,
+                    625..682,
+                    toolbar - 31..toolbar + 31,
+                    [74, 91, 203, 255],
+                );
+                let y = toolbar + 79 + (row - 1) * 76;
+                paint(&mut raw, 353..376, y - 10..y + 12, yellow);
+                let list = format!(
+                    "5\t1\t1\t1\t1\t1\t226\t{}\t149\t24\t91\t安卓排程验证\n",
+                    y - 10
+                );
+                chinese_title(&raw, &list, TextStage::List)?;
+                assert!(chinese_title(&raw, &caption, TextStage::List).is_err());
+                assert!(chinese_title(&raw, &list.repeat(2), TextStage::List).is_err());
+                paint(&mut raw, 353..376, 960..982, yellow);
+                paint(&mut raw, 353..376, y - 10..y + 12, [255; 4]);
+                assert!(chinese_title(&raw, &list, TextStage::List).is_err());
+            }
+        }
         Ok(())
     }
 

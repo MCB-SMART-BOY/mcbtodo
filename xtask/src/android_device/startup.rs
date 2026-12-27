@@ -1,5 +1,7 @@
 //! Shared startup checks for the two historical Android identities.
 //! Resolve focus on the disposable device without dismissing foreign dialogs.
+mod home;
+
 use super::*;
 use preview::ID;
 
@@ -104,10 +106,11 @@ fn ui_summary(xml: &str, target: App) -> String {
 // The resumed Activity alone does not identify a focused permission prompt
 // or a secure dialog. Match flags to this exact window, never to a neighbor.
 fn focus_window(dump: &str) -> Option<&str> {
-    dump.lines()
-        .find_map(|line| line.trim().strip_prefix("mCurrentFocus=Window{"))
-        .and_then(|v| v.split_once('}'))
-        .map(|p| p.0)
+    let mut records = dump
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("mCurrentFocus="));
+    let focus = records.next()?.strip_prefix("Window{")?.strip_suffix('}')?;
+    records.next().is_none().then_some(focus)
 }
 
 fn window_summary(dump: &str) -> String {
@@ -128,6 +131,15 @@ fn window_summary(dump: &str) -> String {
         ("anr" | "crash", "system" | "system_server") => "system",
         _ => owner(name.split(['/', ':', ' ']).next().unwrap_or("")),
     };
+    let secure = window_security(dump, focus);
+    if kind == "none" {
+        format!("focus={subject} secure={secure}")
+    } else {
+        format!("focus={kind} subject={subject} secure={secure}")
+    }
+}
+
+fn window_security(dump: &str, focus: &str) -> &'static str {
     let header = format!("Window{{{focus}}}:");
     let mut lines = dump.lines().map(str::trim);
     let flags = if lines.any(|l| l.starts_with("Window #") && l.ends_with(&header)) {
@@ -137,7 +149,7 @@ fn window_summary(dump: &str) -> String {
     } else {
         None
     };
-    let secure = match flags {
+    match flags {
         Some(line)
             if line
                 .split_whitespace()
@@ -148,11 +160,6 @@ fn window_summary(dump: &str) -> String {
         Some(line) if line.starts_with("0x") => "unknown",
         Some(_) => "no",
         None => "unknown",
-    };
-    if kind == "none" {
-        format!("focus={subject} secure={secure}")
-    } else {
-        format!("focus={kind} subject={subject} secure={secure}")
     }
 }
 
@@ -190,27 +197,6 @@ impl Phone<'_> {
         Ok(launcher.to_owned())
     }
 
-    // sys.boot_completed can precede the first interactive home screen.
-    // Do not start a historical application under an unrelated startup dialog.
-    pub(super) fn wait_for_launcher(&self) -> Result<()> {
-        let home = retry(20, || self.launcher())?;
-        let mut previous = false;
-        retry(75, || {
-            let was_ready = std::mem::take(&mut previous);
-            let activities = self.shell(&["dumpsys", "activity", "activities"])?;
-            let windows = self.shell(&["dumpsys", "window"])?;
-            previous = launcher_ready(&home, &activities, &windows);
-            ensure!(
-                previous && was_ready,
-                "launcher not ready: {}",
-                window_summary(&windows)
-            );
-            Ok(())
-        })?;
-        self.offline()?;
-        self.job
-            .record("Launcher resumed and focused on two consecutive observations")
-    }
     pub(super) fn board_ui<T>(
         &mut self,
         app: App,

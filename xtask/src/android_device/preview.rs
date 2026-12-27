@@ -272,7 +272,7 @@ fn readback(xml: &str) -> Result<String> {
 fn imported_rows(tsv: &str, with_new: bool) -> Result<()> {
     let mut seen = Vec::new();
     for title in [FIRST, SECOND, NEW_ITEM] {
-        let rows = title_rows(tsv, title, 170..275, 165..480);
+        let rows = title_rows(tsv, title, 170..275, PORTRAIT_ROWS);
         if title == NEW_ITEM && !with_new {
             ensure!(rows.is_empty(), "unexpected work before offline addition");
         } else {
