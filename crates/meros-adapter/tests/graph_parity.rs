@@ -341,7 +341,7 @@ fn an_unbound_dependency_in_a_foreign_store_is_not_a_ready_unit() {
         };
         assert_eq!(
             read_foreign_dependency(&[present]),
-            Err(AdapterGraphError::Store(expected.to_string()))
+            Err(AdapterGraphError::Meros(expected))
         );
     }
 }
@@ -354,7 +354,7 @@ fn foreign_dependencies_require_exactly_one_binding_per_endpoint() {
             meros::MerosError::MultiplicityViolation {
                 schema: SCHEMA_REF_DEPENDS_ON.into(),
                 role: "target".into(),
-                expected: "exactly one",
+                expected: meros::Multiplicity::ExactlyOne,
                 actual: 2,
             },
         ),
@@ -368,7 +368,7 @@ fn foreign_dependencies_require_exactly_one_binding_per_endpoint() {
     ] {
         assert_eq!(
             read_foreign_dependency(&["source", "target", extra]),
-            Err(AdapterGraphError::Store(expected.to_string()))
+            Err(AdapterGraphError::Meros(expected))
         );
     }
     let graph = read_foreign_dependency(&["target", "source"]).unwrap();
@@ -380,7 +380,7 @@ fn an_unregistered_dependency_schema_is_distinct_from_an_empty_graph() {
     let missing = meros::MerosError::SchemaNotFound(SCHEMA_REF_DEPENDS_ON.into());
     assert_eq!(
         GraphData::from_store(&meros::Store::new(), &Default::default()),
-        Err(AdapterGraphError::Store(missing.to_string()))
+        Err(AdapterGraphError::Meros(missing))
     );
     assert!(stored(&[]).unwrap().order.is_empty());
 }

@@ -326,7 +326,7 @@ fn reject_cycle(p: &Partition, expected: &[WorkUnitGraphNode], mut version: Id) 
         let rejected = writer.set_work_unit_dependencies(first, vec![last], revision.clone());
         let reject_ns = start.elapsed().as_nanos();
         assert!(matches!(rejected,Err(WriteError::InvalidDocument(error))
-            if matches!(error.downcast_ref::<GraphError>(), Some(GraphError::Cycle(_)))));
+            if matches!(error.downcast_ref::<GraphError>(), Some(GraphError::Cycle { .. }))));
         assert_eq!(fs::read_to_string(&file)?, original);
         let same = p.read(Some(version), CaptureMode::Incremental)?;
         assert_eq!(same.version, version);

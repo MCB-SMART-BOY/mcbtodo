@@ -71,6 +71,7 @@ pub mod codes {
 pub struct ProjectionError {
     code: &'static str,
     message: String,
+    source: Option<anyhow::Error>,
 }
 
 impl ProjectionError {
@@ -78,6 +79,7 @@ impl ProjectionError {
         Self {
             code,
             message: message.into(),
+            source: None,
         }
     }
 
@@ -87,7 +89,16 @@ impl ProjectionError {
     }
 
     fn io(code: &'static str, action: &str, path: &Path, error: io::Error) -> Self {
-        Self::new(code, format!("{action} {}: {error}", path.display()))
+        Self {
+            code,
+            message: format!("{action} {}", path.display()),
+            source: Some(error.into()),
+        }
+    }
+
+    /// Host-only evidence. IPC warnings contain only a safe category.
+    pub fn graph(&self) -> Option<&GraphError> {
+        self.source.as_ref()?.downcast_ref()
     }
 }
 
@@ -97,7 +108,13 @@ impl fmt::Display for ProjectionError {
     }
 }
 
-impl std::error::Error for ProjectionError {}
+impl std::error::Error for ProjectionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_ref()
+            .map(|e| e.as_ref() as &(dyn std::error::Error + 'static))
+    }
+}
 
 /// Result of explicitly initializing a Vault identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -925,27 +942,31 @@ pub(super) fn load_stable_with(
 }
 
 pub(super) fn classify_vault_load_error(error: anyhow::Error) -> ProjectionError {
-    for cause in error.chain() {
-        if let Some(graph) = cause.downcast_ref::<GraphError>() {
-            let code = match graph {
-                GraphError::DuplicateUnit(_) => codes::DUPLICATE_EXTERNAL_ID,
-                GraphError::Missing { .. } => codes::DANGLING_REF,
-                GraphError::DuplicateEdge { .. }
-                | GraphError::MissingOverride(_)
-                | GraphError::Cycle(_) => codes::INVALID_VAULT_DOCUMENT,
-            };
-            return ProjectionError::new(code, format!("invalid Vault: {error:#}"));
+    use crate::ReferenceError;
+    let code = match (
+        error.downcast_ref::<GraphError>(),
+        error.downcast_ref::<ReferenceError>(),
+    ) {
+        (Some(GraphError::DuplicateUnit(_)), _) | (_, Some(ReferenceError::Duplicate(_))) => {
+            codes::DUPLICATE_EXTERNAL_ID
         }
-    }
-    let text = format!("{error:#}");
-    let code = if text.contains("duplicate ID") || text.contains("duplicate work unit") {
-        codes::DUPLICATE_EXTERNAL_ID
-    } else if text.contains("references missing") || text.contains("depends on missing work unit") {
-        codes::DANGLING_REF
-    } else {
-        codes::INVALID_VAULT_DOCUMENT
+        (Some(GraphError::Missing { .. }), _) | (_, Some(ReferenceError::Missing { .. })) => {
+            codes::DANGLING_REF
+        }
+        _ if error
+            .downcast_ref::<mcbtodo_domain::WorkItemHierarchyError>()
+            .and_then(|e| e.missing_parent())
+            .is_some() =>
+        {
+            codes::DANGLING_REF
+        }
+        _ => codes::INVALID_VAULT_DOCUMENT,
     };
-    ProjectionError::new(code, format!("invalid Vault: {text}"))
+    ProjectionError {
+        code,
+        message: "invalid Vault".into(),
+        source: Some(error),
+    }
 }
 
 fn build_records(vault: &Vault) -> Result<Vec<Record<'_>>, ProjectionError> {

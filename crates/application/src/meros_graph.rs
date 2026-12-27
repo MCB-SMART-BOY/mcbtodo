@@ -75,6 +75,7 @@ impl MerosGraphError {
             | Self::Runtime(_)
             | Self::WorkerUnavailable(_) => StoreUnavailable,
             Self::Graph(_) | Self::Mismatch(_) | Self::Adapter(_) => InvalidGraph,
+            Self::Projection(error) if error.graph().is_some() => InvalidGraph,
             Self::Projection(_) | Self::Vault(_) => RefreshFailed,
         }
     }
@@ -83,7 +84,9 @@ impl MerosGraphError {
     pub fn owner_stopped(&self) -> bool {
         matches!(
             self,
-            Self::Runtime(RuntimeError::Closed | RuntimeError::ResponseLost)
+            Self::Runtime(
+                RuntimeError::Closed | RuntimeError::ResponseLost | RuntimeError::OwnerPanicked
+            )
         )
     }
 

@@ -19,8 +19,10 @@ pub enum GraphError {
     DuplicateEdge { unit: Id, prerequisite: Id },
     #[error("unknown work unit {0}")]
     MissingOverride(Id),
-    #[error("work-unit dependencies contain a cycle (unresolved work unit {0})")]
-    Cycle(Id),
+    #[error("work-unit dependency cycle: {}", witness.iter().map(ToString::to_string).collect::<Vec<_>>().join(" → "))]
+    Cycle { unresolved: Id, witness: Box<[Id]> },
+    #[error("work unit {unit} no longer requires {prerequisite}")]
+    MissingEdge { unit: Id, prerequisite: Id },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,18 +55,26 @@ pub struct TaskGraph {
 pub(crate) fn graph_error(error: DagError<Id>) -> GraphError {
     match error {
         DagError::DuplicateNode(id) => GraphError::DuplicateUnit(id),
-        DagError::Missing { node, prerequisite } | DagError::MissingEdge { node, prerequisite } => {
-            GraphError::Missing {
-                unit: node,
-                prerequisite,
-            }
-        }
+        DagError::MissingEdge { node, prerequisite } => GraphError::MissingEdge {
+            unit: node,
+            prerequisite,
+        },
+        DagError::Missing { node, prerequisite } => GraphError::Missing {
+            unit: node,
+            prerequisite,
+        },
         DagError::DuplicateEdge { node, prerequisite } => GraphError::DuplicateEdge {
             unit: node,
             prerequisite,
         },
         DagError::UnknownNode(id) => GraphError::MissingOverride(id),
-        DagError::Cycle(id) => GraphError::Cycle(id),
+        DagError::Cycle {
+            unresolved,
+            witness,
+        } => GraphError::Cycle {
+            unresolved,
+            witness,
+        },
         DagError::StalePlan => unreachable!("only applying an edit can fail its baseline check"),
     }
 }

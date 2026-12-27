@@ -18,9 +18,19 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphError {
     DuplicateUnit(String),
-    Missing { unit: String, prerequisite: String },
-    DuplicateEdge { unit: String, prerequisite: String },
-    Cycle(String),
+    Missing {
+        unit: String,
+        prerequisite: String,
+    },
+    DuplicateEdge {
+        unit: String,
+        prerequisite: String,
+    },
+    Cycle {
+        unresolved: String,
+        witness: Box<[String]>,
+    },
+    Meros(MerosError),
     Store(String),
 }
 
@@ -40,16 +50,26 @@ impl fmt::Display for GraphError {
                     "work unit {unit} lists prerequisite {prerequisite} more than once"
                 )
             }
-            Self::Cycle(unit) => write!(
+            Self::Cycle { witness, .. } => write!(
                 formatter,
-                "work-unit dependencies contain a cycle (unresolved work unit {unit})"
+                "work-unit dependency cycle: {}",
+                witness.join(" → ")
             ),
+            Self::Meros(e) => e.fmt(formatter),
             Self::Store(message) => write!(formatter, "meros store error: {message}"),
         }
     }
 }
 
-impl std::error::Error for GraphError {}
+impl std::error::Error for GraphError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        if let Self::Meros(e) = self {
+            Some(e)
+        } else {
+            None
+        }
+    }
+}
 
 /// Deterministic graph result read from Meros objects and relations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,7 +154,13 @@ impl GraphData {
                 .map(|(unit, deps)| (unit.as_str(), deps.iter().map(String::as_str))),
         )
         .map_err(|err| match err {
-            meros::dag::DagError::Cycle(id) => GraphError::Cycle(id.into()),
+            meros::dag::DagError::Cycle {
+                unresolved,
+                witness,
+            } => GraphError::Cycle {
+                unresolved: unresolved.into(),
+                witness: witness.into_vec().into_iter().map(str::to_owned).collect(),
+            },
             meros::dag::DagError::Missing { node, prerequisite } => GraphError::Missing {
                 unit: node.into(),
                 prerequisite: prerequisite.into(),
@@ -208,5 +234,5 @@ impl GraphData {
 }
 
 fn store_error(error: MerosError) -> GraphError {
-    GraphError::Store(error.to_string())
+    GraphError::Meros(error)
 }

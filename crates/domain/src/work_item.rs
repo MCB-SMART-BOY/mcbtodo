@@ -438,6 +438,16 @@ enum HierarchyProblem {
     ProjectMismatch(Id, Option<Id>),
 }
 
+impl WorkItemHierarchyError {
+    pub fn missing_parent(&self) -> Option<Id> {
+        if let HierarchyProblem::MissingParent(id) = self.problem {
+            Some(id)
+        } else {
+            None
+        }
+    }
+}
+
 impl WorkItemLinks {
     pub fn check_parent(self, id: Id) -> Result<(), WorkItemHierarchyError> {
         if self.parent_id == Some(id) {

@@ -515,3 +515,45 @@ fn sparse_capture_is_byte_identical_to_an_independent_full_export() {
     compare(0, 0);
     compare(0, 0);
 }
+
+#[test]
+fn projection_keeps_the_cycle_and_does_not_blame_its_first_blocked_successor() {
+    use mcbtodo_domain::{GraphError, Id};
+    let vault = temp_vault();
+    let units = vault.path().join("projects/demo/units");
+    let id = |n: u128| Id::from_u128(0x30000000_0000_4000_8000_000000000000 + n);
+    let mut edges = Vec::new();
+    // Paths and IDs disagree with traversal order. Check each returned
+    // prerequisite → dependent pair against these source documents.
+    for (file, n, dep) in [("read-spec", 1, 3), ("implement", 2, 3), ("other", 3, 2)] {
+        let doc = format!(
+            "---\nschema: mcbtodo.work-unit/v1\nid: {}\nproject_id: 10000000-0000-4000-8000-000000000001\nparent_task_id: 02051d37-d7d9-4331-88f5-ce38a1a36f05\ndepends_on: [{}]\n---\n\n# Unit\n",
+            id(n),
+            id(dep)
+        );
+        fs::write(units.join(format!("{file}.md")), doc).unwrap();
+        edges.push((id(dep), id(n)));
+    }
+    let output = tempfile::tempdir().unwrap();
+    let snapshot = output.path().join("snapshot");
+    let error = export_projection(vault.path(), UTC, &snapshot, Some(observed_at())).unwrap_err();
+    assert_eq!(error.code(), codes::INVALID_VAULT_DOCUMENT);
+    let Some(GraphError::Cycle {
+        unresolved,
+        witness,
+    }) = error.graph()
+    else {
+        panic!("{error:?}")
+    };
+    assert_eq!(*unresolved, id(1));
+    assert_eq!(witness.len(), 3);
+    assert_eq!(witness.first(), witness.last());
+    assert!(!witness.contains(unresolved));
+    assert!(
+        witness
+            .windows(2)
+            .all(|edge| edges.contains(&(edge[0], edge[1])))
+    );
+    assert!(std::error::Error::source(&error).is_some());
+    assert!(!snapshot.exists());
+}

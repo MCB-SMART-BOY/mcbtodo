@@ -1418,11 +1418,12 @@ impl State {
         if deleted {
             for reminder in vault.reminders.values() {
                 if let Some(id) = reminder.data.target_id {
-                    ensure!(
+                    crate::require_reference(
                         vault.is_reminder_target(id),
-                        "{} references missing Task or WorkUnit {id}",
-                        reminder.path.display()
-                    );
+                        &reminder.path,
+                        "Task or WorkUnit",
+                        id,
+                    )?;
                 }
             }
         }

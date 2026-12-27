@@ -39,7 +39,8 @@ pub enum ConstraintError {
         parent_project: String,
     },
     DependencyCycle {
-        first_remaining: String,
+        unresolved: String,
+        witness: Box<[String]>,
     },
     DuplicateDependency {
         unit: String,
@@ -71,9 +72,10 @@ impl fmt::Display for ConstraintError {
                 formatter,
                 "work unit {work_unit} belongs to project {project}, but parent task {parent_task} belongs to project {parent_project}"
             ),
-            Self::DependencyCycle { first_remaining } => write!(
+            Self::DependencyCycle { witness, .. } => write!(
                 formatter,
-                "work-unit dependencies contain a cycle (unresolved work unit {first_remaining})"
+                "work-unit dependency cycle: {}",
+                witness.join(" → ")
             ),
             Self::DuplicateDependency { unit, prerequisite } => write!(
                 formatter,
@@ -84,7 +86,15 @@ impl fmt::Display for ConstraintError {
     }
 }
 
-impl std::error::Error for ConstraintError {}
+impl std::error::Error for ConstraintError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Meros(e) => Some(e),
+            Self::Adapter(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 impl From<MerosError> for ConstraintError {
     fn from(error: MerosError) -> Self {
@@ -216,12 +226,17 @@ fn single_target(
 fn validate_acyclic(store: &Store, reverse: &ReverseDirectory) -> Result<(), ConstraintError> {
     match GraphData::from_store(store, reverse) {
         Ok(_) => Ok(()),
-        Err(GraphError::Cycle(first_remaining)) => {
-            Err(ConstraintError::DependencyCycle { first_remaining })
-        }
+        Err(GraphError::Cycle {
+            unresolved,
+            witness,
+        }) => Err(ConstraintError::DependencyCycle {
+            unresolved,
+            witness,
+        }),
         Err(GraphError::DuplicateEdge { unit, prerequisite }) => {
             Err(ConstraintError::DuplicateDependency { unit, prerequisite })
         }
+        Err(GraphError::Meros(error)) => Err(error.into()),
         Err(GraphError::Store(message)) => Err(ConstraintError::GraphStore(message)),
         Err(other) => Err(ConstraintError::GraphStore(other.to_string())),
     }

@@ -163,8 +163,7 @@ impl Draft {
         for draft in &self.units {
             ensure!(
                 vault.source(draft.id).is_none(),
-                "document UUID {} already exists in the Vault",
-                draft.id
+                mcbtodo_domain::GraphError::DuplicateUnit(draft.id)
             );
             added.insert(draft.id, draft);
             units.push(draft.work_unit(project_id, self.task_id));

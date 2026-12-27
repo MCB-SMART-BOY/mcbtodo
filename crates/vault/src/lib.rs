@@ -829,11 +829,8 @@ impl Documents {
             path.display()
         );
         if let Some(first) = self.paths.insert(id, path.to_owned()) {
-            bail!(
-                "duplicate ID {id} in {} and {}",
-                first.display(),
-                path.display()
-            );
+            return Err(ReferenceError::Duplicate(id))
+                .with_context(|| format!("{} and {}", first.display(), path.display()));
         }
         self.revisions.insert(id, source);
         let path = path.to_owned();
@@ -909,21 +906,23 @@ impl Documents {
     fn build(self, timezone: Tz, vault_id: Option<String>) -> Result<Vault> {
         for item in self.work_items.values() {
             if let Some(project_id) = item.data.project_id {
-                ensure!(
+                require_reference(
                     self.projects.contains_key(&project_id),
-                    "{} references missing project {project_id}",
-                    item.path.display()
-                );
+                    &item.path,
+                    "project",
+                    project_id,
+                )?;
             }
         }
         for entry in self.inbox.values() {
             validate_filing(&entry.data, &self.units)?;
             if let Some(project_id) = entry.data.project_id {
-                ensure!(
+                require_reference(
                     self.projects.contains_key(&project_id),
-                    "{} references missing project {project_id}",
-                    entry.path.display()
-                );
+                    &entry.path,
+                    "project",
+                    project_id,
+                )?;
             }
         }
         for event in self.events.values() {
@@ -934,24 +933,25 @@ impl Documents {
             }
         }
         for task in self.tasks.values() {
-            ensure!(
+            require_reference(
                 self.projects.contains_key(&task.data.project_id),
-                "{} references missing project {}",
-                task.path.display(),
-                task.data.project_id
-            );
+                &task.path,
+                "project",
+                task.data.project_id,
+            )?;
         }
         for task in self.tasks.values() {
             match (task.data.recurrence, task.data.occurrence) {
                 (Some(_), None) => {}
                 (None, Some(occurrence)) => {
-                    let template = self.tasks.get(&occurrence.template_id).with_context(|| {
-                        format!(
-                            "{} references missing recurring Task template {}",
-                            task.path.display(),
-                            occurrence.template_id
-                        )
-                    })?;
+                    let template = self
+                        .tasks
+                        .get(&occurrence.template_id)
+                        .ok_or(ReferenceError::Missing {
+                            kind: "recurring Task template",
+                            target: occurrence.template_id,
+                        })
+                        .with_context(|| task.path.display().to_string())?;
                     ensure!(
                         template.data.recurrence.is_some(),
                         "{} references a Task without a recurrence rule",
@@ -986,21 +986,23 @@ impl Documents {
         let work_item_locations = self.work_item_locations()?;
         for block in self.time_blocks.values() {
             if let Some(id) = block.data.target() {
-                ensure!(
+                require_reference(
                     work_item_locations.contains_key(&id),
-                    "{} references missing WorkItem {id}",
-                    block.path.display()
-                );
+                    &block.path,
+                    "WorkItem",
+                    id,
+                )?;
             }
         }
         for unit in self.units.values() {
-            let parent = self.tasks.get(&unit.data.parent_task_id).with_context(|| {
-                format!(
-                    "{} references missing task {}",
-                    unit.path.display(),
-                    unit.data.parent_task_id
-                )
-            })?;
+            let parent = self
+                .tasks
+                .get(&unit.data.parent_task_id)
+                .ok_or(ReferenceError::Missing {
+                    kind: "task",
+                    target: unit.data.parent_task_id,
+                })
+                .with_context(|| unit.path.display().to_string())?;
             ensure!(
                 parent.data.project_id == unit.data.project_id,
                 "{} has a different project from its parent task {}",
@@ -1010,11 +1012,12 @@ impl Documents {
         }
         for reminder in self.reminders.values() {
             if let Some(target_id) = reminder.data.target_id {
-                ensure!(
+                require_reference(
                     self.tasks.contains_key(&target_id) || self.units.contains_key(&target_id),
-                    "{} references missing Task or WorkUnit {target_id}",
-                    reminder.path.display()
-                );
+                    &reminder.path,
+                    "Task or WorkUnit",
+                    target_id,
+                )?;
             }
         }
         let graph = build_graph(&self.units)?;
@@ -1049,6 +1052,31 @@ impl Documents {
     }
 }
 
+/// Vault references outside the dependency DAG also participate in the
+/// projection contract. Keep their identity distinct from parse failures.
+#[derive(Debug)]
+enum ReferenceError {
+    Duplicate(Id),
+    Missing { kind: &'static str, target: Id },
+}
+
+impl std::fmt::Display for ReferenceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Duplicate(id) => write!(f, "duplicate ID {id}"),
+            Self::Missing { kind, target } => write!(f, "references missing {kind} {target}"),
+        }
+    }
+}
+impl std::error::Error for ReferenceError {}
+
+fn require_reference(present: bool, path: &Path, kind: &'static str, target: Id) -> Result<()> {
+    if present {
+        return Ok(());
+    }
+    Err(ReferenceError::Missing { kind, target }).with_context(|| format!("{}", path.display()))
+}
+
 fn build_graph(units: &BTreeMap<Id, Document<WorkUnit>>) -> Result<TaskGraph> {
     TaskGraph::build(units.values().map(|doc| &doc.data))
         .map_err(|error| graph_error(error, |id| &units[&id].path))
@@ -1056,10 +1084,11 @@ fn build_graph(units: &BTreeMap<Id, Document<WorkUnit>>) -> Result<TaskGraph> {
 
 fn graph_error<'a>(error: GraphError, path: impl FnOnce(Id) -> &'a Path) -> anyhow::Error {
     let id = match error {
-        GraphError::DuplicateUnit(id) | GraphError::Cycle(id) | GraphError::MissingOverride(id) => {
-            id
-        }
-        GraphError::Missing { unit, .. } | GraphError::DuplicateEdge { unit, .. } => unit,
+        GraphError::Cycle { ref witness, .. } => witness[0],
+        GraphError::DuplicateUnit(id) | GraphError::MissingOverride(id) => id,
+        GraphError::Missing { unit, .. }
+        | GraphError::MissingEdge { unit, .. }
+        | GraphError::DuplicateEdge { unit, .. } => unit,
     };
     anyhow::Error::new(error).context(path(id).display().to_string())
 }
@@ -1086,14 +1115,18 @@ fn check_work_item_dependencies<'a>(
                 unit,
                 format!("lists WorkItem prerequisite {prerequisite} more than once"),
             ),
-            GraphError::Cycle(id) => (id, "dependency cycle (including self-dependencies)".into()),
+            GraphError::Cycle { ref witness, .. } => (
+                witness[0],
+                "dependency cycle (including self-dependencies)".into(),
+            ),
+            GraphError::MissingEdge { unit, .. } => (unit, "missing dependency edge".into()),
             GraphError::DuplicateUnit(id) => (id, "duplicate identity".into()),
             GraphError::MissingOverride(_) => unreachable!("no dependency override"),
         };
         let source = path(id)
             .map(|path| format!("{}: ", path.display()))
             .unwrap_or_default();
-        anyhow::anyhow!("{source}WorkItem {id}: {problem}")
+        anyhow::Error::new(error).context(format!("{source}WorkItem {id}: {problem}"))
     })
 }
 

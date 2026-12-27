@@ -22,8 +22,8 @@ clap = { version = "4.6", features = ["derive"] }
 crossterm = "0.29"
 hex = "0.4"
 icalendar = { version = "0.17.17", default-features = false }
-meros = { version = "0.4.6", features = ["runtime"] }
-meros-dag = "0.1.2"
+meros = { path = "../meros/crates/meros", version = "0.5.0", features = ["runtime"] }
+meros-dag = { path = "../meros/crates/mechanisms/meros-dag", version = "0.2.0" }
 mcbtodo-agent-codex = { path = "crates/agent-codex", version = "=0.12.0" }
 mcbtodo-daemon = { path = "apps/mcbtodo-daemon", version = "=0.12.0", default-features = false }
 mcbtodo-worker = { path = "apps/mcbtodo-worker", version = "=0.12.0" }

@@ -170,7 +170,8 @@ fn meros_schema_alone_accepts_cycle_and_adapter_matches_domain_cycle_choice() {
     assert_eq!(
         error,
         ConstraintError::DependencyCycle {
-            first_remaining: UNIT_ONE.to_owned(),
+            unresolved: UNIT_ONE.to_owned(),
+            witness: [UNIT_ONE, UNIT_TWO, UNIT_ONE].map(str::to_owned).into(),
         }
     );
 
@@ -190,10 +191,18 @@ fn meros_schema_alone_accepts_cycle_and_adapter_matches_domain_cycle_choice() {
     };
     let units = vec![unit(UNIT_ONE, &[UNIT_TWO]), unit(UNIT_TWO, &[UNIT_ONE])];
     let domain_error = TaskGraph::build(&units).unwrap_err();
-    let DomainGraphError::Cycle(first) = domain_error else {
+    let DomainGraphError::Cycle {
+        unresolved: first,
+        witness,
+    } = domain_error
+    else {
         panic!("expected cycle");
     };
     assert_eq!(first.to_string(), UNIT_ONE);
+    assert_eq!(
+        witness.iter().map(Id::to_string).collect::<Vec<_>>(),
+        [UNIT_ONE, UNIT_TWO, UNIT_ONE]
+    );
 }
 
 #[test]
