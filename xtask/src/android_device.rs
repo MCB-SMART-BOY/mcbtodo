@@ -25,9 +25,9 @@ const IMAGE: &str = "system-images;android-35;google_apis;x86_64";
 const SERIAL: &str = "emulator-5554";
 const ARCHIVE_NAME: &str = "mcbtodo-backup.tar";
 const ARCHIVE_PATH: &str = "/sdcard/Download/mcbtodo-backup.tar";
-// Frozen signed release rehearsal. Development APKs do not qualify.
-const VERSION: &str = "0.12.0";
-const VERSION_CODE: &str = "5";
+// Current signed GPUI candidate, independent of the core package version.
+const VERSION: &str = "0.13.0";
+const VERSION_CODE: &str = "6";
 const FIRST_ITEM: &str = "Meros-Offline";
 const SECOND_ITEM: &str = "GPUI-Offline-After";
 const WIDTH: usize = 720;
@@ -1908,7 +1908,7 @@ mod tests {
             "Verified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: 1\nV3.0 Signer: certificate SHA-256 digest: {SIGNER}"
         );
         let info = format!(
-            "package: name='{PACKAGE}' versionCode='5' versionName='0.12.0'\nlaunchable-activity: name='{GPUI}'\nminSdkVersion:'26'\ntargetSdkVersion:'37'\nnative-code: 'arm64-v8a' 'x86_64'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'"
+            "package: name='{PACKAGE}' versionCode='6' versionName='0.13.0'\nlaunchable-activity: name='{GPUI}'\nminSdkVersion:'26'\ntargetSdkVersion:'37'\nnative-code: 'arm64-v8a' 'x86_64'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'"
         );
         check_identity(&info, &cert)?;
         let test_signer = "ab".repeat(32);
@@ -1929,8 +1929,8 @@ mod tests {
             info.replace(PACKAGE, "other"),
             info.replace(GPUI, "other.Activity"),
             format!("{info}\ntestOnly='-1'"),
-            info.replace("'5'", "'4'"),
-            info.replace("0.12.0", "9.9.9"),
+            info.replace("'6'", "'5'"),
+            info.replace("0.13.0", "0.12.0"),
             info.replace("x86_64", "x86"),
             info.replace("arm64-v8a", "armeabi-v7a"),
             info.replace("'26'", "'25'"),
