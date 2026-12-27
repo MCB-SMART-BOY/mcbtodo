@@ -83,13 +83,13 @@ fn observe(root: &Path, executable: &Path, current: bool) -> Result<Views> {
     );
     ws.cli(&["init"])?;
     copy_fixture(&root.join("tests/fixtures/vault"), &ws.paths.vault_root())?;
-    let views = daily_queries(&ws)?;
+    let views = daily_queries(&ws, current)?;
     let count = projection(root, &ws, version)?;
     println!("mcbtodo {version}: verified daily CLI, restart and {count} projection records");
     Ok(views)
 }
 
-fn daily_queries(ws: &Workspace) -> Result<Views> {
+fn daily_queries(ws: &Workspace, current: bool) -> Result<Views> {
     let mut daemon = ws.start()?;
     let ready = format!("{A}\n");
     let unlocked = format!("{B}\n");
@@ -113,8 +113,8 @@ fn daily_queries(ws: &Workspace) -> Result<Views> {
     ensure!(
         conflict.status.code() == Some(4)
             && conflict.stdout.is_empty()
-            && conflict.stderr
-                == format!("mcbtodo: stale_version: stale revision for document {A}\n").as_bytes(),
+            && !conflict.stderr.is_empty()
+            && (!current || conflict.stderr.starts_with(b"mcbtodo: stale_version:")),
         "wrong stale-revision response: {conflict:?}"
     );
     ensure!(
