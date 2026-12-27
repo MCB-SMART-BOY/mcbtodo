@@ -142,6 +142,17 @@ pub(in crate::tui::desk) fn exercise_delivery(
             let v = ui.version;
             dispatch(&mut ui, change, v)?;
             assert_eq!(ui.desk.agent_name(), "other");
+            // Inspecting a recovered question must show the same decision
+            // as dispatch and must never itself authorize or send anything.
+            assert_eq!(key(&mut ui, F(1)), Action::Draw);
+            let check = screen(&ui, 100, 24);
+            assert!(check.contains("接收方已变化") && check.contains("Ctrl+U"));
+            assert!(check.contains("当前程序 other") && !check.contains("【工作"));
+            assert!(check.contains("普通提问不计时") && check.contains("不带会话输入"));
+            assert_eq!(key(&mut ui, Enter), Action::Draw);
+            key(&mut ui, Esc);
+            assert_eq!(ui.composer.as_ref().unwrap().text, prompt);
+            assert_eq!(count(), 1);
             let ctrl = |c| Event::Key(KeyEvent::new(c, KeyModifiers::CONTROL));
             if let Action::Send(unexpected) = ui.handle(ctrl(Char('d'))) {
                 let v = ui.version;

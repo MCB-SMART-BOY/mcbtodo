@@ -72,7 +72,7 @@ c / Ctrl+L 进入独立会话 · Esc 回原页 · Ctrl+B 回今日 · Ctrl+P 共
 F9 材料 · F10 本轮技能 · F11 Vault 权限 · F12 附当前工作 · Ctrl+X 移除全部
 Ctrl+T 计时提问 · Ctrl+G 另开后台执行 · Ctrl+S 选择范围
 s 选择范围 · 在会话中按 Ctrl+S 切换范围 · PgUp / PgDn 翻阅会话
-工具申请 y 仅允许一次 · n 拒绝 · Esc 停止回复 · Ctrl+R 取回未完成的问题
+工具申请 y 仅允许一次 · n 拒绝 · Esc 请求停止 · Ctrl+R 核对提问
 今日 / 输入命令 · /help 查看命令 · F5 重新连接 · q 关闭当前窗口 · Ctrl+C 停止回复或关闭";
 
 fn scope_name(ui: &Ui, id: Id, width: u16) -> String {
