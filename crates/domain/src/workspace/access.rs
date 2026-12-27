@@ -182,6 +182,13 @@ pub struct Grant {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// A single, authenticated member update, bound to the same durable decision.
+    Run {
+        item: Id,
+        run: Id,
+        operation: super::service::RunOperation,
+        status: super::RunStatus,
+    },
     Restored {
         from: Id,
     },

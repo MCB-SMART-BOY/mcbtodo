@@ -140,3 +140,40 @@ fn access_and_recovery_follow_the_operation_inside_each_family() {
         AccessRequirement::Invalid(_)
     ));
 }
+
+#[test]
+fn assigned_runs_require_write_and_only_submission_may_commit() {
+    use AccessRequirement::Scope;
+    use OperationEffect::{ReadOnly, Receipt};
+    let Request {
+        request_id, base, ..
+    } = request();
+    let item = Id::new_v4();
+    let run = Id::new_v4();
+    check(
+        scoped(Command::RunStatus { item }),
+        Scope(Right::Write),
+        ReadOnly,
+    );
+    check(
+        scoped(Command::RunReceipt {
+            item,
+            request_id,
+            run,
+            operation: RunOperation::Start,
+        }),
+        Scope(Right::Write),
+        ReadOnly,
+    );
+    check(
+        scoped(Command::SubmitRun {
+            item,
+            request_id,
+            base,
+            run,
+            action: AssignedRun::Start,
+        }),
+        Scope(Right::Write),
+        Receipt(request_id),
+    );
+}

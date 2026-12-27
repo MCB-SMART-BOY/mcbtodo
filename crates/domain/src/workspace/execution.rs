@@ -309,6 +309,11 @@ impl State {
                         _ => None,
                     };
                     work.execution.update(update, user, planned, now)?;
+                    // Derive the receipt from the accepted transition, never from
+                    // the input label, a name, or a later snapshot of the item.
+                    if actions.len() == 1 && !management {
+                        plan.receipt.effect = work.execution.member_effect(id, user, update);
+                    }
                 }
                 _ => unreachable!(),
             }
@@ -323,6 +328,25 @@ impl State {
 }
 
 impl Execution {
+    fn member_effect(&self, item: Id, user: Id, update: &RunUpdate) -> Option<access::Effect> {
+        use service::RunOperation;
+        let operation = match update {
+            RunUpdate::Start { .. } => RunOperation::Start,
+            RunUpdate::Finish { .. } => RunOperation::Finish,
+            RunUpdate::Stop { .. } => RunOperation::Stop,
+            _ => return None,
+        };
+        let run = self.runs.last()?;
+        (run.executor == Performer::Member(user) && run.started_by == user).then_some(
+            access::Effect::Run {
+                item,
+                run: run.id,
+                operation,
+                status: run.status,
+            },
+        )
+    }
+
     fn update(
         &mut self,
         update: &RunUpdate,

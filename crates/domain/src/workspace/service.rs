@@ -6,6 +6,8 @@ use super::{Change, Cursor, Id, Receipt, Request, Resource, Snapshot, WorkItem};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
+mod assigned;
+pub use assigned::{AssignedRun, AssignedRunStatus, RunOperation, RunReceipt};
 mod policy;
 pub use policy::{AccessRequirement, OperationEffect, OperationPolicy};
 
@@ -151,6 +153,22 @@ pub enum Command {
         id: Id,
         revision: Option<Id>,
     },
+    RunStatus {
+        item: Id,
+    },
+    RunReceipt {
+        item: Id,
+        request_id: Id,
+        run: Id,
+        operation: RunOperation,
+    },
+    SubmitRun {
+        item: Id,
+        base: Cursor,
+        request_id: Id,
+        run: Id,
+        action: AssignedRun,
+    },
     Apply(Request),
     /// Only daily actions, checked against the selected scope.
     Work(Request),
@@ -229,6 +247,8 @@ pub enum Reply {
     Head(Cursor),
     Show(PublicSnapshot),
     Receipt(Receipt),
+    RunStatus(Box<AssignedRunStatus>),
+    RunReceipt(Option<RunReceipt>),
     Review(Box<DailyReview>),
     Resource {
         cursor: Cursor,

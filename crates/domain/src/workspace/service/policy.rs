@@ -75,6 +75,10 @@ impl OperationPolicy {
             | Command::Changes { .. } => (RootManagement, ReadOnly),
             Command::Manage { request_id, .. } => (Management, Receipt(*request_id)),
             Command::Apply(request) if !scoped => (RootManagement, Receipt(request.request_id)),
+            Command::RunStatus { .. } | Command::RunReceipt { .. } => {
+                (Scope(Right::Write), ReadOnly)
+            }
+            Command::SubmitRun { request_id, .. } => (Scope(Right::Write), Receipt(*request_id)),
             Command::Daily { preview: true, .. } => (Scope(Right::Write), ReadOnly),
             Command::Work(request) | Command::Apply(request) | Command::Daily { request, .. } => {
                 (Scope(Right::Write), Receipt(request.request_id))
