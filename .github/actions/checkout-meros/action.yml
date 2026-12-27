@@ -1,0 +1,17 @@
+name: Check out the paired Meros sources
+description: Resolve the same sibling source trees as a local development checkout
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: MCB-SMART-BOY/libmeros
+        ref: 2d6028e4c4a42fc9e24fc2909f62fa85ab485634
+        path: libmeros
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: MCB-SMART-BOY/meros
+        ref: f22307b8a10d19131031d324f9487e885cd88b52
+        path: meros
+        persist-credentials: false

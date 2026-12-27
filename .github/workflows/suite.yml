@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: mcbtodo
+
 jobs:
   packages:
     if: github.ref == 'refs/heads/main'
@@ -38,8 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: mcbtodo
           persist-credentials: false
           fetch-depth: 0
+      - uses: ./mcbtodo/.github/actions/checkout-meros
       - name: Verify the native platform and install packaging tools
         run: |
           test "$(uname -m)" = "$ARCH"

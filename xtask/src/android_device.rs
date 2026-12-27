@@ -25,6 +25,7 @@ const IMAGE: &str = "system-images;android-35;google_apis;x86_64";
 const SERIAL: &str = "emulator-5554";
 const ARCHIVE_NAME: &str = "mcbtodo-backup.tar";
 const ARCHIVE_PATH: &str = "/sdcard/Download/mcbtodo-backup.tar";
+// Frozen signed release rehearsal. Development APKs do not qualify.
 const VERSION: &str = "0.12.0";
 const VERSION_CODE: &str = "5";
 const FIRST_ITEM: &str = "Meros-Offline";

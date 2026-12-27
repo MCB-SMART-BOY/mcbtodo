@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       asset_id:
-        description: Same-repository release asset ID for the signed GPUI APK
+        description: Same-repository asset ID for the signed GPUI 0.12.0 (code 5) APK
         type: string
         required: true
       sha256:
@@ -59,7 +59,9 @@ jobs:
           printf '%s  %s\n' "$EXPECTED_SHA256" "$dir/candidate.apk" | sha256sum --check -
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: mcbtodo
           persist-credentials: false
+      - uses: ./mcbtodo/.github/actions/checkout-meros
       - name: Prepare the official Android SDK and offline text recognition
         shell: bash
         run: |
@@ -76,15 +78,17 @@ jobs:
           rustup target add --toolchain stable x86_64-linux-android
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "ndk;30.0.16248370"
       - name: Test the isolated Rust input service and cache its locked build dependencies
-        working-directory: xtask/src/android_device/ime-fixture
+        working-directory: mcbtodo/xtask/src/android_device/ime-fixture
         run: |
           cargo +stable fetch --locked --target x86_64-unknown-linux-gnu --target x86_64-linux-android
           cargo +stable test --workspace --locked --offline
       - name: Test the Rust driver without a device
+        working-directory: mcbtodo
         run: |
           cargo +stable test --locked -p mcbtodo-xtask --bin xtask android_device::
       - name: Create two items, check lifecycle, restore the same build and test Chinese input
         timeout-minutes: 25
+        working-directory: mcbtodo
         run: |
           cargo +stable xtask android-device --asset-id "$ASSET_ID" --sha256 "$EXPECTED_SHA256"
       - name: Retain only the synthetic test evidence

@@ -38,6 +38,7 @@ jobs:
         with:
           path: mcbtodo
           persist-credentials: false
+      - uses: ./mcbtodo/.github/actions/checkout-meros
 
       - name: Set up Rust on the native runner
         run: |
@@ -47,19 +48,26 @@ jobs:
       - name: Install sandbox test dependencies
         run: cargo xtask setup-runner
 
+      - name: Resolve all locked dependencies from the sibling checkouts
+        run: cargo metadata --format-version 1 --locked --all-features > "$RUNNER_TEMP/resolved.json"
+
       - name: Verify contracts, feature isolation and daily clients
         run: cargo xtask ci
 
       - name: Verify standalone SDK and mobile Rust workspaces on the host
         run: cargo xtask check-clients
 
+      # Formal registry and archive checks also run in release-preparation.
       - name: Check extracted packages against crates.io dependencies
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: cargo xtask crate-check
 
       - name: Build, extract and exercise the native archive
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: cargo xtask release-check --sandbox --out-dir "$RUNNER_TEMP"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
           name: mcbtodo-linux-${{ matrix.arch }}
           path: |
@@ -94,6 +102,7 @@ jobs:
         with:
           path: mcbtodo
           persist-credentials: false
+      - uses: ./mcbtodo/.github/actions/checkout-meros
 
       - name: Set up native Rust
         run: rustup toolchain install stable-${{ matrix.target }} --profile minimal

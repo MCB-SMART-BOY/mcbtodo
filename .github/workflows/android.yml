@@ -11,6 +11,9 @@ on:
       - "Cargo.lock"
       - "xtask/**"
       - ".github/workflows/android.yml"
+      - ".github/actions/checkout-meros/**"
+      - "crates/protocol/**"
+      - "crates/client/**"
       - "crates/application/**"
       - "crates/domain/**"
       - "crates/ports/**"
@@ -22,6 +25,10 @@ on:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: mcbtodo
 
 jobs:
   native:
@@ -36,16 +43,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: mcbtodo
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
+      - uses: ./mcbtodo/.github/actions/checkout-meros
       - name: Prepare stable Rust and the isolated storage test
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           cargo xtask setup-runner --bubblewrap-only
+      - name: Test the standalone Android owner
+        run: cargo test --locked --manifest-path apps/android-owner/Cargo.toml
       - name: Check the current platform bridge and workspace backups
-        working-directory: apps/android/native
+        working-directory: mcbtodo/apps/android/native
         run: cargo xtask verify
       - name: Retry after ENOSPC on a private 8 MiB filesystem
-        working-directory: apps/android/native
+        working-directory: mcbtodo/apps/android/native
         run: cargo xtask low-space
