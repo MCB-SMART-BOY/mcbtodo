@@ -411,12 +411,15 @@ fn interactive_loser_waits_for_a_slow_owner() -> Result<()> {
 #[test]
 fn interactive_start_never_bypasses_a_service_conflict() -> Result<()> {
     const EXPECTED: &str = "MCBTODO_TEST_UNIT_CONFLICT";
-    if let Ok(expected) = env::var(EXPECTED) {
+    if env::var_os(EXPECTED).is_some() {
         let paths = WorkspacePaths::discover()?;
         let error = Desk::interactive(&paths, paths.vault_root(), chrono_tz::UTC, None, None)
             .err()
             .ok_or_else(|| anyhow::anyhow!("unexpected attached service"))?;
-        ensure!(format!("{error:#}").contains(&expected), "{error:#}");
+        ensure!(
+            matches!(SetupIssue::classify(&error), Some(SetupIssue::UnitMismatch)),
+            "{error:#}"
+        );
         return Ok(());
     }
     let home = tempfile::tempdir()?;
@@ -426,7 +429,7 @@ fn interactive_start_never_bypasses_a_service_conflict() -> Result<()> {
     let unit = directory.join("mcbtodo-daemon.service");
     let drop_in = directory.join("mcbtodo-daemon.service.d/override.conf");
     std::fs::create_dir_all(drop_in.parent().unwrap())?;
-    let check = |expected: &str| -> Result<()> {
+    let check = || -> Result<()> {
         let out = Command::new(env::current_exe()?)
             .args([
                 "--exact",
@@ -435,18 +438,18 @@ fn interactive_start_never_bypasses_a_service_conflict() -> Result<()> {
             .env_clear()
             .env("HOME", home.path())
             .env("MCB_RUNTIME_DIR", Path::new(CORE).parent().unwrap())
-            .env(EXPECTED, expected)
+            .env(EXPECTED, "yes")
             .output()?;
         ensure!(out.status.success(), "{out:?}");
         ensure!(!paths.socket_path().exists() && !paths.daemon_lock_path().exists());
         Ok(())
     };
     std::fs::write(&drop_in, "[Service]\nExecStart=/bin/false\n")?;
-    check("drop-in")?;
+    check()?;
     std::fs::remove_file(drop_in)?;
     std::os::unix::fs::symlink("/dev/null", &unit)?;
-    check("masked")?;
+    check()?;
     std::fs::remove_file(&unit)?;
     std::fs::write(&unit, "[Service]\nExecStart=/custom/mcbtodo serve\n")?;
-    check("already exists")
+    check()
 }

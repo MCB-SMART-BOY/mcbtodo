@@ -131,13 +131,21 @@ fn check_drop_ins(dir: &Path, include_global: bool) -> Result<()> {
         }
         let entries = match fs::read_dir(dir.join(scope)) {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            other => other.context("cannot inspect systemd drop-ins")?,
+            other => other
+                .map_err(UnitError::Read)
+                .context("cannot inspect systemd drop-ins")?,
         };
         for entry in entries {
-            ensure!(
-                entry?.path().extension().is_none_or(|ext| ext != "conf"),
-                "{UNIT} has a systemd drop-in. Review the effective unit before continuing"
-            );
+            if entry
+                .map_err(UnitError::Read)?
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "conf")
+            {
+                return Err(UnitError::Mismatch).context(format!(
+                    "{UNIT} has a systemd drop-in. Review the effective unit before continuing"
+                ));
+            }
         }
     }
     Ok(())
@@ -161,7 +169,9 @@ fn check_file(path: &Path, core: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path).map_err(UnitError::Read)?;
     let mask = (meta.is_file() && meta.len() == 0)
         || fs::read_link(path).is_ok_and(|p| p == Path::new("/dev/null"));
-    ensure!(!mask, "{UNIT} is masked");
+    if mask {
+        return Err(UnitError::Mismatch).context(format!("{UNIT} is masked"));
+    }
     let expected = template(core)?;
     // Never follow a user link, block on a FIFO or print private unit arguments.
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
@@ -219,18 +229,17 @@ fn property<'a>(state: &'a str, name: &str) -> Result<&'a str> {
 
 fn check_loaded(state: &str, unit: Option<&Path>, core: &Path) -> Result<State> {
     let load = property(state, "LoadState")?;
-    ensure!(
-        load != "masked"
-            && !matches!(
-                property(state, "UnitFileState")?,
-                "masked" | "masked-runtime"
-            ),
-        "{UNIT} is masked"
-    );
-    ensure!(
-        property(state, "DropInPaths")?.is_empty(),
-        "{UNIT} has a systemd drop-in"
-    );
+    if load == "masked"
+        || matches!(
+            property(state, "UnitFileState")?,
+            "masked" | "masked-runtime"
+        )
+    {
+        return Err(UnitError::Mismatch).context(format!("{UNIT} is masked"));
+    }
+    if !property(state, "DropInPaths")?.is_empty() {
+        return Err(UnitError::Mismatch).context(format!("{UNIT} has a systemd drop-in"));
+    }
     ensure!(
         property(state, "NeedDaemonReload")? == "no",
         "systemd configuration changed. Run systemctl --user daemon-reload"
