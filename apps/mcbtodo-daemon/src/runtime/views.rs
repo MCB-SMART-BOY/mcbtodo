@@ -16,6 +16,16 @@ use {
     mcbtodo_vault::projection::with_settled_read,
 };
 
+// Only a change in the public cause should advance a watch. Private details
+// and local rendering never participate in that comparison.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ViewFailure {
+    Validation,
+    Refresh,
+    #[cfg(feature = "meros-graph")]
+    Graph(ProjectionWarning, Option<&'static str>),
+}
+
 #[cfg(feature = "meros-graph")]
 pub(super) struct Active {
     timezone: Tz,
@@ -317,27 +327,30 @@ impl Runtime {
                 self.handle_owner_error(err)
             }
         }
-        let message = {
-            #[cfg(feature = "meros-graph")]
-            if let Some(err) = error.downcast_ref::<MerosGraphError>() {
-                format!(
-                    "refresh {:?} ({})",
-                    err.warning(),
-                    err.code().unwrap_or("graph")
-                )
-            } else {
-                "refresh failed".to_owned()
-            }
-            #[cfg(not(feature = "meros-graph"))]
-            {
-                let _ = error;
-                "refresh failed".to_owned()
-            }
+        #[cfg(feature = "meros-graph")]
+        let failure = error
+            .downcast_ref::<MerosGraphError>()
+            .map_or(ViewFailure::Refresh, |err| {
+                ViewFailure::Graph(err.warning(), err.code())
+            });
+        #[cfg(not(feature = "meros-graph"))]
+        let failure = {
+            let _ = error;
+            ViewFailure::Refresh
         };
-        if self.last_vault_error.as_ref() != Some(&message) {
+        if self.last_vault_error.as_ref() != Some(&failure) {
             self.vault_watch_version = Uuid::new_v4();
-            eprintln!("mcbtodo serve: refreshing Vault views: {message}");
-            self.last_vault_error = Some(message);
+            let detail = match &failure {
+                #[cfg(feature = "meros-graph")]
+                ViewFailure::Graph(_, Some(code)) => *code,
+                #[cfg(feature = "meros-graph")]
+                ViewFailure::Graph(ProjectionWarning::InvalidGraph, _) => "invalid graph",
+                #[cfg(feature = "meros-graph")]
+                ViewFailure::Graph(ProjectionWarning::StoreUnavailable, _) => "store unavailable",
+                _ => "refresh failed",
+            };
+            eprintln!("mcbtodo serve: refreshing Vault views: {detail}");
+            self.last_vault_error = Some(failure);
         }
         Response::Error {
             code: ErrorCode::Internal,

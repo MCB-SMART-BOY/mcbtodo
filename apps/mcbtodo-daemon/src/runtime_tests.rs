@@ -343,6 +343,38 @@ fn daemon_vault_watcher_accepts_valid_changes_and_retains_the_last_valid_snapsho
     Ok(())
 }
 
+#[cfg(feature = "meros-graph")]
+#[test]
+fn view_watch_compares_causes_without_retaining_diagnostics() -> Result<()> {
+    use mcbtodo_application::meros_graph::MerosGraphError;
+    use mcbtodo_domain::ProjectionWarning;
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    paths.initialize()?;
+    let mut runtime = Runtime::open_with_paths(&paths.state_dir(), paths.clone())?;
+    runtime.failed_view(MerosGraphError::Mismatch("private-A".into()).into());
+    let version = runtime.vault_watch_status().version;
+    runtime.failed_view(MerosGraphError::Mismatch("private-B".into()).into());
+    assert_eq!(runtime.vault_watch_status().version, version);
+    assert_eq!(
+        runtime.last_vault_error,
+        Some(views::ViewFailure::Graph(
+            ProjectionWarning::InvalidGraph,
+            None
+        ))
+    );
+    runtime.failed_view(MerosGraphError::WorkerUnavailable("private-C".into()).into());
+    assert_ne!(runtime.vault_watch_status().version, version);
+    assert_eq!(
+        runtime.last_vault_error,
+        Some(views::ViewFailure::Graph(
+            ProjectionWarning::StoreUnavailable,
+            None
+        ))
+    );
+    Ok(())
+}
+
 #[test]
 fn production_runtime_uses_paths_from_one_workspace() -> Result<()> {
     let home = tempfile::tempdir()?;

@@ -96,7 +96,7 @@ impl MerosGraphError {
         matches!(self,Self::Projection(err) if err.code()!=mcbtodo_vault::projection::codes::MISSING_VAULT_ID)
     }
 
-    pub fn code(&self) -> Option<&str> {
+    pub fn code(&self) -> Option<&'static str> {
         match self {
             Self::Projection(error) => Some(error.code()),
             Self::Adapter(error) => Some(error.code()),

@@ -193,7 +193,7 @@ pub struct Runtime {
     source_revision: Option<u64>,
     reminders: Arc<Vec<ReminderSummary>>,
     vault_generation: u64,
-    last_vault_error: Option<String>,
+    last_vault_error: Option<views::ViewFailure>,
 }
 
 fn require_workflow_storage(capabilities: WorkflowStorageCapabilities) -> Result<()> {
@@ -296,7 +296,7 @@ impl Runtime {
             let _ = error;
             eprintln!("mcbtodo serve: Vault validation failed");
             if runtime.paths.vault_root().exists() {
-                runtime.last_vault_error = Some("validation failed".into());
+                runtime.last_vault_error = Some(views::ViewFailure::Validation);
             }
         }
         Ok(runtime)
