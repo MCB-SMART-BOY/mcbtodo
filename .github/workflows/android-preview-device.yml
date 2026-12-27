@@ -101,7 +101,7 @@ jobs:
       - name: Test the preview transfer driver without a device
         run: |
           cargo +stable test --locked -p mcbtodo-xtask --bin xtask android_device::
-      - name: Exercise preview 3 to 4 to 5, SAF export and new GPUI import on API 35
+      - name: Exercise preview 3 to 4 to 5, SAF and the single GPUI activity on API 35
         timeout-minutes: 18
         run: |
           cargo +stable xtask android-device --old preview \

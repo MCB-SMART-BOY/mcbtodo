@@ -12,13 +12,15 @@
 
 1. 逐份校验旧版和 GPUI 0.12.0（code 5）的摘要、正式签名、包名、启动 Activity、x86_64 支持和无联网权限。旧版摘要与签名证书指纹固定在 [Rust 驱动](../xtask/src/android_device.rs)中。
 2. 开启飞行模式并关闭 Wi-Fi 和移动数据。从旧版输入框输入标题并按 Enter，等待唯一的工作标题出现。通过覆盖安装保留原应用数据。
-3. 通过 UpgradeActivity 核对旧工作区、原世代和新世代、一项工作、无待核对请求及原库保留提示。按钮文字、所属应用和坐标都匹配才点击“确认使用副本”。受保护的核对页只记录已核对的摘要。
+3. 正式版以 `dev.gpui.mobile.GpuiActivity` 统一处理首启、核对、工作台和备份。在同一 Activity 核对旧工作区、原世代和新世代、一项工作、无待核对请求及原库保留提示。按钮文字、所属应用和坐标都匹配才点击“确认使用副本”。受保护的核对页只记录已核对的摘要。等待系统核对对话框消失、正式应用界面可见后才检查清单画面。
 4. 在 GPUI 工作项清单核对旧标题。按 Home 并确认系统桌面进入前台，从公开启动入口返回。检查原进程和任务编号，依次切换到 1348 × 720 横屏、720 × 1348 竖屏。每次都在重新点击任何控件之前核对清单标题及实际画面尺寸。
 5. 确认竖屏控件可用后打开新增表单，实际输入 GPUI-Offline-After，按实时画面定位创建按钮，提交并检查详情。停止应用进程并从公开启动入口冷启，检查两条标题位于不同清单行，再带着两项工作重复前后台和旋转测试。最后再次停止进程、冷启并核对两项工作。
 
 ## 0.2.0 的中文输入
 
-只有 0.2.0 任务下载 [Desktop 固定提交的测试键盘源码](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/c4bdd448c483a3e36245c6689fdd794ec21e3d34/android/tests/ime-fixture)。AndroidManifest.xml、TestIme.java、res/xml/method.xml 各自校验 SHA-256，该提交必须已公开可读。构建只使用这三个输入、Android SDK 和 JDK。驱动检查输入法服务声明和包名、拒绝额外权限，在私有临时目录签发独立的一次性测试证书，验签后移除签名材料，再启动模拟器。
+只有 0.2.0 任务构建和启用[本仓的测试键盘](../xtask/src/android_device/ime-fixture/)。它使用独立且不发布的 Cargo 工作区。工作流先准备 stable 的 x86_64 Android 目标、NDK 30.0.16248370、SDK 37 和锁定的依赖，再通过 `cargo xtask` 离线构建。Rust 生成器以独立的 `ime-fixture` 特性生成一个输入法服务的四个系统回调，Rust 动态库负责按钮和输入。测试 APK 与正式包、预览包和 Lab 相互独立，不接受外部输入法 APK。驱动检查包名、服务、无额外权限、`testOnly` 和 16 KiB 对齐，使用临时测试证书签名并验签，在模拟器启动前移除签名材料。
+
+测试键盘仅允许在专用模拟器中向 `io.github.mcbsmartboy.mcbtodo` 的合成标题输入框发送固定内容。每次点击都会核对虚拟机、包名、文本类型、字段编号和禁止提取及个性化学习的标志。其他包、非文本输入和密码输入均被拒绝。键盘不读取输入内容，不记录或保存输入，不请求联网权限。四个按钮是「预编辑」「确认」「预编辑+」「确认+」。前两项只发送「安卓排程验证」，后两项加上 🙂。不可安装到用户设备。
 
 原有覆盖与两轮冷启动通过后，驱动仅在本任务专用 AVD 上启用该输入法，依次点击「预编辑+」和「确认+」。标题区必须显示「安卓排程验证」及表情，预编辑下划线应先出现再消失。提交后检查详情，恢复原系统输入法、停用测试键盘，再冷启检查原两条英文标题和新中文标题。工件里的 ime-ready、ime-composing、ime-committed、ime-created、ime-cold-all 和 ime-cold 截图用于人工复核。OCR 检查中文，画面检查表情所在位置和颜色，具体字形需对照截图。
 
@@ -39,5 +41,6 @@
 在 Linux 上可运行以下无设备单测。它们只使用合成输入和私有临时文件。
 
 ~~~sh
-cargo +stable test --locked -p mcbtodo-xtask --bin xtask android_device::tests
+cargo +stable test --locked -p mcbtodo-xtask --bin xtask android_device::
+cargo +stable test --locked --workspace --manifest-path xtask/src/android_device/ime-fixture/Cargo.toml
 ~~~

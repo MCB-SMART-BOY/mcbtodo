@@ -74,9 +74,9 @@ pub(super) fn run(job: &Job, args: &Args, production: &Apk<'_>, candidate: &Path
 
     // The production package is installed alongside the retained preview, never over it.
     phone.install(production, candidate, false)?;
-    phone.cold_launch(UPGRADE)?;
+    phone.cold_launch(GPUI)?;
     let import = retry(40, || {
-        phone.foreground(UPGRADE)?;
+        phone.foreground(GPUI)?;
         let (point, text) = dialog(
             &phone.hierarchy()?,
             "开始使用 mcbtodo",
@@ -101,7 +101,7 @@ pub(super) fn run(job: &Job, args: &Args, production: &Apk<'_>, candidate: &Path
     phone.preview_list("preview-imported", false)?;
     phone.add_offline()?;
     for label in ["preview-cold-1", "preview-cold-2"] {
-        phone.cold_launch(UPGRADE)?;
+        phone.cold_launch(GPUI)?;
         phone.preview_list(label, true)?;
         phone.document_digest(PATH, &digest)?;
     }
@@ -319,7 +319,7 @@ impl Phone<'_> {
         Ok(sha)
     }
 
-    fn preview_list(&self, name: &str, with_new: bool) -> Result<()> {
+    fn preview_list(&mut self, name: &str, with_new: bool) -> Result<()> {
         self.select_work_list()?;
         self.read_screen(name, |tsv| imported_rows(tsv, with_new))?;
         self.job.record(&format!(
@@ -374,7 +374,7 @@ mod tests {
             check_identity(
                 App::Preview,
                 &apk,
-                &info.replace(MAIN_ACTIVITY, UPGRADE),
+                &info.replace(MAIN_ACTIVITY, GPUI),
                 &cert
             )
             .is_err()

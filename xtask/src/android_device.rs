@@ -1,5 +1,8 @@
 //! Signed Android upgrades and preview transfer on disposable, manual CI jobs.
+mod ime;
 mod preview;
+
+use ime::{Fixture, IME, IME_PACKAGE};
 
 use std::{
     env, fs,
@@ -16,12 +19,10 @@ use anyhow::{Context, Result, bail, ensure};
 
 const REPO: &str = "MCB-SMART-BOY/mcbtodo";
 const PACKAGE: &str = "io.github.mcbsmartboy.mcbtodo";
-const UPGRADE: &str = "dev.gpui.mobile.UpgradeActivity";
 const GPUI: &str = "dev.gpui.mobile.GpuiActivity";
 const SIGNER: &str = "7c42cc2b276e001133a710b4742d1901f5a9aa4fba2fd083fe21de22df26b278";
 const IMAGE: &str = "system-images;android-35;google_apis;x86_64";
 const SERIAL: &str = "emulator-5554";
-const BACKUP: &str = "dev.gpui.mobile.BackupActivity";
 const ARCHIVE_NAME: &str = "mcbtodo-backup.tar";
 const ARCHIVE_PATH: &str = "/sdcard/Download/mcbtodo-backup.tar";
 const NEW_ITEM: &str = "GPUI-Offline-After";
@@ -177,7 +178,7 @@ fn check_identity(app: App, apk: &Apk<'_>, badging: &str, certs: &str) -> Result
         apk.version
     );
     let launcher = if app == App::Production && apk.code == 5 {
-        UPGRADE
+        GPUI
     } else {
         MAIN_ACTIVITY
     };
@@ -198,6 +199,7 @@ fn check_identity(app: App, apk: &Apk<'_>, badging: &str, certs: &str) -> Result
             .lines()
             .any(|s| s.starts_with("native-code: ") && s.contains("'x86_64'"))
             && !badging.contains("application-debuggable")
+            && !badging.contains("testOnly=")
             && !badging.contains("android.permission.INTERNET"),
         "expected a non-debuggable offline x86_64 APK"
     );
@@ -399,6 +401,17 @@ impl Job {
                 .arg(path),
         )?;
         check_identity(app, apk, &badging, &certs)?;
+        let manifest = output(
+            self.tool(tools.join("aapt2"))
+                .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
+                .arg(path),
+        )?;
+        ensure!(
+            !manifest.contains(IME_PACKAGE)
+                && !manifest.contains("android.permission.BIND_INPUT_METHOD")
+                && !manifest.contains("android.view.InputMethod"),
+            "a signed application may not declare the test keyboard"
+        );
         self.record(&format!(
             "{} {} code={} sha256={} signer={} x86_64 offline",
             app.package(),
@@ -539,208 +552,6 @@ impl Job {
         };
         phone.attach()?;
         Ok(phone)
-    }
-}
-
-// Desktop owns this fixed-output keyboard. The test runner may only compile these
-// exact three inputs, never install an externally supplied input method APK.
-const IME_COMMIT: &str = "c4bdd448c483a3e36245c6689fdd794ec21e3d34";
-const IME_PACKAGE: &str = "io.github.mcbsmartboy.mcbtodo.imefixture";
-const IME: &str = "io.github.mcbsmartboy.mcbtodo.imefixture/.TestIme";
-const IME_SOURCES: [(&str, &str); 3] = [
-    (
-        "AndroidManifest.xml",
-        "7e8d2d985ecedb7a46d2ebba103d541798188fe7de159ddeca95a557e9bb61be",
-    ),
-    (
-        "TestIme.java",
-        "fceab55e71723f1eb3a6dcc3477db61331138ff06e0f1062e89da0908be910da",
-    ),
-    (
-        "res/xml/method.xml",
-        "dd2d0f94c1568807f8cea070488700f3772ee2a57058e2587a381a1e4c05e440",
-    ),
-];
-
-struct Fixture {
-    apk: PathBuf,
-    sha: String,
-}
-
-fn check_fixture_manifest(badging: &str, manifest: &str) -> Result<()> {
-    ensure!(
-        badging.starts_with(&format!(
-            "package: name='{IME_PACKAGE}' versionCode='1' versionName='1-test'"
-        )) && !badging.contains("uses-permission")
-            && !badging.contains("launchable-activity")
-            && manifest.contains("android.permission.BIND_INPUT_METHOD")
-            && manifest.contains("android.view.InputMethod")
-            && manifest.contains("TestIme")
-            && !manifest.contains("uses-permission"),
-        "unexpected input method package or permissions"
-    );
-    Ok(())
-}
-
-impl Job {
-    fn prepare_ime(&self) -> Result<Fixture> {
-        let src = self.stage.join("ime-source");
-        fs::DirBuilder::new().mode(0o700).create(&src)?;
-        fs::create_dir_all(src.join("res/xml"))?;
-        for (path, _) in IME_SOURCES {
-            let url = format!(
-                "https://raw.githubusercontent.com/MCB-SMART-BOY/mcbtodo-desktop/{IME_COMMIT}/android/tests/ime-fixture/{path}"
-            );
-            self.fetch(&url, &src.join(path), 65536)?;
-        }
-        self.build_ime()
-    }
-
-    fn build_ime(&self) -> Result<Fixture> {
-        use std::io::Read;
-        use std::os::unix::fs::PermissionsExt;
-        let src = self.stage.join("ime-source");
-        private(&src)?;
-        for (name, sha) in IME_SOURCES {
-            let path = src.join(name);
-            let meta = private(&path)?;
-            ensure!(
-                meta.is_file()
-                    && meta.nlink() == 1
-                    && meta.len() <= 65536
-                    && crate::engineering::digest(&path)? == sha,
-                "fixture source mismatch: {name}"
-            );
-        }
-        // Link only the checked resource file. An additional resource in the directory
-        // cannot be silently picked up by a recursive aapt2 compile.
-        let work = tempfile::Builder::new()
-            .prefix("test-ime-")
-            .tempdir_in(&self.stage)?;
-        let dir = work.path();
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-        let tools = self.sdk.join("build-tools/37.0.0");
-        let jar = self.sdk.join("platforms/android-37.0/android.jar");
-        let run = |exe: PathBuf| {
-            let mut cmd = self.tool(exe);
-            cmd.current_dir(dir);
-            cmd
-        };
-        let android = |name: &str| run(tools.join(name));
-        let java = |name: &str| run(self.java.join("bin").join(name));
-        fs::create_dir(dir.join("classes"))?;
-        fs::create_dir(dir.join("compiled"))?;
-        output(
-            android("aapt2")
-                .arg("compile")
-                .arg(src.join("res/xml/method.xml"))
-                .args(["-o", "compiled"]),
-        )?;
-        output(
-            android("aapt2")
-                .args(["link", "-I"])
-                .arg(&jar)
-                .arg("--manifest")
-                .arg(src.join("AndroidManifest.xml"))
-                .args([
-                    "--version-code",
-                    "1",
-                    "--version-name",
-                    "1-test",
-                    "-o",
-                    "base.apk",
-                    "compiled/xml_method.xml.flat",
-                ]),
-        )?;
-        output(
-            java("javac")
-                .args(["-encoding", "UTF-8", "--release", "17", "-classpath"])
-                .arg(&jar)
-                .args(["-d", "classes"])
-                .arg(src.join("TestIme.java")),
-        )?;
-        output(java("jar").args(["cf", "classes.jar", "-C", "classes", "."]))?;
-        output(android("d8").arg("--lib").arg(&jar).args([
-            "--min-api",
-            "26",
-            "--release",
-            "--output",
-            ".",
-            "classes.jar",
-        ]))?;
-        output(java("jar").args(["uf0", "base.apk", "classes.dex"]))?;
-        output(android("zipalign").args(["-P", "16", "4", "base.apk", "aligned.apk"]))?;
-        let badging = output(android("aapt2").args(["dump", "badging", "aligned.apk"]))?;
-        let manifest = output(android("aapt2").args([
-            "dump",
-            "xmltree",
-            "--file",
-            "AndroidManifest.xml",
-            "aligned.apk",
-        ]))?;
-        check_fixture_manifest(&badging, &manifest)?;
-
-        // Credentials are generated for this test only, confined to the private build
-        // directory, and removed before any emulator is started.
-        let mut random = [0u8; 32];
-        fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-        fs::write(dir.join("pass"), hex::encode(random))?;
-        output(java("keytool").args([
-            "-genkeypair",
-            "-keystore",
-            "fixture.p12",
-            "-storetype",
-            "PKCS12",
-            "-storepass:file",
-            "pass",
-            "-alias",
-            "fixture",
-            "-keyalg",
-            "RSA",
-            "-keysize",
-            "2048",
-            "-validity",
-            "1",
-            "-dname",
-            "CN=Disposable mcbtodo input test",
-        ]))?;
-        let apk = self.stage.join("ime-test.apk");
-        output(
-            android("apksigner")
-                .args([
-                    "sign",
-                    "--ks",
-                    "fixture.p12",
-                    "--ks-key-alias",
-                    "fixture",
-                    "--ks-pass",
-                    "file:pass",
-                    "--v4-signing-enabled",
-                    "false",
-                    "--out",
-                ])
-                .arg(&apk)
-                .arg("aligned.apk"),
-        )?;
-        let cert = output(
-            android("apksigner")
-                .args(["verify", "--verbose", "--print-certs"])
-                .arg(&apk),
-        )?;
-        ensure!(
-            cert.contains("Number of signers: 1")
-                && cert.contains("CN=Disposable mcbtodo input test")
-                && !cert.contains(SIGNER),
-            "expected a separate test signer"
-        );
-        output(android("zipalign").args(["-c", "4"]).arg(&apk))?;
-        fs::set_permissions(&apk, fs::Permissions::from_mode(0o600))?;
-        work.close()?;
-        let sha = crate::engineering::digest(&apk)?;
-        self.record(&format!(
-            "Verified Desktop {IME_COMMIT} IME sources, manifest and disposable test signature"
-        ))?;
-        Ok(Fixture { apk, sha })
     }
 }
 
@@ -1056,7 +867,7 @@ impl Phone<'_> {
             "Home {launcher} in front, GPUI {original:?} backgrounded"
         ))?;
 
-        // Simulate tapping the launcher icon. Never start the private rendering activity.
+        // Exercise the same public activity used by the launcher, including its launch flags.
         let log = self.shell(&[
             "am",
             "start",
@@ -1068,7 +879,7 @@ impl Phone<'_> {
             "-f",
             "0x10200000",
             "-n",
-            &format!("{PACKAGE}/{UPGRADE}"),
+            &format!("{PACKAGE}/{GPUI}"),
         ])?;
         ensure!(
             log.lines().any(|s| s == "Status: ok") && !log.contains("LaunchState: COLD"),
@@ -1186,7 +997,7 @@ impl Phone<'_> {
     fn confirm(&mut self, source: Source<'_>) -> Result<Workspace> {
         // The secure review is never photographed. Only the validated copy summary is retained.
         let review = retry(45, || {
-            self.foreground(UPGRADE)?;
+            self.foreground(GPUI)?;
             review(&self.hierarchy()?, source)
         })?;
         self.job.record(&format!(
@@ -1194,7 +1005,7 @@ impl Phone<'_> {
             review.summary, review.button
         ))?;
         self.offline()?;
-        self.foreground(UPGRADE)?;
+        self.foreground(GPUI)?;
         self.tap(review.button)?;
         retry(60, || self.foreground(GPUI))?;
         Ok(review.workspace)
@@ -1243,7 +1054,7 @@ impl Phone<'_> {
         ))?;
         self.tap(self.read_screen("backup-menu", backup_menu)?)?;
         let point = retry(25, || {
-            self.foreground(BACKUP)?;
+            self.foreground(GPUI)?;
             let (point, message) = dialog(
                 &self.hierarchy()?,
                 "备份本机工作区",
@@ -1259,16 +1070,16 @@ impl Phone<'_> {
         self.tap(point)?;
         self.pick_document(true, ARCHIVE_NAME)?;
         let (done, sha) = retry(60, || {
-            self.foreground(BACKUP)?;
+            self.foreground(GPUI)?;
             backup_confirmation(&self.hierarchy()?)
         })?;
         self.archive_digest(&sha)?;
         self.job.record(&format!(
             "GPUI read-back and Downloads SHA-256 match for two items: {sha}"
         ))?;
-        self.foreground(BACKUP)?;
+        self.foreground(GPUI)?;
         self.tap(done)?;
-        retry(30, || self.foreground(GPUI))?;
+        self.wait_for_workbench()?;
         Ok(sha)
     }
 
@@ -1308,9 +1119,9 @@ impl Phone<'_> {
         self.job
             .record("0.2.1 route: verified removal on our disposable AVD, backup intact")?;
         self.install(update, &candidate, false)?;
-        self.cold_launch(UPGRADE)?;
+        self.cold_launch(GPUI)?;
         let point = retry(45, || {
-            self.foreground(UPGRADE)?;
+            self.foreground(GPUI)?;
             let (point, text) = dialog(
                 &self.hierarchy()?,
                 "开始使用 mcbtodo",
@@ -1333,13 +1144,13 @@ impl Phone<'_> {
             sha: &sha,
         })?;
         self.work_list("restored", marker, true)?;
-        self.cold_launch(UPGRADE)?;
+        self.cold_launch(GPUI)?;
         self.work_list("restored-cold", marker, true)?;
         self.archive_digest(&sha)?;
         self.job.record("PASS: same workspace, new generation, one migration record, two restored rows after cold start")
     }
 
-    fn ime_probe(&self, fixture: &Fixture, marker: &str) -> Result<()> {
+    fn ime_probe(&mut self, fixture: &Fixture, marker: &str) -> Result<()> {
         self.offline()?;
         self.foreground(GPUI)?;
         ensure!(
@@ -1347,11 +1158,16 @@ impl Phone<'_> {
                 && crate::engineering::digest(&fixture.apk)? == fixture.sha,
             "staged test keyboard changed"
         );
+        ensure!(
+            self.shell(&["pm", "list", "packages", IME_PACKAGE])?
+                .is_empty(),
+            "the test input service is already installed"
+        );
         let previous = self.shell(&["settings", "get", "secure", "default_input_method"])?;
         ensure!(safe_ime(&previous), "unexpected previous input method");
         let report = output(
             self.adb()
-                .args(["install", "--no-incremental"])
+                .args(["install", "-t", "--no-incremental"])
                 .arg(&fixture.apk),
         )?;
         ensure!(
@@ -1374,7 +1190,7 @@ impl Phone<'_> {
         self.job
             .record("Restored the default keyboard and disabled the temporary IME")?;
         outcome?;
-        self.cold_launch(UPGRADE)?;
+        self.cold_launch(GPUI)?;
         self.work_list("ime-cold-all", marker, true)?;
         self.check_chinese("ime-cold", TextStage::List)?;
         self.job.record("PASS: composed, committed and retained 安卓排程验证 with a visible emoji after cold start")
@@ -1457,15 +1273,25 @@ impl Phone<'_> {
         .with_context(|| format!("reading {name}"))
     }
 
-    fn select_work_list(&self) -> Result<()> {
+    fn wait_for_workbench(&mut self) -> Result<()> {
+        // Migration, backup and the canvas share a single Activity. A foreground
+        // match alone must never authorize a screenshot of a protected dialog.
+        retry(25, || {
+            self.foreground(GPUI)?;
+            workbench_visible(&self.hierarchy()?)
+        })
+    }
+
+    fn select_work_list(&mut self) -> Result<()> {
         self.offline()?;
+        self.wait_for_workbench()?;
         let (_, toolbar) = retry(55, || self.button(Button::Add)).inspect_err(|_| {
             let _ = self.screenshot(GPUI, "missing-toolbar");
         })?;
         self.tap((540, toolbar))
     }
 
-    fn work_list(&self, name: &str, marker: &str, both: bool) -> Result<()> {
+    fn work_list(&mut self, name: &str, marker: &str, both: bool) -> Result<()> {
         self.select_work_list()?;
         self.read_screen(name, |tsv| check_list(tsv, marker, both, Display::Portrait))?;
         self.job.record(&format!(
@@ -1535,13 +1361,13 @@ pub(crate) fn run(args: Args) -> Result<()> {
     phone.install(&old, &historical, false)?;
     phone.create_legacy(&marker)?;
     phone.install(&update, &candidate, true)?;
-    phone.cold_launch(UPGRADE)?;
+    phone.cold_launch(GPUI)?;
     let workspace = phone.confirm(Source::Legacy)?;
     phone.work_list("migrated", &marker, false)?;
     phone.lifecycle("old", &marker, false)?;
     phone.add_offline()?;
     for name in ["cold-1", "cold-2"] {
-        phone.cold_launch(UPGRADE)?;
+        phone.cold_launch(GPUI)?;
         phone.work_list(name, &marker, true)?;
         if name == "cold-1" {
             phone.lifecycle("both", &marker, true)?;
@@ -1570,6 +1396,37 @@ fn nodes(xml: &str) -> impl Iterator<Item = &str> {
     xml.split("<node ")
         .skip(1)
         .filter_map(|s| s.split_once('>').map(|p| p.0))
+}
+
+fn workbench_visible(xml: &str) -> Result<()> {
+    let mut surface = false;
+    for item in nodes(xml) {
+        if matches!(
+            attr(item, "resource-id"),
+            Some(
+                "android:id/alertTitle"
+                    | "android:id/message"
+                    | "android:id/button1"
+                    | "android:id/button2"
+                    | "android:id/button3"
+            )
+        ) {
+            bail!("protected system dialog still visible");
+        }
+        surface |= attr(item, "package") == Some(PACKAGE)
+            && attr(item, "enabled") == Some("true")
+            && matches!(
+                attr(item, "class"),
+                Some(
+                    "android.widget.FrameLayout"
+                        | "android.view.View"
+                        | "android.view.SurfaceView"
+                        | "android.view.ViewGroup"
+                )
+            );
+    }
+    ensure!(surface, "waiting for the production workbench");
+    Ok(())
 }
 
 fn matching<'a>(
@@ -2243,7 +2100,7 @@ mod tests {
             sha: "",
         };
         let info = format!(
-            "package: name='{PACKAGE}' versionCode='5' versionName='0.12.0'\nlaunchable-activity: name='{UPGRADE}'\nnative-code: 'arm64-v8a' 'x86_64'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'"
+            "package: name='{PACKAGE}' versionCode='5' versionName='0.12.0'\nlaunchable-activity: name='{GPUI}'\nnative-code: 'arm64-v8a' 'x86_64'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'"
         );
         check_identity(App::Production, &apk, &info, &cert)?;
         for wrong in [
@@ -2256,7 +2113,9 @@ mod tests {
         }
         for wrong in [
             info.replace(PACKAGE, "preview"),
-            info.replace(UPGRADE, GPUI),
+            info.replace(GPUI, "dev.gpui.mobile.UpgradeActivity"),
+            info.replace(GPUI, MAIN_ACTIVITY),
+            format!("{info}\ntestOnly='-1'"),
             info.replace("'5'", "'4'"),
             info.replace("0.12.0", "0.2.1"),
             info.replace("x86_64", "x86"),
@@ -2264,6 +2123,22 @@ mod tests {
             format!("{info}\napplication-debuggable"),
         ] {
             assert!(check_identity(App::Production, &apk, &wrong, &cert).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sharing_a_foreground_activity_does_not_authorize_dialog_screenshots() -> Result<()> {
+        let surface = format!(
+            r#"<node index="0" package="{PACKAGE}" enabled="true" class="android.widget.FrameLayout" />"#
+        );
+        workbench_visible(&surface)?;
+        assert!(workbench_visible("").is_err());
+        assert!(workbench_visible(&surface.replace(PACKAGE, preview::ID)).is_err());
+        assert!(workbench_visible(&surface.replace("true", "false")).is_err());
+        for id in ["alertTitle", "message", "button1", "button2", "button3"] {
+            let dialog = format!(r#"{surface}<node index="1" resource-id="android:id/{id}" />"#);
+            assert!(workbench_visible(&dialog).is_err());
         }
         Ok(())
     }
@@ -2491,27 +2366,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_reviewed_fixture_and_restorable_keyboard_are_allowed() -> Result<()> {
-        assert_eq!(hex::decode(IME_COMMIT)?.len(), 20);
-        assert_eq!(
-            IME_SOURCES.map(|(name, _)| name),
-            ["AndroidManifest.xml", "TestIme.java", "res/xml/method.xml"]
-        );
-        for (_, hash) in IME_SOURCES {
-            assert_eq!(hex::decode(hash)?.len(), 32);
-        }
-        let badge = format!("package: name='{IME_PACKAGE}' versionCode='1' versionName='1-test'");
-        let manifest = "android.permission.BIND_INPUT_METHOD android.view.InputMethod .TestIme";
-        check_fixture_manifest(&badge, manifest)?;
-        assert!(check_fixture_manifest(&badge.replace(IME_PACKAGE, PACKAGE), manifest).is_err());
-        assert!(
-            check_fixture_manifest(
-                &badge,
-                &format!("{manifest} uses-permission android.permission.INTERNET")
-            )
-            .is_err()
-        );
-        assert!(check_fixture_manifest(&badge, &manifest.replace("TestIme", "Other")).is_err());
+    fn only_a_restorable_system_keyboard_is_allowed() -> Result<()> {
         assert!(safe_ime("com.android.inputmethod.latin/.LatinIME"));
         for invalid in [
             "null",
