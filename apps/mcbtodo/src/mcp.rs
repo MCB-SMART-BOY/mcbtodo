@@ -2,6 +2,8 @@
 
 mod daily;
 mod failure;
+#[cfg(unix)]
+mod run;
 mod tools;
 #[cfg(unix)]
 mod workspace;
@@ -29,6 +31,19 @@ const MAX_LINE_BYTES: usize = 64 * 1024;
 const MIN_TOOL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[cfg(unix)]
+pub(crate) fn serve_run(
+    target: crate::workspace_cli::Target,
+    timezone: Tz,
+    paths: &WorkspacePaths,
+    scope: mcbtodo_domain::Id,
+    item: mcbtodo_domain::Id,
+) -> Result<()> {
+    let root = target.local_path().map(Path::to_owned).unwrap_or_default();
+    let access = run::Access::connect(target, paths, scope, item)?;
+    serve_stdio(Access::Run(access), &root, timezone, paths)
+}
+
+#[cfg(unix)]
 pub(crate) fn serve_workspace(
     target: crate::workspace_cli::Target,
     timezone: Tz,
@@ -47,10 +62,15 @@ pub(crate) fn serve_workspace(
         allow_work_changes,
         allow_scope_notes,
     )?;
+    serve_stdio(Access::Workspace(access), &root, timezone, paths)
+}
+
+#[cfg(unix)]
+fn serve_stdio(access: Access, root: &Path, timezone: Tz, paths: &WorkspacePaths) -> Result<()> {
     Server {
         session: Session::Fresh,
-        access: Access::Workspace(access),
-        root: &root,
+        access,
+        root,
         timezone,
         paths,
         last_tool_call: None,
@@ -151,6 +171,8 @@ enum Access {
     Markdown(Option<daily::Access>),
     #[cfg(unix)]
     Workspace(workspace::Access),
+    #[cfg(unix)]
+    Run(run::Access),
 }
 
 impl Server<'_> {
@@ -274,6 +296,8 @@ impl Server<'_> {
                 let list = match &self.access {
                     #[cfg(unix)]
                     Access::Workspace(access) => access.list(),
+                    #[cfg(unix)]
+                    Access::Run(_) => run::list(),
                     Access::Markdown(daily) => {
                         let mut list = tools::list();
                         if let Some(access) = daily {
@@ -297,6 +321,8 @@ impl Server<'_> {
                 let response = match &self.access {
                     #[cfg(unix)]
                     Access::Workspace(access) => access.call(self, name, arguments),
+                    #[cfg(unix)]
+                    Access::Run(access) => access.call(name, arguments),
                     Access::Markdown(daily) => {
                         if let Some(last) = self.last_tool_call {
                             thread::sleep(MIN_TOOL_INTERVAL.saturating_sub(last.elapsed()));
