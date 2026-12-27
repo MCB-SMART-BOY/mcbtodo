@@ -78,7 +78,7 @@ fn private_input_and_absent_daemon_are_not_lost_writes() -> Result<()> {
 fn respond_once(reply: Option<mcbtodo_protocol::Response>) -> Result<Value> {
     use mcbtodo_protocol::{Request, wire};
     use std::{
-        io,
+        io::{self, Read},
         os::unix::net::UnixListener,
         thread,
         time::{Duration, Instant},
@@ -106,6 +106,11 @@ fn respond_once(reply: Option<mcbtodo_protocol::Response>) -> Result<Value> {
     assert!(matches!(wire::read(&mut socket)?, Request::Done { target, .. } if target == WORK));
     if let Some(reply) = reply {
         wire::write_reply(&mut socket, reply)?;
+    } else {
+        // Hold the stream open past the daemon client's deadline. Wait for
+        // the client to close it rather than manufacturing an early EOF.
+        socket.set_read_timeout(Some(Duration::from_secs(10)))?;
+        assert_eq!(socket.read(&mut [0])?, 0);
     }
     drop(socket);
     let response = result(child)?;
@@ -117,7 +122,7 @@ fn respond_once(reply: Option<mcbtodo_protocol::Response>) -> Result<Value> {
 }
 
 #[test]
-fn markdown_rejection_lost_or_mismatched_reply_and_confirmed_warning() -> Result<()> {
+fn markdown_rejection_timeout_mismatched_reply_and_confirmed_warning() -> Result<()> {
     use mcbtodo_domain::{DoneReceipt, Id, ProjectionWarning};
     use mcbtodo_protocol::{ErrorCode, Response};
 
