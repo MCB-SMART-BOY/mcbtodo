@@ -22,7 +22,7 @@ cargo xtask bench --list
 | 问题 | 命令 | 成功条件 |
 | --- | --- | --- |
 | 修改是否破坏边界 | `cargo xtask quick` | 格式、[依赖边界](../xtask/tests/dependency_boundary.rs)、工程驱动、助手路由、编辑、映射与小图回归通过 |
-| 独立客户端如何检查 | Linux 上运行 `cargo xtask check-clients` | 独立 SDK 示例、Android 原生桥接及 GPUI 宿主各按自己的清单和锁文件检查。真服务联调用 `cargo xtask smoke sdk`。签名覆盖、离线写入、前后台、旋转和冷启动见[Android 独立设备验收](android-device.md) |
+| 独立客户端如何检查 | Linux 上运行 `cargo xtask check-clients` | SDK 示例、Android 原生桥接、GPUI 宿主和合成测试键盘各按独立清单与锁文件检查。只有测试键盘启用平台回调生成器的 `ime-fixture` 特性。真服务联调用 `cargo xtask smoke sdk`。签名覆盖、离线写入、前后台、旋转和冷启动见[Android 独立设备验收](android-device.md) |
 | 是否可以评审 | `cargo xtask verify` | 工作区全目标 Clippy、测试及固定 Markdown 输入通过。Linux 另跑单根跨日和重启演练 |
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP |
 | 开发树的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
@@ -34,6 +34,21 @@ cargo xtask bench --list
 macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设置、离线读取与能力诊断检查，Linux 专属验收另行执行。
 
 在完整源码检出中运行。发布用精简源码包仅承诺构建。Linux 烟测默认使用 Cargo 报告的同版发行程序，支持自定义 `CARGO_TARGET_DIR`。显式指定 `--bin-dir DIR` 时记录摘要并跳过重新构建，当前核心演练只要求目录内有 `mcbtodo`。[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)使用 `MCB_RUNTIME_DIR` 选择核心。来源需要另行核实。套接字可连接仍不足以证明服务能处理日常请求，启动后还会执行一次 `next`。
+
+## Android 独立验收
+
+根目录的 `cargo xtask check-clients` 可在没有 Android SDK 和设备的 Linux 主机上运行。它分别解析本机、ARM64 和 x86_64 Android 的 Cargo 依赖，确认只有独立测试键盘启用 `ime-fixture`，再运行各工作区的主机测试。
+
+`cargo xtask quick` 检查 Git 跟踪的文件和未被忽略的新增文件，拒绝 Java 源码、Gradle 构建文件和预制 DEX。清单与 XML 资源继续使用 Android 平台格式。打包时由 Rust 生成最小平台回调，官方 SDK 工具仍可使用其所需的 JDK。
+
+在有完整历史标签的检出中，从 [Android 原生工作区](../apps/android/README.md) 的 `apps/android/native` 运行以下两项演练。第一条的输出目录必须尚不存在。第二条需要 Bubblewrap。
+
+```sh
+cargo xtask history --samples /path/to/new-synthetic-samples
+cargo xtask low-space
+```
+
+历史演练按原始提交逐个构建 0.1.0、0.2.0 和 0.2.1 的锁定桥接程序，每版生成已提交但丢失回复和未提交两份样本。低空间演练在隔离的 8 MiB 文件系统复核失败后的重试。设备侧另按[正式覆盖升级](android-device.md)和[预览版迁出](android-preview-device.md)两条路径检查签名、实际界面与冷启动。测试键盘只在专用模拟器的输入验收中启用。
 
 ## 重构期间必须保住的行为
 

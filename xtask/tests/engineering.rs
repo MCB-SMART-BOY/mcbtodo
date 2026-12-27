@@ -27,6 +27,14 @@ fn is_driver(root: &Path, relative: &str) -> io::Result<bool> {
     if metadata.is_dir() {
         return Ok(false);
     }
+    // Build platform callbacks from Rust in the current checkout. Historical
+    // Android tags and locally ignored build outputs are outside this inventory.
+    if matches!(
+        path.file_name().and_then(|s| s.to_str()),
+        Some("gradlew" | "gradle.properties")
+    ) {
+        return Ok(true);
+    }
     if let Some(ext) = path.extension().and_then(|part| part.to_str()) {
         return Ok(matches!(
             ext.to_ascii_lowercase().as_str(),
@@ -50,6 +58,17 @@ fn is_driver(root: &Path, relative: &str) -> io::Result<bool> {
                 | "rb"
                 | "pl"
                 | "lua"
+                | "java"
+                | "gradle"
+                | "kts"
+                | "kt"
+                | "smali"
+                | "class"
+                | "dex"
+                | "jar"
+                | "aar"
+                | "aab"
+                | "apk"
         ));
     }
     // A suffixless interpreter script should not bypass the extension check.
@@ -94,7 +113,7 @@ fn repository_drivers_use_rust() -> Result<()> {
     }
     ensure!(
         forbidden.is_empty(),
-        "use Rust and cargo xtask for engineering drivers: {forbidden:?}"
+        "use Rust and cargo xtask for engineering drivers and Android callbacks: {forbidden:?}"
     );
     Ok(())
 }
@@ -122,6 +141,35 @@ fn exceptions_do_not_allow_other_scripts_in_the_same_folder() -> Result<()> {
         assert!(is_driver(root, path)?);
         fs::remove_file(root.join(path))?;
         assert!(!is_driver(root, path)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn android_sources_exclude_jvm_builds_and_prebuilt_callbacks() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    for path in [
+        "MainActivity.java",
+        "TestIme.JAVA",
+        "settings.gradle",
+        "gradlew",
+        "gradle.properties",
+        "build.gradle.kts",
+        "classes.dex",
+        "test.smali",
+        "input.class",
+        "wrapper.jar",
+        "test.apk",
+        "fixture.aar",
+        "bundle.aab",
+    ] {
+        fs::write(root.join(path), [])?;
+        assert!(is_driver(root, path)?, "{path}");
+    }
+    for path in ["AndroidManifest.xml", "lib.rs", "Cargo.lock", "strings.xml"] {
+        fs::write(root.join(path), [])?;
+        assert!(!is_driver(root, path)?, "{path}");
     }
     Ok(())
 }

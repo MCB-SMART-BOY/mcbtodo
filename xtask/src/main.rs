@@ -77,7 +77,7 @@ enum Task {
     /// Exercise a signed Android upgrade on a new, dedicated GitHub-hosted AVD.
     #[cfg(target_os = "linux")]
     AndroidDevice(android_device::Args),
-    /// Verify the SDK sample and both Android workspaces on a Linux host.
+    /// Verify the SDK sample, Android workspaces and isolated test keyboard on Linux.
     #[cfg(target_os = "linux")]
     CheckClients,
     /// Verify core and SDK contracts locally.
