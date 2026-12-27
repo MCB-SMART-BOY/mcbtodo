@@ -1,14 +1,18 @@
-# 使用 Nix 安装 mcbtodo 核心
+# 使用 Nix 构建 mcbtodo 核心发行包
+
+**当前开发分支需要并排检出 `mcbtodo`、`meros` 和 `libmeros`。** 按[开发指南](../../CONTRIBUTING.md#在本地运行)执行 `cargo xtask ci`。Nix 发行配方只收录 mcbtodo 源码，旁边的检出不会进入派生。NUR、nixpkgs 两个入口和发行工作流都会先检查[注册表依赖](registry.nix)，当前开发状态应在构建前被拒绝。
 
 [共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本和 Cargo 锁文件。nixpkgs 提供构建环境、pkg-config 与 SQLite。[rust-overlay](https://github.com/oxalica/rust-overlay) 的固定快照从官方发行清单选择 `rust-bin.stable.latest.minimal`，将同一版 rustc、Cargo 和标准库交给 `makeRustPlatform`。首次求值需要取回带摘要的快照。构建日志会打印并核对编译器和 Cargo 版本。
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
 
-## 从当前源码构建
+## 从已准备好的发行源码构建
 
-在项目根目录运行以下命令。使用同一份源码中的 Nix 配方和 Cargo.lock。构建完成后，核对核心版本和[工作区协议](../../docs/release-0.11.md)。切换前保留原程序和原工作区。
+先按依赖顺序发布配套的 libmeros、meros-dag 与 Meros。发行源码的根 Cargo.toml 必须把两个直接依赖从同级路径切到匹配的 crates.io 版本，并重新生成 Cargo.lock。三个上游包都需要唯一的注册表锁记录和校验和。只发布上游或只修改锁都不够。在项目根目录运行以下命令。纯求值仅检查声明和锁，后续完整解析与构建仍须通过。构建完成后，核对核心版本和[工作区协议](../../docs/error-contract.md)。切换前保留原程序和原工作区。
 
 ```sh
+nix-instantiate --eval --strict --expr 'import ./distro/nix/registry.nix ./.'
+cargo metadata --locked --all-features --format-version 1 > /dev/null
 nix-build --expr 'let pkgs = import <nixpkgs> {}; in pkgs.callPackage ./distro/nix/package.nix { src = ./.; }'
 ./result/bin/mcbtodo --build-info
 ```
@@ -79,7 +83,7 @@ RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --target "$host" 
 "target/$host/debug/xtask" codex-probe --bin-dir "$PWD/result/bin" --codex "$CODEX"
 ```
 
-当前锁文件由 crates.io 解析 Meros，独立构建无需相邻检出。以下历史摘要只对应当时的输入。
+以下历史摘要只对应当时的发行输入。
 
 ## NUR Entry
 
@@ -87,9 +91,9 @@ RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --target "$host" 
 `mcbtodo` for local evaluation. It is not the package repository submitted to
 NUR and does not claim that the package is registered there.
 
-The checked-in entry can be evaluated from this repository. For an upstream
+Use a registry-ready release checkout for both entries. For an upstream
 NUR submission, make a dedicated, slim package repository containing the
-shared `package.nix` and a root `default.nix` that exposes `mcbtodo`. The
+shared `package.nix`, its sibling `registry.nix` and a root `default.nix` that exposes `mcbtodo`. The
 published package recipe should fetch a fixed, tagged source release rather
 than package the entire project repository. Add that public repository to
 NUR's central `repos.json` (or use its `file` field while preparing the
@@ -99,8 +103,8 @@ central manifest change is submitted as a reviewed PR.
 ## Nixpkgs Entry
 
 `nixpkgs/default.nix` is a local evaluation entry for the shared expression.
-For a nixpkgs change, submit the shared derivation as a self-contained
-`package.nix` in the appropriate nixpkgs package directory, with `src` set to
+For a nixpkgs change, keep `package.nix` and `registry.nix` together
+in the appropriate nixpkgs package directory, with `src` set to
 the exact upstream release source and `version` set to that release version.
 Nixpkgs' `pkgs/by-name` package definitions cannot refer to files outside
 their own directory, so do not make the upstream package depend on this

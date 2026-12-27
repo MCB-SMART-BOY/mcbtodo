@@ -11,6 +11,7 @@
   src,
   version ? (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.version,
 }:
+assert import ./registry.nix src;
 let
   # Both Linux architectures use the same stable manifest snapshot.
   rustOverlay = import (builtins.fetchTarball {

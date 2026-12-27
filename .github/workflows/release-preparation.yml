@@ -180,16 +180,18 @@ jobs:
         with:
           path: mcbtodo
           persist-credentials: false
-      - uses: ./mcbtodo/.github/actions/checkout-meros
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           enable_kvm: false
           set_as_trusted_user: false
           nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6.tar.gz
+      - name: Require registry sources for the standalone Nix release
+        run: nix-instantiate --eval --strict --expr 'import ./distro/nix/registry.nix ./.'
       - name: Build the native Nix package and exercise its own sandbox
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
           rustup toolchain install stable --profile minimal
+          cargo metadata --locked --all-features --format-version 1 > "$RUNNER_TEMP/nix-resolved.json"
           cargo xtask setup-runner
           out=$(nix-build --no-out-link --expr '
             let pkgs = import <nixpkgs> {};
