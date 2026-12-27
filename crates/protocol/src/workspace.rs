@@ -147,6 +147,7 @@ fn write_limited_result(
             // decision may already be durable, even for a no-change receipt.
             let id = match result {
                 Ok(Reply::Receipt(r)) => Some(r.request_id),
+                Ok(Reply::RunReceipt(Some(r))) => Some(r.request_id),
                 Ok(Reply::Review(r)) => Some(r.request_id),
                 Err(f) => f.request_id,
                 _ => None,

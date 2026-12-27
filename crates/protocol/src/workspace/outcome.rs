@@ -112,7 +112,10 @@ pub fn request_id(command: &Command) -> Option<Id> {
         Command::Work(req) | Command::Apply(req) | Command::Daily { request: req, .. } => {
             Some(req.request_id)
         }
-        Command::Manage { request_id, .. } | Command::Receipt { request_id } => Some(*request_id),
+        Command::Manage { request_id, .. }
+        | Command::SubmitRun { request_id, .. }
+        | Command::RunReceipt { request_id, .. }
+        | Command::Receipt { request_id } => Some(*request_id),
         _ => None,
     }
 }
@@ -138,6 +141,10 @@ pub(super) fn validate(
             ExchangeError::Unknown(failure.into())
         }
     })?;
+    let scope = match command {
+        Command::Scoped { scope, .. } => Some(*scope),
+        _ => None,
+    };
     let command = inner(command);
     if let Command::Daily { request, .. } = command
         && matches!(&reply, Reply::Review(r) if r.request_id == request.request_id && r.base == request.base)
@@ -157,9 +164,32 @@ pub(super) fn validate(
         }
         _ => identity.is_none_or(|key| root(cursor) == key),
     };
-    if let Some(id) = expected
-        && !matches!(&reply, Reply::Receipt(r) if r.request_id == id && matches_target(&r.cursor))
-    {
+    let valid_run = |r: &mcbtodo_domain::workspace::service::RunReceipt, item, run, operation| {
+        Some(r.request_id) == expected
+            && r.item == item
+            && r.run == run
+            && r.operation == operation
+            && r.operation.accepts(r.status)
+            && !r.commit.is_nil()
+            && matches_target(&r.cursor)
+    };
+    let matched = match (command, &reply) {
+        (Command::RunStatus { item }, Reply::RunStatus(s)) => {
+            *item == s.item && Some(s.scope) == scope && matches_target(&s.base)
+                && !s.session.is_nil() && !s.user.is_nil() && s.can_finish == s.run.is_some()
+                && (!s.can_start || (s.ready && s.run.is_none()))
+        }
+        (Command::SubmitRun { item, run, base, action, .. }, Reply::RunReceipt(Some(r))) => {
+            valid_run(r, *item, *run, action.operation()) && r.status == action.status()
+                && root(&r.cursor) == root(base) && base.seq.checked_add(1) == Some(r.cursor.seq)
+        }
+        (Command::RunReceipt { item, run, operation, .. }, Reply::RunReceipt(receipt)) => {
+            receipt.as_ref().is_none_or(|r| valid_run(r, *item, *run, *operation))
+        }
+        (Command::RunStatus { .. } | Command::SubmitRun { .. } | Command::RunReceipt { .. }, _) => false,
+        _ => expected.is_none_or(|id| matches!(&reply, Reply::Receipt(r) if r.request_id == id && matches_target(&r.cursor))),
+    };
+    if !matched {
         return Err(ExchangeError::Unknown(ProtocolError::Workspace(
             "unexpected receipt".into(),
         )));
@@ -271,4 +301,111 @@ fn mismatched_reason_does_not_establish_a_rejection() {
         validate(&Command::Head, None, Err(failure)),
         Err(ExchangeError::Unknown(_))
     ));
+}
+
+#[test]
+fn run_confirmation_matches_the_exact_decision_and_generation() {
+    use mcbtodo_domain::workspace::{
+        RunStatus,
+        service::{AssignedRun, RunOperation, RunReceipt},
+    };
+    let base = Cursor {
+        root: Id::new_v4(),
+        epoch: Id::new_v4(),
+        seq: 5,
+        digest: "a".into(),
+    };
+    let item = Id::new_v4();
+    let run = Id::new_v4();
+    let request_id = Id::new_v4();
+    let send = Command::SubmitRun {
+        item,
+        run,
+        request_id,
+        base: base.clone(),
+        action: AssignedRun::Finish {
+            success: true,
+            result: "done".into(),
+        },
+    };
+    let lookup = Command::RunReceipt {
+        item,
+        run,
+        request_id,
+        operation: RunOperation::Finish,
+    };
+    let decision = RunReceipt {
+        item,
+        run,
+        request_id,
+        operation: RunOperation::Finish,
+        status: RunStatus::PendingReview,
+        commit: Id::new_v4(),
+        cursor: Cursor {
+            seq: 6,
+            digest: "b".into(),
+            ..base.clone()
+        },
+    };
+    let check = |command: &Command, receipt| {
+        validate(
+            command,
+            Some((base.root, base.epoch)),
+            Ok(Reply::RunReceipt(receipt)),
+        )
+    };
+    assert_eq!(self::request_id(&send), Some(request_id));
+    assert_eq!(self::request_id(&lookup), Some(request_id));
+    for command in [&send, &lookup] {
+        check(command, Some(decision.clone())).unwrap();
+        for changed in [
+            RunReceipt {
+                run: Id::new_v4(),
+                ..decision.clone()
+            },
+            RunReceipt {
+                item: Id::new_v4(),
+                ..decision.clone()
+            },
+            RunReceipt {
+                request_id: Id::new_v4(),
+                ..decision.clone()
+            },
+            RunReceipt {
+                status: RunStatus::Stopped,
+                ..decision.clone()
+            },
+            RunReceipt {
+                operation: RunOperation::Stop,
+                ..decision.clone()
+            },
+            RunReceipt {
+                commit: Id::nil(),
+                ..decision.clone()
+            },
+            RunReceipt {
+                cursor: Cursor {
+                    epoch: Id::new_v4(),
+                    ..decision.cursor.clone()
+                },
+                ..decision.clone()
+            },
+        ] {
+            assert!(matches!(
+                check(command, Some(changed)),
+                Err(ExchangeError::Unknown(_))
+            ));
+        }
+    }
+    assert!(matches!(check(&send, None), Err(ExchangeError::Unknown(_))));
+    check(&lookup, None).unwrap();
+    let failed = RunReceipt {
+        status: RunStatus::Failed,
+        ..decision
+    };
+    assert!(matches!(
+        check(&send, Some(failed.clone())),
+        Err(ExchangeError::Unknown(_))
+    ));
+    check(&lookup, Some(failed)).unwrap();
 }
