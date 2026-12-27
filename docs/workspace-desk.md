@@ -10,7 +10,7 @@ Linux 上由桌面端自动启动的附属服务可供多个已认证的本机�
 
 ## 从空库开始
 
-可直接[安装 0.9.0](release-0.9.0.md)，也可分别从各自仓库构建[核心程序](../examples/README.md) 及可选的 [GPUI 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。命令示例假定程序都在 PATH 内。练习请选新的空目录。前一个开发契约和已发布的 Markdown 库都不会自动转换。保留原件，不要把试验库覆盖到现有目录。
+按[安装说明](../distro/README.md#按平台安装)安装核心 0.11.0，需要图形界面时配套使用 Desktop 0.12.0。也可分别从各自仓库构建[核心程序](../examples/README.md)和 [GPUI 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)。命令示例假定程序都在 PATH 内。练习请选新的空目录。已有 SQLite 工作区请先阅读[升级和回退](release-0.11.md#升级和回退)，保留原件。Markdown 库不会自动转换。
 
 在第一个终端准备一个隔离的 HOME，把第一行输出的路径也用于第二个终端。Daemon 保持运行。
 

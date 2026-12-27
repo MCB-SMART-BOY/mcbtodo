@@ -4,7 +4,7 @@
 
 [核心 0.11.0 和 SDK 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.11.0) · [版本检查、升级与回退](../docs/release-0.11.md) · [系统包工作流](https://github.com/MCB-SMART-BOY/mcbtodo/actions/workflows/suite.yml) · [English quick start](../README.md#english-quick-start)
 
-**核心 0.11.0 和 SDK 0.12.0 要求工作区 IPC 12。** 用 `mcbtodo --build-info` 核对 `workspace_ipc` 为 12、`workspace_contract` 为 `segments-v2.plan-set-v1.vault-v1`。配套桌面为 [Desktop 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.12.0)。仍需 Desktop 0.10.1 的用户请保留核心 0.9.1 和原工作区，参见[历史组合](../docs/release-0.9.1.md)。这套组合使用 IPC 5，不能连接新服务。
+**核心 0.11.0、SDK 0.12.0 和 [Desktop 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.12.0) 使用工作区 IPC 12。** 运行 `mcbtodo --build-info`，使用桌面时也运行 `mcbtodo-desktop --build-info`。确认两端的 `workspace_ipc` 为 `12`，`workspace_contract` 为 `segments-v2.plan-set-v1.vault-v1`。
 
 在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.11.0' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。已有 SQLite 工作区请先停服、备份并核对[旧工作区转换](../docs/scope-authorization.md#旧工作区转换)要求。
 
@@ -18,8 +18,9 @@
 | --- | --- |
 | Linux 终端和服务 | `mcbtodo-linux-<架构>.tar.gz` 包含核心、用户服务单元和许可文件 |
 | 开发自有客户端 | `mcbtodo-client-0.12.0.tar.gz` 提供 Rust SDK 源码，按[客户端说明](../crates/client/README.md)接入服务 |
-| 单独管理系统包 | 核心提供 `mcbtodo-workspace-ipc-9`，可独立安装。安装前检查现有客户端是否仍依赖旧版契约 |
-| 复验历史桌面组合 | 核心 0.9.1 和 Desktop 0.10.1 的安装与组合包见[当时的配对说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#按平台安装) |
+| 单独管理系统包 | 核心 0.11.0 的 DEB 和 RPM 提供 `mcbtodo-workspace-ipc-12-segments-v2.plan-set-v1.vault-v1`。核心可单独安装。已安装桌面时，请先核对它依赖的完整能力名 |
+| 保留 IPC 9 组合 | [核心 0.10.1、SDK 0.11.1](../docs/release-0.10.1.md) 配 Desktop [0.11.1](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/v0.11.1) 至 [0.11.4](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/v0.11.4)。旧核心包提供 `mcbtodo-workspace-ipc-9` |
+| 保留 IPC 5 组合 | [核心 0.9.1、SDK 0.10.1 和 Desktop 0.10.1](../docs/release-0.9.1.md) 沿用原工作区，见[当时的安装说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#按平台安装) |
 
 **区分发行来源。** 核心仓库的[原始 v0.7.0 资产](#v070)保持不变。下载该批文件时使用其 `provenance-linux-<架构>.json` 和 `compatibility-linux-<架构>.json`。桌面拆分后，从各自的发布页核对仓库、标签、提交、平台、协议、构建配置以及程序和归档的 SHA-256。同名、同版本的文件也要核对来源。
 
@@ -30,7 +31,7 @@
 | 核心 DEB、RPM | `provenance-core-packages-linux-<架构>.json`，保留核心来源及系统包摘要 |
 | Linux 组合归档 | `provenance-suite-core-<核心版本>-desktop-<桌面版本>-linux-<架构>.json`，保留两份完整输入清单及归档摘要 |
 
-组合包在 `/usr/share/doc/mcbtodo/version` 记录核心版本。不同宿主构建的 glibc 下限可能不同。用 `dpkg-deb -f 文件.deb Depends` 或 `rpm -qpR 文件.rpm` 核对实际依赖，交给目标系统的包管理器解析。需要支持旧发行版时在相应的基线系统重新构建。
+组合包在 `/usr/share/doc/mcbtodo/version` 记录核心版本。安装前用 `dpkg-deb -f 文件.deb Provides` 或 `rpm -qp --provides 文件.rpm` 查看核心包声明的能力。不同宿主构建的 glibc 下限可能不同。用 `dpkg-deb -f 文件.deb Depends` 或 `rpm -qpR 文件.rpm` 核对实际依赖，交给目标系统的包管理器解析。需要支持旧发行版时在相应的基线系统重新构建。
 
 手动解压时为每个版本使用空目录。更换协议前先核对现有系统包依赖和用户单元。如果包管理器提示要移除仍在使用的桌面程序，请暂停升级并检查版本配对。旧程序只打开切换前的原库或副本。已向新库写入时，保留两边的数据和回执，按[迁移与恢复](../docs/migration.md)核对。
 
@@ -40,14 +41,14 @@
 
 | 平台 | 下载或安装 |
 | --- | --- |
-| Arch Linux | [源码或预编译配方](aur/README.md)在发行后单独更新。检查 `.SRCINFO` 的版本和 IPC。已安装旧桌面时，请[同时升级核心和桌面](aur/README.md#升级到-ipc-12) |
+| Arch Linux | [源码或预编译配方](aur/README.md)在发行后单独更新。`v0.11.0` 标签中的两份 `PKGBUILD` 仍指向核心 0.10.1。安装前核对实际配方的 `.SRCINFO`，跨协议时[同时升级核心和桌面](aur/README.md#升级到-ipc-12) |
 | Debian、Ubuntu | `sudo apt install ./mcbtodo_0.11.0-1_amd64.deb`。AArch64 改用 `arm64` |
 | RPM 发行版 | `sudo dnf install ./mcbtodo-0.11.0-1.x86_64.rpm`。ARM64 使用 `aarch64` |
 | 多用户 Nix | 用 [Nix 配方](nix/README.md)从本次发行源码构建核心 |
 | 其他 Linux | 按 `uname -m` 选择 `x86_64` 或 `aarch64`，可在独立目录试用 |
 | macOS | `mcbtodo-cli-macos-<架构>.tar.gz` |
 | Windows | `mcbtodo-cli-windows-<架构>.zip` |
-| Android 预览 | [离线应用](../apps/android/README.md)自带本地核心，单独发布 APK，卸载将删除应用数据 |
+| Android | 正式工作台自带本地核心。请按[应用 ID 选择迁移方式](../apps/android/README.md)，公开旧版可同签名覆盖安装，`.preview` 和 Desktop Lab 各自迁出。请勿先卸载或清除数据 |
 
 试用 Linux 核心时，从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.11.0)下载对应归档和同名 `.sha256` 文件，核对来源后在下载目录运行。以下命令将程序解压到临时目录，仅查看版本和帮助。
 
@@ -84,7 +85,7 @@ cargo xtask linux-dist --out-dir target/dist
 
 在主分支运行 [Linux system packages](../.github/workflows/suite.yml)，`core_tag` 选含完整来源清单的正式核心标签。只填核心标签即可生成核心系统包。可选的 `desktop_tag` 指定已发布桌面。工作流读取两仓的正式资产，核对仓库、标签提交、架构、构建配置、归档和二进制摘要、IPC 与运行要求。核心内置 SDK 版本从该标签的锁文件读取。桌面 SDK 按独立桌面发行源码的 crates.io 锁文件、清单和程序自报信息核对。桌面和 SDK 保持相同的主版本与中版本，补丁版本各自推进。连接时只比较工作区契约，核心及其内置 SDK 允许与桌面所用构建不同。
 
-配对验收使用 `core_tag=v0.11.0` 和 `desktop_tag=v0.12.0`。历史组合的复验应使用[对应版本的工具和输入](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#linux-组合包)。
+配对验收使用 `core_tag=v0.11.0` 和 `desktop_tag=v0.12.0`。复验历史组合时使用当时的工具、标签和发行件，分别参见 [IPC 9](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.1/distro/README.md#linux-组合包) 和 [IPC 5](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#linux-组合包) 的打包记录。
 
 本地复验请使用本机架构的 Linux 环境，安装 dpkg-dev、rpm、rpm2cpio、cpio 和 libarchive-tools。核心仓库需有对应标签，以下输出目录应尚不存在。
 
@@ -154,7 +155,7 @@ cargo xtask core-packages --core-tag v0.11.0 --core-dir target/core --out-dir ta
 
 [发行源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz)来自 [`2904b26`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/2904b2628d29ace5b6f160ba21410afcb08aed07)，下载后核对[源码 SHA-256](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz.sha256)。[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)提供双架构 Linux 核心、独立桌面、组合包、DEB 和 RPM，macOS 和 Windows 离线终端，以及独立桌面和 SDK 示例源码。
 
-[crates.io 核心](https://crates.io/crates/mcbtodo/0.7.0)和[客户端 SDK](https://crates.io/crates/mcbtodo-client/0.7.0)与其余 15 个公开包同版。[Arch 两份配方](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.2/distro/aur/README.md#v070)提供完整工作台。[Nix 配方](nix/README.md)从固定发行源码构建核心。
+[crates.io 核心](https://crates.io/crates/mcbtodo/0.7.0)和[客户端 SDK](https://crates.io/crates/mcbtodo-client/0.7.0)与其余 15 个公开包同版。[Arch 两份配方](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.2/distro/aur/README.md#v070)提供完整工作台。[0.7.0 的 Nix 配方](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.0/distro/nix/package.nix)从该版源码构建核心。
 
 源码包 SHA-256 为 `1f292d6f21e6c4e41f13f0a9c1708c02fabc580a3e2eef1ac88358a3ff2f8f05`。[完整校验表](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/SHA256SUMS)覆盖发行页手工上传的安装件和清单，GitHub 自动生成的仓库快照另计。
 
@@ -172,11 +173,11 @@ cargo xtask core-packages --core-tag v0.11.0 --core-dir target/core --out-dir ta
 
 ### v0.5.0
 
-[下载和升级说明](../docs/release-0.5.md)列出各系统可用的功能。[发行源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.5.0/mcbtodo-0.5.0-source.tar.gz)来自 [`a3b7568`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/a3b756839587ed2be497db3d7467a4e54e2e985f)，SHA-256 为 `351dbcb8606bffb7bf851e43a266b8614a5902dde7c88abd98401ef79558ffb1`。桌面归档分别固定在[预编译包配方](aur-bin/PKGBUILD)。[标签构建](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50539105365)和[同一提交的测试](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50539022719)可逐平台查看。
+[下载和升级说明](../docs/release-0.5.md)列出各系统可用的功能。[发行源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.5.0/mcbtodo-0.5.0-source.tar.gz)来自 [`a3b7568`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/a3b756839587ed2be497db3d7467a4e54e2e985f)，SHA-256 为 `351dbcb8606bffb7bf851e43a266b8614a5902dde7c88abd98401ef79558ffb1`。两个架构的桌面归档固定在[当时的预编译包配方](https://github.com/MCB-SMART-BOY/mcbtodo/blob/b05811c3a56871a690d4fc017d74961bd00d0c39/distro/aur-bin/PKGBUILD)。[标签构建](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50539105365)和[同一提交的测试](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50539022719)可逐平台查看。
 
 ARM64 在 Ubuntu 24.04.5、Debian 13 和 Fedora 44 容器中分别安装正式 DEB 或 RPM。三套环境均通过日常工作和 11 组 X11 桌面场景。五个程序、服务、菜单和许可文件与同架构桌面归档一致。此次验证未覆盖原生 Wayland 或整机重启。
 
-只用 Linux 终端时可按上面的 Cargo 命令安装。17 个公开包已核对 crates.io 索引和归档摘要。从注册表全新安装后，已用四个程序验证跨日、重启、重试、撤销、备份恢复、TUI、MCP、Scope 授权和撤权。Codex、OpenCode 验证用本机客户端和本地回放的模型应答。
+只用 Linux 终端时可按 [0.5.0 的 Cargo 命令](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.5.0/distro/README.md#cratesio)安装。17 个公开包已核对 crates.io 索引和归档摘要。从注册表全新安装后，已用四个程序验证跨日、重启、重试、撤销、备份恢复、TUI、MCP、Scope 授权和撤权。Codex、OpenCode 验证用本机客户端和本地回放的模型应答。
 
 ### v0.4.1
 

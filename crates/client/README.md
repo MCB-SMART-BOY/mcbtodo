@@ -69,7 +69,7 @@ fn read_board(socket: &Path, root: &Path) -> Result<usize, ClientError> {
 Local sockets require the same operating system account as the Linux service.
 Supply absolute socket and root paths. To share a scope across accounts on
 the same machine or across devices, explicitly enable the
-[Linux TLS listener](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.1/docs/scope-authorization.md#同机跨账号与跨设备).
+[Linux TLS listener](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.11.0/docs/scope-authorization.md#同机跨账号与跨设备).
 For a TLS workspace ticket issued with `session open --connect ... --ca ...`, use
 `Client::connect(Endpoint::remote(), Credentials::from_file(ticket)?)`.
 The service address and trust anchor travel with the private ticket.

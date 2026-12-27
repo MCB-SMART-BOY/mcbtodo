@@ -8,7 +8,7 @@
 
 桌面在 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发和发行，通过 [crates.io 的 mcbtodo-client](https://crates.io/crates/mcbtodo-client) 连接本仓库提供的工作区服务。参见 [SDK 手册](client-sdk.md) 和[各端操作对照表](sdk-consumers.md)。
 
-Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows 也使用同一套 SQLite 工作台，同一桌面进程内的窗口通过私有管道共享核心。安装、退出和平台限制见[启动与退出](release-0.9.0.md#启动与退出)。
+Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows 也使用同一套 SQLite 工作台，同一桌面进程内的窗口通过私有管道共享核心。请按[平台选择安装包](../distro/README.md#按平台安装)。退出客户端并停写后，再按 [0.11.0 升级指南](release-0.11.md#升级和回退)转换或恢复旧库。各平台支持范围见[平台矩阵](architecture.md#平台验证范围)。
 
 **从[统一产品蓝图](blueprint-review.md)看全貌。** 这里按用户场景选择手册。专注计时、自定义提醒、工作流与原日历视图在独立的 Markdown 入口。单根的业务和恢复请优先使用下一节。
 
