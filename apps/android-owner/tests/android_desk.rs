@@ -484,3 +484,20 @@ fn only_approved_install_or_explicit_creation_enters_the_workbench() -> Result<(
     assert_eq!(Workspace::open(&old)?.head(), &before);
     Ok(())
 }
+
+#[test]
+fn new_workspace_choice_expires_when_a_device_journal_appears() -> Result<()> {
+    let (_home, paths) = device()?;
+    let fresh: serde_json::Value = serde_json::from_str(&mcbtodo_android_owner::handoff(
+        paths.home_dir(),
+        r#"{"op":"prepare","pending":null}"#,
+    ))?;
+    assert_eq!(fresh["status"], "fresh");
+    let journal = paths.state_dir().join("desktop-daily-previous");
+    paths.write_state_file(&journal, b"pending\n")?;
+    let root = paths.vault_root();
+    assert!(open(&paths, root.clone(), UTC).is_err());
+    assert!(!root.exists());
+    assert_eq!(fs::read(journal)?, b"pending\n");
+    Ok(())
+}

@@ -105,20 +105,39 @@ pub(super) fn try_setup(file: &File) -> Result<()> {
     }
 }
 
+/// Hold the settings lock through publication of a new GPUI vault. Even an
+/// empty journal belongs to an earlier identity. A missing vault alongside
+/// one must not start a new installation, import or restore.
+pub fn guard_new_vault(paths: &WorkspacePaths) -> Result<File> {
+    lock_ledger(paths, Purpose::Initialize)
+}
+
+enum Purpose {
+    Initialize,
+    Export,
+}
+
 // The journal is private device state. Keep the same lock as Desk from
 // inspection through capture, including Lab export. Never replay a request.
 pub(super) fn ledger(paths: &WorkspacePaths) -> Result<File> {
+    lock_ledger(paths, Purpose::Export)
+}
+
+fn lock_ledger(paths: &WorkspacePaths, purpose: Purpose) -> Result<File> {
     let state = paths.state_dir();
     let lock =
         open_private_file(&state.join(".settings.lock")).context(Failure::SetupUnreadable)?;
     try_setup(&lock)?;
     for entry in fs::read_dir(state).context(Failure::LedgerUnreadable)? {
         let entry = entry.context(Failure::LedgerUnreadable)?;
-        if entry
-            .file_name()
-            .as_encoded_bytes()
-            .starts_with(b"desktop-daily-")
-        {
+        let name = entry.file_name();
+        let journal = name.as_encoded_bytes().starts_with(b"desktop-daily-");
+        if matches!(purpose, Purpose::Initialize) {
+            ensure!(
+                !journal && name != "workspace.json",
+                Failure::WorkspaceChanged
+            );
+        } else if journal {
             let record = paths
                 .read_state_file(&entry.path())
                 .context(Failure::LedgerUnreadable)?;

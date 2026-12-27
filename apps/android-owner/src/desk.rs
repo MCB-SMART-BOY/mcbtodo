@@ -56,6 +56,8 @@ fn open_checked(paths: &WorkspacePaths, root: PathBuf, zone: Tz, create: bool) -
             create && root == paths.vault_root(),
             "未找到已核对的工作区，已停止打开"
         );
+        // The first-launch choice can outlive the check in the Activity.
+        let _state = mcbtodo_mobile::handoff::guard_new_vault(&paths)?;
         super::check_fresh(paths.home_dir())?;
         initialize(&root, "我的工作")?;
     }
