@@ -173,3 +173,70 @@ fn restore_survives_input_removal_and_rejects_the_exact_source_write() {
     assert_eq!(list(&b), empty);
     assert_eq!(list(&a), source);
 }
+
+#[test]
+fn damaged_pending_without_acknowledgement_requires_the_original_text() {
+    let files = tempfile::tempdir().unwrap();
+    let home = files.path();
+    let root = home.join("workspace");
+    let request = add(&list(&root), "唯一一次");
+    let retired = request.to_string();
+    let original = mobile(&root, request);
+    let damaged = "{原文未写完\n🔎";
+    let exported = mobile(
+        &root,
+        json!({"op":"export_preview", "pending":damaged, "retired":retired, "acknowledged":null}),
+    );
+    assert_eq!(exported["count"], 1);
+    let target = tempfile::tempdir().unwrap();
+    fs::copy(
+        root.with_added_extension("out.tar"),
+        target.path().join("workspace.in.tar"),
+    )
+    .unwrap();
+    let imported = accepted(handoff::dispatch(
+        target.path(),
+        r#"{"op":"import","pending":null}"#,
+    ));
+    assert_eq!(imported["pending"], damaged);
+    assert_eq!(imported["receipt"], "unverified");
+    let record: Value = serde_json::from_slice(
+        &fs::read(
+            target
+                .path()
+                .join(".mcbtodo/android-handoff/android-handoff.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        record["source"]["decisions"],
+        json!({
+            "pending":damaged, "retired":retired, "acknowledged":null
+        })
+    );
+
+    // A same-package approval must still present the journal's exact contents.
+    // Treating malformed text as a missing preference would lose that evidence.
+    let prepare = || {
+        accepted(handoff::dispatch(
+            home,
+            &json!({"op":"prepare","pending":damaged}).to_string(),
+        ))
+    };
+    let review = prepare();
+    assert_eq!(review["receipt"], "unverified");
+    let confirm = |pending: Value| -> Value {
+        let request = json!({"op":"confirm","token":review["token"],"pending":pending});
+        serde_json::from_str(&handoff::dispatch(home, &request.to_string())).unwrap()
+    };
+    assert_eq!(confirm(Value::Null)["ok"], false);
+    assert!(!home.join(".mcbtodo/vault").exists());
+    assert_eq!(prepare(), review);
+    assert_eq!(confirm(json!(damaged))["status"], "ready");
+    assert_eq!(
+        list(&home.join(".mcbtodo/vault"))["items"],
+        original["items"]
+    );
+    assert_eq!(list(&root), original);
+}

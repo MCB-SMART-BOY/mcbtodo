@@ -93,7 +93,7 @@ cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/ap
 
 `verify` 包括格式、Clippy、工作区测试与仅用于验收的输入法 DEX 检查。`apk` 调用 Cargo 编译两个 ABI，使用 aapt2 打包资源并用 zipalign 对齐。`check-apk` 核对包身份、版本、应用名称、启动类、SDK、无权限声明、禁调试、禁明文流量、禁备份及云端和设备迁移的排除规则、唯一的回调 DEX 字节、SDK dexdump 校验、许可文件、仅含迁出资源的文件清单、两个原生库的架构与 16 KiB 对齐，并在同目录写出 APK 与元数据的 SHA-256。输出只有未签名迁出包，使用原测试包对应证书单独签名。升级前后分别用 `apksigner verify --verbose --print-certs` 比较证书。
 
-CI 在专用 `mcbtest` 模拟器运行 `cargo xtask emulator`，检查首屏、系统新建文档、取消后重试及进程不重启。若已在该专用模拟器预置原历史界面的离线两条样本，可另用 `cargo xtask emulator-legacy` 核对冷启后的历史行。真实历史 APK 同证书覆盖、不同包导入、GPUI 编辑、恢复及两次重启仍需执行[设备验收](../../docs/android-device.md)。
+CI 在专用 `mcbtest` 模拟器运行 `cargo xtask emulator`，检查首屏、系统新建文档、取消后重试按钮可用及进程不重启。手工验收时请在取消后实际点按重试，确认系统选择器重新打开。保存、回读摘要、跨包导入与冷启动另按[预览版迁出设备验收](../../docs/android-preview-device.md)核验。若已在该专用模拟器预置原历史界面的离线两条样本，可另用 `cargo xtask emulator-legacy` 核对冷启后的历史行。真实历史 APK 同证书覆盖、不同包导入、GPUI 编辑、恢复及两次重启仍需执行[设备验收](../../docs/android-device.md)。
 
 ## 复现三代历史和中断
 
