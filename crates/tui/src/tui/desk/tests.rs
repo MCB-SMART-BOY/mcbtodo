@@ -465,7 +465,12 @@ fn review_shows_selected_local_dependency_fork_and_join() {
     ] {
         assert!(preview.contains(edge), "{edge} missing from {preview}");
     }
-    ui.desk.plan.as_mut().unwrap().issues.push("cycle".into());
+    ui.desk
+        .plan
+        .as_mut()
+        .unwrap()
+        .issues
+        .push(mcbtodo_domain::planning::PlanIssueReason::Cycle.into());
     assert!(!screen(&ui, 100, 32).contains("@map → @test"));
 }
 

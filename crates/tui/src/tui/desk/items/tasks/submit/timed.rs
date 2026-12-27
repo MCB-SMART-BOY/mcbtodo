@@ -1,6 +1,7 @@
 //! A reply and the publication of any draft returned by the Agent have
 //! independent outcomes. The shared execution records receipt only.
 use super::*;
+#[cfg(test)]
 use mcbtodo_client::desk::UnconfirmedPlan;
 
 pub(super) fn dispatch(
@@ -18,26 +19,32 @@ pub(super) fn dispatch(
     );
     let plan_error = match ask(desk) {
         Ok(()) => None,
-        Err(e) if e.is::<UnconfirmedPlan>() => Some(e),
+        Err(e) if crate::tui::desk::notice::uncertain_plan(&e).is_some() => Some(e),
         Err(e) => return Err(e.context("前台回复未确认，请先核对会话与执行，勿重复发送")),
     };
     // Keep this receipt even when the independent finish or publication
     // returns an error. A matching sent draft must not become unsent again.
-    *receipt = Some(Reply::Saved(if plan_error.is_some() {
-        "已收到回复，计划回执待核对。按 Ctrl+P 查原计划，勿重复发送"
-    } else {
-        "已收到回复，请先核对执行结束回执，勿重复发送"
-    }));
     let completed = finish(desk);
+    let message = match (plan_error.is_some(), &completed) {
+        (false, Ok(())) => "已收到回复，执行已送审",
+        (false, Err(_)) => "已收到回复，请核对执行记录，勿重复发送",
+        (true, Ok(())) => "已收到回复，执行已送审，计划回执待核对，勿重复发送",
+        (true, Err(_)) if desk.write_needs_refresh() => {
+            "已收到回复，执行结束已保存，请刷新并核对计划，勿重复发送"
+        }
+        (true, Err(end))
+            if end
+                .downcast_ref::<mcbtodo_client::workspace::WorkspaceError>()
+                .is_some_and(|e| e.phase == mcbtodo_client::workspace::Phase::Rejected) =>
+        {
+            "已收到回复，执行结束被拒绝，请重读执行并核对计划，勿重复发送"
+        }
+        (true, Err(_)) => {
+            "已收到回复，计划回执待核对。执行结束未确认，请查看执行记录和回执，勿重复发送"
+        }
+    };
+    *receipt = Some(Reply::Saved(message));
     if let Some(plan) = plan_error {
-        let message = match completed {
-            Ok(()) => {
-                "已收到回复，执行已送审，计划回执待核对。按 Ctrl+P 查原计划，勿重复发送".to_string()
-            }
-            Err(end) => {
-                format!("已收到回复，计划回执待核对。按 Ctrl+P 查原计划，勿重复发送。{end:#}")
-            }
-        };
         return Err(plan.context(message));
     }
     completed
@@ -54,11 +61,12 @@ pub(super) fn finish(desk: &mut Desk, item: Id, run: Id) -> Result<()> {
         run,
         at: Utc::now(),
     };
-    let result = finish_updates(desk, vec![update]);
+    // Never carry the user's execution decision over to a later revision.
+    let result = desk.update_runs(vec![update]);
     if desk.write_needs_refresh() {
         bail!("已收到回复，共享结束已保存，请刷新后核对执行，勿重复发送");
     }
-    result.context("已收到回复，执行结束未确认，请核对回执，勿重复发送")?;
+    result?;
     ensure!(
         desk.write_status() == WriteStatus::Ready
             && work(desk, item).is_ok_and(|r| r
@@ -76,12 +84,14 @@ pub(super) fn finish(desk: &mut Desk, item: Id, run: Id) -> Result<()> {
 pub(in crate::tui::desk::items::tasks) fn exercise_conflict(
     desk: &mut Desk,
     item: Id,
+    writes: &std::sync::atomic::AtomicUsize,
 ) -> Result<()> {
     // Shared writes and conflict receipts go through the temporary resident.
     // The model reply is simulated and must never be sent a second time.
     for stopped in [true, false] {
         let run = begin(desk, &[item])?[0].1;
         let mut other = desk.independent_view();
+        let before = writes.load(Ordering::SeqCst);
         let mut receipt = None;
         let error = dispatch(
             desk,
@@ -107,14 +117,21 @@ pub(in crate::tui::desk::items::tasks) fn exercise_conflict(
             error.is::<UnconfirmedPlan>() && matches!(receipt, Some(Reply::Saved(_))),
             "{error:#}"
         );
+        // One concurrent edit and one rejected finish, even if the concurrent
+        // edit left this item untouched. A read cannot resend either one.
+        desk.refresh()?;
+        assert_eq!(writes.load(Ordering::SeqCst) - before, 2);
+        assert_eq!(desk.view.cursor.seq, other.view.cursor.seq);
         let record = work(desk, item)?.item.execution.runs.last().unwrap();
         assert_eq!(record.id, run);
         if stopped {
-            ensure!(error.to_string().contains("其他窗口"), "{error:#}");
             assert_eq!(record.status, RunStatus::Stopped);
-            assert_eq!(desk.view.cursor.seq, other.view.cursor.seq);
         } else {
-            ensure!(error.to_string().contains("执行已送审"), "{error:#}");
+            assert_eq!(record.status, RunStatus::Running);
+            // A new, explicit decision after inspecting the current run.
+            finish(desk, item, run)?;
+            assert_eq!(writes.load(Ordering::SeqCst) - before, 3);
+            let record = work(desk, item)?.item.execution.runs.last().unwrap();
             assert_eq!(record.status, RunStatus::PendingReview);
             assert_eq!(desk.view.cursor.seq, other.view.cursor.seq + 1);
             assert!(record.can_deliver(desk.user_id()));

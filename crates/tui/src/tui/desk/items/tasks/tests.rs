@@ -404,13 +404,21 @@ fn agent_tab_preserves_agent_identity_after_reassignment_and_hides_stale_rows() 
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    Reject,
+    LostReply,
+    Refresh,
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn scoped_execution_runs_and_reviews_against_a_temporary_resident() -> Result<()> {
     use mcbtodo_application::workspace::{Resident, Workspace};
     use mcbtodo_client::{desk::DeskAction, workspace::Target};
     use mcbtodo_platform::WorkspacePaths;
     use mcbtodo_protocol::workspace::{
-        Failure, FailureCode, read_authorized, request_id, secret, write_result,
+        Failure, FailureCode, FailureReason, read_authorized, request_id, secret, write_result,
     };
     use std::{io::ErrorKind, os::unix::net::UnixListener, sync::mpsc, thread, time::Duration};
     // Never inherit an operator's access ticket, installed skills or agent profiles.
@@ -444,7 +452,12 @@ fn scoped_execution_runs_and_reviews_against_a_temporary_resident() -> Result<()
     let listener = UnixListener::bind(paths.socket_path())?;
     listener.set_nonblocking(true)?;
     let (stop, done) = mpsc::channel::<()>();
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let writes = Arc::new(AtomicUsize::new(0));
+    let observed = writes.clone();
+    let (inject, fault) = mpsc::channel();
     let server = thread::spawn(move || -> Result<()> {
+        let mut fail_refresh = false;
         while done.try_recv() == Err(mpsc::TryRecvError::Empty) {
             let mut stream = match listener.accept() {
                 Ok((s, _)) => s,
@@ -458,13 +471,47 @@ fn scoped_execution_runs_and_reviews_against_a_temporary_resident() -> Result<()
             let (caller, command) =
                 read_authorized(&mut stream, &root, (head.root, head.epoch), &key)?;
             let id = request_id(&command);
+            let next = if command.policy().effect.is_write() {
+                observed.fetch_add(1, Ordering::SeqCst);
+                fault.try_recv().ok()
+            } else {
+                None
+            };
+            if std::mem::take(&mut fail_refresh) {
+                assert!(!command.policy().effect.is_write());
+                write_result(
+                    &mut stream,
+                    Err(Failure::rejected(FailureCode::Unavailable, id)),
+                )?;
+                continue;
+            }
+            if next == Some(Fault::Reject) {
+                write_result(
+                    &mut stream,
+                    Err(Failure::rejected(FailureCode::PermissionDenied, id)),
+                )?;
+                continue;
+            }
             let reply = match owner.handle_as(caller, command) {
                 Err(e) if e.downcast_ref::<FailureCode>() == Some(&FailureCode::Conflict) => {
-                    Err(Failure::rejected(FailureCode::Conflict, id, "stale cursor"))
+                    Err(Failure::from_owner(
+                        id,
+                        Some(FailureCode::Conflict),
+                        e.downcast_ref::<FailureReason>().copied(),
+                    ))
                 }
                 result => Ok(result?),
             };
-            write_result(&mut stream, reply)?;
+            fail_refresh = next == Some(Fault::Refresh);
+            if next == Some(Fault::LostReply) {
+                assert!(reply.is_ok());
+                write_result(
+                    &mut stream,
+                    Err(Failure::unknown(FailureCode::ReplyTooLarge, id)),
+                )?;
+            } else {
+                write_result(&mut stream, reply)?;
+            }
         }
         Ok(())
     });
@@ -697,7 +744,67 @@ fn scoped_execution_runs_and_reviews_against_a_temporary_resident() -> Result<()
                 .is_some_and(|(_, text)| text.contains("正文杭城"))
         );
     }
-    submit::exercise_conflict(&mut ui.desk, item)?;
+    submit::exercise_conflict(&mut ui.desk, item, &writes)?;
+    for fault in [Fault::Reject, Fault::LostReply, Fault::Refresh] {
+        let before = writes.load(Ordering::SeqCst);
+        let seq = ui.desk.view.cursor.seq;
+        let mut window = Ui::new(ui.desk.clone());
+        let mut body = Submission::Control(DeskAction::Add("核对写入".into()));
+        inject.send(fault)?;
+        let error = body.dispatch(&mut ui.desk, false).err();
+        window.receive(crate::tui::desk::Update {
+            version: 1,
+            desk: ui.desk.clone(),
+            feedback: None,
+            reply: Some(body),
+            error,
+        });
+        let view = screen(&window, 124, 24);
+        match fault {
+            Fault::Reject => {
+                assert_eq!(window.desk.write_status(), WriteStatus::Ready);
+                assert!(
+                    view.contains("已拒绝") && !view.contains("结果未知"),
+                    "{view}"
+                );
+            }
+            Fault::LostReply => {
+                let token = window.desk.pending_write().unwrap();
+                assert_eq!(
+                    window.desk.pending_reason(),
+                    Some(mcbtodo_client::ClientError::ReplyTooLarge)
+                );
+                press(&mut window, Char('Y'));
+                let activity = screen(&window, 124, 24);
+                assert!(
+                    activity.contains("响应超出大小限制")
+                        && activity.contains(&token.id().to_string()),
+                    "{activity}"
+                );
+            }
+            Fault::Refresh => {
+                assert_eq!(
+                    window.desk.write_status(),
+                    WriteStatus::SavedAwaitingRefresh
+                );
+                assert!(
+                    view.contains("已保存") && !view.contains("结果未知"),
+                    "{view}"
+                );
+            }
+        }
+        if fault != Fault::Reject {
+            assert!(ui.desk.execute(DeskAction::Add("不应送出".into())).is_err());
+        }
+        ui.desk.poll_workspace()?;
+        assert_eq!(ui.desk.write_status(), WriteStatus::Ready);
+        assert_eq!(ui.desk.pending_reason(), None);
+        assert_eq!(writes.load(Ordering::SeqCst) - before, 1);
+        assert_eq!(
+            ui.desk.view.cursor.seq - seq,
+            u64::from(fault != Fault::Reject)
+        );
+    }
     exercise_plan_replay(ui.desk)?;
     drop(stop);
     server.join().unwrap()?;

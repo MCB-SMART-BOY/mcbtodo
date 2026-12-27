@@ -62,6 +62,21 @@ struct Inspected {
     prepared: Option<Prepared>,
 }
 
+fn setup_notice(err: &anyhow::Error) -> String {
+    match SetupIssue::classify(err) {
+        Some(SetupIssue::OwnerBusy) => "工作区正在使用，请先关闭其他写入者和原服务",
+        Some(SetupIssue::RootChanged) => "工作区或世代已经改变，请重新选择目录",
+        Some(SetupIssue::DestinationExists) => "目标已存在，保留原文件，请重新核对位置",
+        Some(SetupIssue::SourceUnavailable) => "原库或配套 WAL 不可用，请检查完整备份",
+        Some(SetupIssue::UnitRead) => "无法读取服务配置，请核对文件和读取权限",
+        Some(SetupIssue::UnitMismatch) => "服务配置不匹配，请保留原件并用 mcbtodo doctor 核对",
+        Some(SetupIssue::Incompatible) => "工作区协议不兼容，请核对客户端和服务版本",
+        Some(SetupIssue::MissingCredential) => "未找到本机服务凭据，请核对服务状态",
+        _ => return super::desk::notice::message(err),
+    }
+    .into()
+}
+
 impl Inspected {
     fn discover(paths: &WorkspacePaths, path: Option<&Path>, separate: bool) -> Result<Self> {
         let target = Target::discover(paths, path)?;
@@ -276,7 +291,7 @@ impl<'a> Chooser<'a> {
             self.fields[0] = path
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            self.notice = format!("{e:#}");
+            self.notice = setup_notice(&e);
         }
         let theme = Theme::workstation(session::no_color_requested());
         loop {
@@ -321,23 +336,7 @@ impl<'a> Chooser<'a> {
                     match self.proceed() {
                         Ok(Some(desk)) => return Ok(Some(desk)),
                         Ok(None) => {}
-                        Err(err) => {
-                            self.notice = match SetupIssue::classify(&err) {
-                                Some(SetupIssue::OwnerBusy) => {
-                                    "工作区正在使用，请先关闭其他写入者和原服务".into()
-                                }
-                                Some(SetupIssue::RootChanged) => {
-                                    "工作区或世代已经改变，请重新选择目录".into()
-                                }
-                                Some(SetupIssue::DestinationExists) => {
-                                    "目标已存在，保留原文件，请重新核对位置".into()
-                                }
-                                Some(SetupIssue::SourceUnavailable) => {
-                                    "原库或配套 WAL 不可用，请检查完整备份".into()
-                                }
-                                _ => format!("{err:#}"),
-                            }
-                        }
+                        Err(err) => self.notice = setup_notice(&err),
                     }
                 }
                 _ => {}
@@ -415,6 +414,16 @@ impl<'a> Chooser<'a> {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+    #[test]
+    fn service_read_errors_and_mismatches_keep_separate_guidance() {
+        use mcbtodo_platform::service::UnitError;
+        let read = UnitError::Read(std::io::Error::other("PRIVATE_PATH"));
+        let notice = |error| setup_notice(&anyhow::Error::new(error).context("PRIVATE_CONTEXT"));
+        let (read, mismatch) = (notice(read), notice(UnitError::Mismatch));
+        assert!(read.contains("读取权限") && !read.contains("doctor"));
+        assert!(mismatch.contains("doctor") && !mismatch.contains("读取权限"));
+        assert!(!read.contains("PRIVATE") && !mismatch.contains("PRIVATE"));
+    }
     #[test]
     fn editing_path_and_invalid_zone_cannot_authorize_creation() -> Result<()> {
         let home = tempfile::tempdir()?;

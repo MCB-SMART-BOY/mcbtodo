@@ -246,7 +246,8 @@ impl Request {
                 };
                 match outcome {
                     GrantOutcome::Acknowledged(_) => committed = true,
-                    GrantOutcome::NotSent(e) | GrantOutcome::Rejected(e) => return Err(e.into()),
+                    GrantOutcome::NotSent(e) => bail!("未发送 · {}", notice::cause(e)),
+                    GrantOutcome::Rejected(e) => bail!("已拒绝 · {}", notice::cause(e)),
                     _ => bail!("授权结果待核对，未重发。请重读授权列表"),
                 }
             }
@@ -320,7 +321,9 @@ impl Request {
         }
         match desk.refresh().and_then(|_| Data::read(desk, self.team)) {
             Ok(data) => self.data = Some(data),
-            Err(e) if committed => self.notice.push_str(&format!(" · 已写入，重读失败 {e}")),
+            Err(_) if committed => self
+                .notice
+                .push_str(" · 已写入，重读失败，请刷新，勿重复提交"),
             Err(e) => return Err(e),
         }
         Ok(())
