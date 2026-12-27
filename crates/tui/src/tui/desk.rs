@@ -1342,17 +1342,6 @@ impl Ui {
         }
         if self.chat {
             let control = key.modifiers.contains(KeyModifiers::CONTROL);
-            if (code == Enter || control && matches!(code, Char('t' | 'g')))
-                && self
-                    .composer
-                    .as_ref()
-                    .and_then(|c| c.recalled_for.as_deref())
-                    .is_some_and(|to| *to != attachments::Recipient::of(&self.desk))
-            {
-                self.error =
-                    Some("接收方已变化，未发送。请切回原会话和程序，或按 Ctrl+U 清空".into());
-                return Action::Draw;
-            }
             match code {
                 Tab => {
                     if let Some(input) = &mut self.composer
@@ -1368,10 +1357,13 @@ impl Ui {
                 F(8) => return connections::open(self),
                 F(9) | F(10) | F(11) | F(12) => return attachments::open(self, code),
                 Char('x') if control => self.attachments = Default::default(),
-                Char('t') if control => return attachments::timed(self),
-                Char('g') if control => {
-                    self.leave_chat(false);
-                    return items::tasks::chat_background(self);
+                Char(c @ ('t' | 'g')) if control => {
+                    let kind = if c == 't' {
+                        attachments::Delivery::Timed
+                    } else {
+                        attachments::Delivery::Background
+                    };
+                    return attachments::submit(self, kind).unwrap_or(Action::Draw);
                 }
                 Char('@') if self.composer.as_ref().is_some_and(|c| c.text.is_empty()) => {
                     return attachments::open(self, F(9));
@@ -1601,7 +1593,7 @@ impl Ui {
         if self.chat
             && key.code == Enter
             && key.kind == KeyEventKind::Press
-            && let Some(action) = attachments::submit(self)
+            && let Some(action) = attachments::submit(self, attachments::Delivery::Message)
         {
             return action;
         }

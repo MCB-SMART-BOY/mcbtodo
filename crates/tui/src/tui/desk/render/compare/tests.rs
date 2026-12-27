@@ -240,6 +240,7 @@ fn contract_unknown_issue_cannot_submit_from_an_open_confirmation() {
 fn contract_recheck_the_reviewed_rows_after_poll_before_either_confirm_key() {
     for change in [
         "identity",
+        "source",
         "proof",
         "selection",
         "edit",
@@ -252,16 +253,20 @@ fn contract_recheck_the_reviewed_rows_after_poll_before_either_confirm_key() {
         let plan = desk.plan.as_mut().unwrap();
         match change {
             "identity" => plan.id = Id::new_v4(),
+            "source" => plan.source.push('!'),
             "proof" => plan.proof.push('!'),
             "selection" => plan.rows[1].selected = true,
             "edit" => plan.rows[0].edit = plan.rows[1].edit.clone(),
             "status" => plan.status = PlanStatus::Applied,
-            _ => plan.conflicts.push(mcbtodo_domain::planning::PlanConflict {
-                row: Some(1),
-                work: Some(plan.rows[0].id),
-                hidden: false,
-                detail: "改写重叠提示 · 2 · no change".into(),
-            }),
+            _ => {
+                plan.rows[0].before = "本地化展示".into();
+                plan.conflicts.push(mcbtodo_domain::planning::PlanConflict {
+                    row: Some(1),
+                    work: Some(plan.rows[0].id),
+                    hidden: false,
+                    detail: "改写重叠提示 · 2 · no change".into(),
+                })
+            }
         }
         ui.receive(Update {
             version: 2,

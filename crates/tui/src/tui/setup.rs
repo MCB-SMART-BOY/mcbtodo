@@ -63,12 +63,20 @@ struct Inspected {
 }
 
 fn setup_notice(err: &anyhow::Error) -> String {
+    if err.downcast_ref::<mcbtodo_client::ClientError>()
+        == Some(&mcbtodo_client::ClientError::UpgradeRequired)
+    {
+        return super::desk::notice::message(err);
+    }
     match SetupIssue::classify(err) {
         Some(SetupIssue::MissingCore) => "未找到 mcbtodo 核心程序，请检查安装位置",
         Some(SetupIssue::CorePermission) => "无法启动 mcbtodo 核心程序，请核对执行权限",
         Some(SetupIssue::OwnerBusy) => "工作区正在使用，请先关闭其他写入者和原服务",
         Some(SetupIssue::RootChanged) => "工作区或世代已经改变，请重新选择目录",
         Some(SetupIssue::DestinationExists) => "目标已存在，保留原文件，请重新核对位置",
+        Some(SetupIssue::PreparationUnconfirmed) => {
+            "准备结果未知，请先核对目标目录，勿重复创建或迁移"
+        }
         Some(SetupIssue::SourceUnavailable) => "原库或配套 WAL 不可用，请检查完整备份",
         Some(SetupIssue::UnitRead) => "无法读取服务配置，请核对文件和读取权限",
         Some(SetupIssue::UnitMismatch) => "服务配置不匹配，请保留原件并用 mcbtodo doctor 核对",
@@ -200,6 +208,21 @@ impl<'a> Chooser<'a> {
         self.checked = Some(check);
         self.notice.clear();
         Ok(())
+    }
+    fn failed(&mut self, error: &anyhow::Error) {
+        if SetupIssue::classify(error) == Some(SetupIssue::PreparationUnconfirmed) {
+            // Another Enter may inspect the actual destination, never repeat
+            // the previously authorized creation or migration.
+            if let Some(check) = self.checked.take()
+                && let Some(plan) = check.plan
+            {
+                self.fields[0] = plan.destination().to_string_lossy().into_owned();
+            }
+            self.field = 0;
+            self.fields[2].clear();
+            self.review = Default::default();
+        }
+        self.notice = setup_notice(error);
     }
     fn proceed(&mut self) -> Result<Option<Desk>> {
         let zone = self.fields[1]
@@ -338,7 +361,7 @@ impl<'a> Chooser<'a> {
                     match self.proceed() {
                         Ok(Some(desk)) => return Ok(Some(desk)),
                         Ok(None) => {}
-                        Err(err) => self.notice = setup_notice(&err),
+                        Err(err) => self.failed(&err),
                     }
                 }
                 _ => {}
@@ -428,11 +451,32 @@ mod tests {
         for (issue, expected) in [
             (SetupIssue::MissingCore, "安装位置"),
             (SetupIssue::CorePermission, "执行权限"),
+            (SetupIssue::PreparationUnconfirmed, "结果未知"),
             (SetupIssue::Incompatible, "版本"),
         ] {
             let label = setup_notice(&anyhow::Error::new(issue).context("PRIVATE_PATH"));
             assert!(label.contains(expected) && !label.contains("PRIVATE"));
         }
+    }
+    #[test]
+    fn unconfirmed_preparation_requires_fresh_inspection_before_any_write() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().into());
+        let root = home.path().join("target");
+        let mut ui = Chooser::new(&paths, Tz::UTC, None, false);
+        ui.inspect(Some(&root))?;
+        ui.fields[2] = Id::new_v4().to_string();
+        ui.failed(&anyhow::Error::new(SetupIssue::PreparationUnconfirmed).context("PRIVATE"));
+        assert!(ui.checked.is_none() && ui.fields[2].is_empty());
+        assert!(ui.notice.contains("结果未知") && !ui.notice.contains("PRIVATE"));
+        assert!(ui.proceed()?.is_none());
+        assert_eq!(ui.checked.unwrap().target.root, root);
+        assert!(!root.exists());
+        let upgrade =
+            anyhow::Error::new(mcbtodo_client::ClientError::UpgradeRequired).context("PRIVATE");
+        let message = setup_notice(&upgrade);
+        assert!(message.contains("需要升级") && !message.contains("PRIVATE"));
+        Ok(())
     }
     #[test]
     fn editing_path_and_invalid_zone_cannot_authorize_creation() -> Result<()> {

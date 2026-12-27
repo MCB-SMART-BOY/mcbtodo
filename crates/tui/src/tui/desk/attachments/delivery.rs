@@ -110,6 +110,10 @@ pub(in crate::tui::desk) fn exercise_delivery(
             ui.handle(recall.clone());
             assert_eq!(ui.composer.as_ref().unwrap().text, prompt);
             assert!(ui.attachments.selection.empty());
+            assert!(matches!(
+                key(&mut ui, Enter),
+                Action::Send(Submission::Attach(_))
+            ));
             let mut reopened = Ui::new(Desk::terminal(
                 paths,
                 mcbtodo_client::workspace::Target::resolve(paths, Some(&paths.vault_root()))?,
@@ -123,10 +127,50 @@ pub(in crate::tui::desk) fn exercise_delivery(
             assert!(reopened.composer.as_ref().unwrap().text.is_empty());
             assert!(screen(&reopened, 110, 22).contains("只读核对"));
             assert_eq!(key(&mut reopened, Enter), Action::Draw);
-            ui.compose("");
+            // Recall first, then change the recipient through F2. Even the
+            // Ctrl+D fallback for terminals without Ctrl+Enter must refuse.
+            key(&mut ui, F(7));
+            key(&mut ui, Right);
+            key(&mut ui, Esc);
+            assert!(ui.preferences.ctrl_enter());
+            key(&mut ui, F(2));
+            let (choices, pos) = ui.agents.as_mut().unwrap();
+            *pos = choices.iter().position(|p| p.name == "other").unwrap();
+            let Action::Send(change) = key(&mut ui, Enter) else {
+                bail!("expected agent selection")
+            };
             let v = ui.version;
-            dispatch(&mut ui, Submission::Text("/agent other".into()), v)?;
+            dispatch(&mut ui, change, v)?;
             assert_eq!(ui.desk.agent_name(), "other");
+            let ctrl = |c| Event::Key(KeyEvent::new(c, KeyModifiers::CONTROL));
+            if let Action::Send(unexpected) = ui.handle(ctrl(Char('d'))) {
+                let v = ui.version;
+                dispatch(&mut ui, unexpected, v)?;
+            }
+            assert_eq!(
+                count(),
+                1,
+                "Ctrl+D sent the recovered text to the new agent"
+            );
+            assert!(ui.error.as_deref().unwrap().contains("接收方"));
+            // Editing or leaving and reopening the chat must not silently
+            // authorize the draft for this recipient.
+            ui.handle(Event::Paste(" edit".into()));
+            key(&mut ui, Esc);
+            ui.open_chat();
+            assert_eq!(ui.composer.as_ref().unwrap().text, "disconnect edit");
+            for shortcut in [Enter, Char('d'), Char('t'), Char('g')] {
+                assert_eq!(ui.handle(ctrl(shortcut)), Action::Draw);
+                assert!(ui.chat && ui.error.as_deref().unwrap().contains("接收方"));
+            }
+            key(&mut ui, F(7));
+            key(&mut ui, Left);
+            key(&mut ui, Esc);
+            assert!(!ui.preferences.ctrl_enter());
+            assert_eq!(key(&mut ui, Enter), Action::Draw);
+            assert!(ui.error.as_deref().unwrap().contains("接收方"));
+            ui.handle(ctrl(Char('u')));
+            assert!(ui.composer.as_ref().unwrap().recalled_for.is_none());
             ui.handle(recall.clone());
             assert!(ui.composer.as_ref().unwrap().text.is_empty());
             assert!(screen(&ui, 100, 20).contains("只读核对"));

@@ -19,6 +19,7 @@ pub(super) fn cause(error: ClientError) -> &'static str {
         },
         Unavailable => "工作区服务不可用，请检查连接",
         Timeout => "等待响应超时",
+        UpgradeRequired => "工作区需要升级，请先核对原库和新副本位置",
         Incompatible => "请核对客户端和服务版本",
         Authentication => "请检查登录状态",
         PermissionDenied => "请核对当前范围的操作权限",

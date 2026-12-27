@@ -25,16 +25,12 @@ impl ReviewedPlan {
 
     pub(super) fn permits(&self, plan: &DayPlan) -> bool {
         self.0.as_ref().is_some_and(|seen| {
-            plan.status != PlanStatus::Undone
-                && plan.id == seen.id
-                && plan.status == seen.status
+            !plan.id.is_nil()
+                && plan.status != PlanStatus::Undone
                 && !plan.proof.is_empty()
-                && plan.proof == seen.proof
-                && plan.rows == seen.rows
-                && plan.basis == seen.basis
                 && plan.issues.is_empty()
-                && seen.issues.is_empty()
                 && plan.rows.iter().any(|r| r.selected)
+                && mcbtodo_client::desk::same_plan_intent(seen, plan)
         })
     }
 }
