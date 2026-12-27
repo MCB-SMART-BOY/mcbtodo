@@ -483,7 +483,7 @@ fn query_work_items(
 }
 
 fn submission_error(error: anyhow::Error) -> Failure {
-    if let Some(mcbtodo_application::proposal::SubmissionUnknown(id)) = error.downcast_ref() {
+    if let Some(proposal::SubmissionUnknown(id)) = error.downcast_ref() {
         let mut failure = Failure::new(
             Phase::Unknown,
             "proposal_unconfirmed",
