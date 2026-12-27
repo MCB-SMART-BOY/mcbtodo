@@ -136,6 +136,19 @@ impl Job {
             "-dname",
             "CN=Disposable mcbtodo input test",
         ]))?;
+        // Match this run's public certificate exactly, independent of release identities.
+        output(run(self.java.join("bin/keytool")).args([
+            "-exportcert",
+            "-keystore",
+            "fixture.p12",
+            "-storepass:file",
+            "pass",
+            "-alias",
+            "fixture",
+            "-file",
+            "fixture.cer",
+        ]))?;
+        let signer = crate::engineering::digest(&dir.join("fixture.cer"))?;
         let apk = self.stage.join("ime-test.apk");
         output(
             android("apksigner")
@@ -159,14 +172,9 @@ impl Job {
                 .args(["verify", "--verbose", "--print-certs"])
                 .arg(&apk),
         )?;
+        check_signer(&cert, &signer)?;
         ensure!(
-            cert.contains("Number of signers: 1")
-                && cert.contains("CN=Disposable mcbtodo input test")
-                && cert
-                    .lines()
-                    .any(|s| s.starts_with("Verified using v2 scheme ") && s.ends_with(": true"))
-                && !cert.contains(SIGNER)
-                && !cert.contains(preview::SIGNER),
+            signer != SIGNER && cert.contains("CN=Disposable mcbtodo input test"),
             "expected a separate test signer"
         );
         output(android("zipalign").args(["-c", "-P", "16", "4"]).arg(&apk))?;

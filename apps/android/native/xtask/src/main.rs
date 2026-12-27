@@ -1,7 +1,5 @@
 //! Engineering tasks for the standalone Android workspace.
 mod android;
-mod emulator;
-mod history;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
@@ -13,12 +11,11 @@ use std::{
 
 const USAGE: &str = "Run from apps/android/native:
   cargo xtask verify
-  cargo xtask history [--samples NEW_DIRECTORY]
   cargo xtask low-space
+
+Manual export-tool packaging only:
   cargo xtask apk SDK_ROOT OUTPUT_DIRECTORY
-  cargo xtask check-apk BUILD_TOOLS APK
-  cargo xtask emulator OUTPUT_DIRECTORY
-  cargo xtask emulator-legacy OUTPUT_DIRECTORY";
+  cargo xtask check-apk BUILD_TOOLS APK";
 
 fn cargo() -> Command {
     Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
@@ -69,18 +66,103 @@ fn artifact(cmd: &mut Command, name: &str, kind: &str, library: Option<&str>) ->
     found.with_context(|| format!("missing {name} ({kind})"))
 }
 
+fn low_space() -> Result<()> {
+    let test = artifact(
+        cargo().args([
+            "test",
+            "--locked",
+            "--no-run",
+            "-p",
+            "mcbtodo-mobile",
+            "--test",
+            "handoff",
+        ]),
+        "handoff",
+        "test",
+        None,
+    )?;
+    // On both ARM64 and x86_64 only the disposable 8 MiB tmpfs is writable.
+    // The test itself verifies the mount size before attempting to fill it.
+    const TEST: &str = "no_space_during_review_leaves_the_original_retryable";
+    let output = Command::new("bwrap")
+        .args([
+            "--unshare-all",
+            "--die-with-parent",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--ro-bind",
+        ])
+        .arg(test)
+        .args([
+            "/test",
+            "--size",
+            "8388608",
+            "--tmpfs",
+            "/tmp",
+            "--setenv",
+            "TMPDIR",
+            "/tmp",
+            "--setenv",
+            "HOME",
+            "/tmp",
+            "--chdir",
+            "/tmp",
+            "/test",
+            "--ignored",
+            "--exact",
+            TEST,
+            "--format=pretty",
+            "--color=never",
+        ])
+        .output()
+        .context("running the isolated low-space test with bubblewrap")?;
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    let report = String::from_utf8(output.stdout)?;
+    print!("{report}");
+    ensure!(
+        output.status.success(),
+        "low-space test returned {}",
+        output.status
+    );
+    // The Rust test harness exits successfully even if --exact matches no tests.
+    let passed = format!("test {TEST} ... ok");
+    ensure!(
+        report.lines().any(|line| line.trim() == passed),
+        "required test did not pass: {TEST}"
+    );
+    Ok(())
+}
+
 fn verify() -> Result<()> {
-    run(cargo().args(["fmt", "--all", "--check"]))?;
-    run(cargo().args([
-        "clippy",
-        "--locked",
-        "--workspace",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-    ]))?;
-    run(cargo().args(["test", "--locked", "--workspace"]))?;
+    // Keep daily checks independent of the separately packaged export tool.
+    const PACKAGES: &[&str] = &[
+        "-p",
+        "mcbtodo-mobile",
+        "-p",
+        "mcbtodo-android-platform-dex",
+        "-p",
+        "mcbtodo-mobile-xtask",
+    ];
+    run(cargo().arg("fmt").args(PACKAGES).arg("--check"))?;
+    run(cargo()
+        .args(["clippy", "--locked", "--all-targets"])
+        .args(PACKAGES)
+        .args(["--", "-D", "warnings"]))?;
+    run(cargo().args(["test", "--locked"]).args(PACKAGES))?;
     run(cargo().args([
         "test",
         "--locked",
@@ -95,15 +177,9 @@ fn main() -> Result<()> {
     let command = args.first().map_or(Some("--help"), |s| s.to_str());
     match (command, args.get(1..).unwrap_or_default()) {
         (Some("verify"), []) => verify(),
-        (Some("history"), []) => history::check(None),
-        (Some("history"), [flag, dir]) if flag == "--samples" => {
-            history::check(Some(Path::new(dir)))
-        }
-        (Some("low-space"), []) => history::low_space(),
+        (Some("low-space"), []) => low_space(),
         (Some("apk"), [sdk, out]) => android::package(Path::new(sdk), Path::new(out)),
         (Some("check-apk"), [tools, apk]) => android::check(Path::new(tools), Path::new(apk)),
-        (Some("emulator"), [out]) => emulator::check(Path::new(out), false),
-        (Some("emulator-legacy"), [out]) => emulator::check(Path::new(out), true),
         (Some("--help" | "-h"), []) => {
             println!("{USAGE}");
             Ok(())

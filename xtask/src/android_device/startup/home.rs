@@ -7,7 +7,7 @@ const STARTUP_SECONDS: u64 = 75;
 const STABLE_FOR: Duration = Duration::from_secs(15);
 const MAX_GAP: Duration = Duration::from_secs(3);
 
-// A launcher can regain focus briefly after Wait, then block the old app.
+// A launcher can regain focus briefly after Wait, then block the workbench.
 // Keep the identity in memory only. A stalled dumpsys is not proof of uptime.
 struct HomeStreak {
     task: u32,

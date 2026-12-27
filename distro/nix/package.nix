@@ -12,22 +12,16 @@
   version ? (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.version,
 }:
 let
-  required = (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.rust-version;
-  # Pin the manifest snapshot, not a host compiler. Both Linux architectures
-  # get rustc, Cargo and rust-std from the same upstream stable release.
+  # Both Linux architectures use the same stable manifest snapshot.
   rustOverlay = import (builtins.fetchTarball {
     url = "https://github.com/oxalica/rust-overlay/archive/88bc42d9c5909c2ef279c8231f6f128805dae3a8.tar.gz";
     sha256 = "sha256-oU9IMC79Amgv5Jl6PtP6srMdS56c/ApC9rKzVBIEIxg=";
   });
   toolchain = (pkgs.extend rustOverlay).rust-bin.stable.latest.minimal;
-  platform =
-    if lib.versionAtLeast toolchain.version required then
-      pkgs.makeRustPlatform {
-        rustc = toolchain;
-        cargo = toolchain;
-      }
-    else
-      throw "Refresh rust-overlay for stable Rust ${required} or newer";
+  platform = pkgs.makeRustPlatform {
+    rustc = toolchain;
+    cargo = toolchain;
+  };
   source = lib.cleanSourceWith {
     inherit src;
     filter =

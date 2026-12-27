@@ -2,7 +2,7 @@ use mcbtodo_application::workspace::Workspace;
 use mcbtodo_domain::Id;
 use mcbtodo_mobile::{dispatch, handoff};
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+use std::{fs, os::unix::fs::symlink, path::Path};
 
 fn run(home: &Path, data: Value) -> Value {
     serde_json::from_str(&handoff::dispatch(home, &data.to_string())).unwrap()
@@ -209,107 +209,6 @@ fn lab_import_can_resume_after_process_death_cancel_or_finish_without_overwrite(
     assert_eq!(ok(h, prepare())["status"], "ready");
     assert_eq!(list(&dest), after);
     assert_eq!(list(&root), original);
-}
-
-fn legacy(version: &str, root: &Path, request: Value) -> Value {
-    let dir = std::env::var_os("MCB_ANDROID_FIXTURES").unwrap();
-    let output = Command::new(Path::new(&dir).join(format!("fixture-{version}")))
-        .arg(root)
-        .arg(request.to_string())
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let board: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(board["ok"], true, "{version}: {board}");
-    board
-}
-
-fn sample(version: &str, root: &Path, committed: bool) -> (Value, Value) {
-    let before = legacy(version, root, json!({"op":"list"}));
-    let written = legacy(version, root, add(&before, &format!("旧版 {version}")));
-    let pending = add(&written, "中断前保存的请求");
-    let expected = if committed {
-        legacy(version, root, pending.clone())
-    } else {
-        written
-    };
-    (expected, pending)
-}
-
-#[test]
-#[ignore = "MCB_ANDROID_FIXTURES contains the three trusted tagged runners"]
-fn all_released_bridges_preserve_both_lost_reply_and_missing_receipt() {
-    for version in ["0.1.0", "0.2.0", "0.2.1"] {
-        for committed in [true, false] {
-            let dir = tempfile::tempdir().unwrap();
-            let h = dir.path();
-            let root = h.join("workspace");
-            let (expected, pending) = sample(version, &root, committed);
-            let req = json!({"op":"prepare","pending":pending.to_string()});
-            let view = ok(h, req.clone());
-            let result = if committed { "matched" } else { "missing" };
-            assert_eq!(
-                view["receipt"][result], pending["request_id"],
-                "{version} {view}"
-            );
-            assert_eq!(view["status"], "review");
-            assert_eq!(view["pending"], pending.to_string());
-            assert_eq!(view["source"]["root"], view["target"]["root"]);
-            assert_ne!(view["source"]["epoch"], view["target"]["epoch"]);
-            let mut confirm = confirm(&view);
-            confirm["pending"] = json!(pending.to_string());
-            assert_eq!(ok(h, req.clone()), view);
-            assert_eq!(ok(h, confirm.clone())["status"], "ready");
-            let vault = h.join(".mcbtodo/vault");
-            assert_eq!(list(&vault)["items"], expected["items"]);
-            assert_eq!(ok(h, req.clone())["status"], "ready");
-            assert_eq!(ok(h, confirm)["status"], "ready");
-            let after = mobile(&vault, add(&list(&vault), "升级后离线写入"));
-            assert_eq!(ok(h, req)["status"], "ready");
-            assert_eq!(list(&vault), after);
-            assert_eq!(legacy(version, &root, json!({"op":"list"})), expected);
-            assert_eq!(
-                ok(h, json!({"op":"review"}))["pending"],
-                pending.to_string()
-            );
-            eprintln!(
-                "verified android-v{version} · {result} · two restarts · offline write · retained original"
-            );
-        }
-    }
-}
-
-#[test]
-#[ignore = "generate synthetic private trees only in a new MCB_ANDROID_DEVICE_SAMPLES directory"]
-fn create_device_samples() {
-    use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let output = std::path::PathBuf::from(std::env::var_os("MCB_ANDROID_DEVICE_SAMPLES").unwrap());
-    let private = |p: &Path| fs::DirBuilder::new().mode(0o700).create(p).unwrap();
-    private(&output);
-    for version in ["0.1.0", "0.2.0", "0.2.1"] {
-        for committed in [true, false] {
-            let result = if committed { "matched" } else { "missing" };
-            let dest = output.join(format!("{version}-{result}"));
-            private(&dest);
-            private(&dest.join("files"));
-            private(&dest.join("shared_prefs"));
-            let (_, change) = sample(version, &dest.join("files/workspace"), committed);
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(dest.join("shared_prefs/decisions.xml"))
-                .unwrap();
-            // Test inputs use constant titles and ASCII cursor JSON.
-            let text = change
-                .to_string()
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;");
-            writeln!(file, r#"<?xml version="1.0" encoding="utf-8"?><map><string name="pending">{text}</string></map>"#).unwrap();
-        }
-    }
 }
 
 #[test]

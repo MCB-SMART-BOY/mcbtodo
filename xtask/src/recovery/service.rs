@@ -69,7 +69,7 @@ fn offline(home: &Path, usr: &Path) -> std::process::Command {
     cmd
 }
 
-pub(super) fn doctor(home: &Path, usr: &Path, shadow: bool) -> Result<()> {
+fn doctor(home: &Path, usr: &Path, shadow: bool) -> Result<()> {
     let output = offline(home, usr)
         .args(["--", "/usr/bin/mcbtodo", "doctor", "--json"])
         .output()?;
@@ -85,8 +85,8 @@ pub(super) fn doctor(home: &Path, usr: &Path, shadow: bool) -> Result<()> {
         .iter()
         .find(|entry| entry["id"] == "systemd_unit")
         .context("missing systemd_unit")?;
-    let (status, path) = if shadow {
-        ("warning", user_unit(home))
+    let path = if shadow {
+        user_unit(home)
     } else {
         ensure!(
             check["message"]
@@ -94,10 +94,10 @@ pub(super) fn doctor(home: &Path, usr: &Path, shadow: bool) -> Result<()> {
                 .is_some_and(|m| m.contains("offline")),
             "effective command cannot be confirmed without a running manager: {check}"
         );
-        ("warning", Path::new("/usr").join(UNIT))
+        Path::new("/usr").join(UNIT)
     };
     ensure!(
-        check["status"] == status && check["path"] == path.to_string_lossy().as_ref(),
+        check["status"] == "warning" && check["path"] == path.to_string_lossy().as_ref(),
         "wrong unit: {check}"
     );
     println!("doctor {check}");
@@ -139,23 +139,26 @@ fn verify(home: &Path, usr: &Path, expected: &Path, argv: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn vendor(home: &Path, usr: &Path, argv: &str) -> Result<()> {
-    verify(home, usr, &Path::new("/usr").join(UNIT), argv)
-}
-
 pub(super) fn install(home: &Path, usr: &Path) -> Result<()> {
     let unit = user_unit(home);
     let install = || {
-        command(home, &usr.join("bin/mcbtodo"))
+        // Test the standalone prefix without the packaged unit. A real vendor
+        // unit must keep taking precedence outside this private mount namespace.
+        offline(home, usr)
+            .args(["--tmpfs", "/usr/lib/systemd/user", "--"])
+            .arg(usr.join("bin/mcbtodo"))
             .args(["service", "install"])
             .output()
     };
-    let prior = fs::read(&unit)?;
+    fs::create_dir_all(unit.parent().context("missing unit parent")?)?;
+    let prior = b"[Service]\nExecStart=/usr/bin/true\n";
+    fs::write(&unit, prior)?;
+    doctor(home, usr, true)?;
     ensure!(
         !install()?.status.success() && fs::read(&unit)? == prior,
-        "old user unit replaced"
+        "custom user unit replaced"
     );
-    fs::rename(&unit, home.join("legacy.service"))?;
+    fs::remove_file(&unit)?;
     symlink("/dev/null", &unit)?;
     ensure!(
         !install()?.status.success() && fs::read_link(&unit)? == Path::new("/dev/null"),
@@ -163,26 +166,31 @@ pub(super) fn install(home: &Path, usr: &Path) -> Result<()> {
     );
     fs::remove_file(&unit)?;
     doctor(home, usr, false)?;
-    vendor(home, usr, "/usr/bin/mcbtodo serve")?;
-    ensure!(install()?.status.success());
+    verify(
+        home,
+        usr,
+        &Path::new("/usr").join(UNIT),
+        "/usr/bin/mcbtodo serve",
+    )?;
+    let installed = install()?;
+    ensure!(installed.status.success(), "install: {installed:?}");
     let generated = fs::read(&unit)?;
-    ensure!(install()?.status.success() && fs::read(&unit)? == generated);
+    let repeated = install()?;
+    ensure!(
+        repeated.status.success() && fs::read(&unit)? == generated,
+        "repeat install: {repeated:?}"
+    );
     Ok(())
 }
 
 pub(super) struct Service(Child);
 
 impl Service {
-    pub(super) fn start(home: &Path, usr: &Path, split: bool) -> Result<Self> {
-        let (name, args): (_, &[&str]) = if split {
-            ("mcbtodo-daemon", &[])
-        } else {
-            ("mcbtodo", &["serve"])
-        };
-        let bin = usr.join("bin").join(name);
-        let argv = format!("\"{}\"{}", bin.display(), if split { "" } else { " serve" });
+    pub(super) fn start(home: &Path, usr: &Path) -> Result<Self> {
+        let bin = usr.join("bin/mcbtodo");
+        let argv = format!("\"{}\" serve", bin.display());
         verify(home, usr, &user_unit(home), &argv)?;
-        let mut owner = Self(command(home, &bin).args(args).spawn()?);
+        let mut owner = Self(command(home, &bin).arg("serve").spawn()?);
         let socket = WorkspacePaths::from_home(home.into()).socket_path();
         let deadline = Instant::now() + Duration::from_secs(10);
         while UnixStream::connect(&socket).is_err() {
@@ -196,22 +204,10 @@ impl Service {
         let pid = owner.0.id();
         ensure!(fs::read_link(format!("/proc/{pid}/exe"))? == bin);
         let actual = fs::read_to_string(format!("/proc/{pid}/cmdline"))?;
-        let mut expected = vec![bin.to_string_lossy().into_owned()];
-        expected.extend(args.iter().map(|s| s.to_string()));
+        let expected = [bin.to_string_lossy().into_owned(), "serve".to_owned()];
         ensure!(actual.split_terminator('\0').eq(&expected));
         println!("pid={pid} argv={expected:?}");
         Ok(owner)
-    }
-
-    pub(super) fn replaced(&self, usr: &Path) -> Result<()> {
-        let pid = self.0.id();
-        let deleted = usr.join("bin/mcbtodo-daemon (deleted)");
-        ensure!(
-            fs::read_link(format!("/proc/{pid}/exe"))? == deleted,
-            "old process was not retained"
-        );
-        println!("pid={pid} still running {}", deleted.display());
-        Ok(())
     }
 
     pub(super) fn stop(mut self) -> Result<()> {

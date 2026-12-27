@@ -1,15 +1,13 @@
-//! Shared startup checks for the two historical Android identities.
+//! Confirm launcher stability on the empty AVD before installing GPUI.
 //! Resolve focus on the disposable device without dismissing foreign dialogs.
 mod home;
 
 use super::*;
-use preview::ID;
 
 // Counts and fixed labels only. Never persist UI text, attributes, the XML,
 // a screenshot of a review dialog, or raw window/activity dumps.
 fn owner(package: &str) -> &'static str {
     match package {
-        ID => "preview",
         PACKAGE => "production",
         "com.google.android.gms"
         | "com.google.android.gms.persistent"
@@ -26,81 +24,6 @@ fn owner(package: &str) -> &'static str {
         "" => "unknown",
         _ => "other",
     }
-}
-
-fn ui_summary(xml: &str, target: App) -> String {
-    let (mut total, mut app, mut editors, mut dialog, mut picker, mut foreign) = (0, 0, 0, 0, 0, 0);
-    let (mut base, mut preview, mut title, mut blocked, mut rows) = (0, 0, 0, 0, 0);
-    let (mut source, mut alert, mut aerr) = ("none", "none", "none");
-    for n in nodes(xml) {
-        total += 1;
-        let package = attr(n, "package").unwrap_or("");
-        let who = owner(package);
-        source = if source == "none" || source == who {
-            who
-        } else {
-            "mixed"
-        };
-        match who {
-            _ if package == target.package() => app += 1,
-            "picker" => picker += 1,
-            _ => foreign += 1,
-        }
-        let id = attr(n, "resource-id").unwrap_or("");
-        let marker = match id {
-            "android:id/alertTitle" => Some("title"),
-            "android:id/message" => Some("message"),
-            "android:id/button1" | "android:id/button2" | "android:id/button3" => Some("button"),
-            _ => None,
-        };
-        if let Some(label) = marker {
-            dialog += 1;
-            alert = if dialog == 1 { label } else { "multiple" };
-        }
-        // Framework close/report actions occur in both layouts. Only use
-        // layout-specific actions to distinguish an ANR from an app error.
-        if package == "android" {
-            let layout = match id {
-                "android:id/aerr_wait" => "anr",
-                "android:id/aerr_restart" | "android:id/aerr_mute" | "android:id/aerr_app_info" => {
-                    "crash"
-                }
-                "android:id/aerr_close" | "android:id/aerr_report" => "shared",
-                _ => continue,
-            };
-            aerr = match (aerr, layout) {
-                ("none" | "shared", _) => layout,
-                (_, "shared") => aerr,
-                (a, b) if a == b => a,
-                _ => "mixed",
-            };
-        }
-        if package != target.package() {
-            continue;
-        }
-        if attr(n, "class") == Some("android.widget.EditText") {
-            editors += 1;
-        }
-        if let Some((prefix, suffix)) = id.split_once(":id/") {
-            match prefix {
-                PACKAGE => base += 1,
-                ID => preview += 1,
-                _ => continue,
-            }
-            if suffix == "title" {
-                title += 1;
-                if attr(n, "enabled") != Some("true") || attr(n, "clickable") != Some("true") {
-                    blocked += 1;
-                }
-            }
-            if suffix == "item_title" {
-                rows += 1;
-            }
-        }
-    }
-    format!(
-        "nodes={total} app={app} edits={editors} base_ids={base} preview_ids={preview} titles={title} blocked={blocked} rows={rows} dialog_nodes={dialog} picker={picker} other={foreign} ui={source} alert={alert} aerr={aerr}"
-    )
 }
 
 // The resumed Activity alone does not identify a focused permission prompt
@@ -196,54 +119,11 @@ impl Phone<'_> {
             .context("no Android launcher")?;
         Ok(launcher.to_owned())
     }
-
-    pub(super) fn board_ui<T>(
-        &mut self,
-        app: App,
-        stage: &'static str,
-        check: impl Fn(&str) -> Result<T>,
-    ) -> Result<T> {
-        let mut last = None;
-        let mut state = "no-attempt";
-        let (label, activity) = match app {
-            App::Preview => ("Preview", MAIN_ACTIVITY),
-            App::Production => ("Production", ".MainActivity"),
-        };
-        let result = retry(40, || {
-            state = "not-resumed";
-            self.foreground_for(app, activity)?;
-            state = "dump-unavailable";
-            let xml = self.hierarchy()?;
-            state = "check-failed";
-            last = Some(ui_summary(&xml, app));
-            check(&xml)
-        });
-        if result.is_err() {
-            let mut report = format!(
-                "{label} {stage} failed: {state}; last_xml={}",
-                last.as_deref().unwrap_or("none")
-            );
-            if self.guard().is_ok() {
-                let focus = self
-                    .shell(&["dumpsys", "window"])
-                    .ok()
-                    .map(|s| window_summary(&s));
-                report.push(' ');
-                report.push_str(focus.as_deref().unwrap_or("focus=unknown secure=unknown"));
-            }
-            self.job.record(&report)?;
-        }
-        result
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn summary(xml: &str) -> String {
-        ui_summary(xml, App::Preview)
-    }
-
     #[test]
     fn only_the_resolved_home_can_finish_initialization() {
         let active = "topResumedActivity=ActivityRecord{123 u0 home/.Main t7}";
@@ -263,43 +143,14 @@ mod tests {
         }
         assert!(launcher_focus("home", &active.replace("home/", "other/"), window).is_none());
         assert!(launcher_focus("home", active, "mCurrentFocus=null").is_none());
-        let xml = format!(
-            r#"<node index="0" package="{PACKAGE}" resource-id="{PACKAGE}:id/title" text="NEVER-LOG"/>"#
-        );
-        let report = ui_summary(&xml, App::Production);
-        assert!(
-            report.contains("app=1")
-                && report.contains("titles=1")
-                && !report.contains("NEVER-LOG")
-        );
-        assert!(summary(&xml).contains("app=0"));
     }
 
     #[test]
-    fn framework_dialog_hints_do_not_leak_window_titles_or_ui_text() {
-        let entry = |pkg: &str, id: &str| {
-            format!(
-                r#"<node index="0" package="{pkg}" resource-id="android:id/{id}" text="NEVER-LOG"/>"#
-            )
-        };
-        let mut xml = entry("android", "alertTitle") + &entry("android", "aerr_close");
-        assert!(summary(&xml).contains("ui=system alert=title aerr=shared"));
-        xml += &entry("android", "aerr_wait");
-        xml += &entry("android", "aerr_report");
-        assert!(summary(&xml).contains("aerr=anr"));
-        assert!(summary(&entry("android", "aerr_app_info")).contains("aerr=crash"));
-        assert!(
-            summary(&entry("NEVER-LOG", "aerr_wait")).contains("ui=other alert=none aerr=none")
-        );
-        xml += &entry("android", "aerr_restart");
-        xml += &entry(ID, "NEVER-LOG");
-        let result = summary(&xml);
-        assert!(result.contains("ui=mixed alert=title aerr=mixed"));
-        assert!(!result.contains("NEVER-LOG"));
+    fn window_diagnostics_do_not_expose_titles() {
         for (title, expected) in [
             (
-                format!("Application Error: {ID}:NEVER-LOG"),
-                "crash subject=preview",
+                format!("Application Error: {PACKAGE}:NEVER-LOG"),
+                "crash subject=production",
             ),
             (
                 "Application Not Responding: com.google.android.gms.persistent".into(),
@@ -326,22 +177,15 @@ mod tests {
     }
 
     #[test]
-    fn failed_preview_has_no_text_or_raw_windows_in_its_summary() {
-        let dialog = format!(
-            r#"<node index="0" resource-id="android:id/message" package="{ID}" text="NEVER-LOG"/>"#
-        );
-        let report = summary(&dialog);
-        assert!(report.contains("dialog_nodes=1"));
-        assert!(!report.contains("NEVER-LOG"));
-        assert!(summary("").contains("nodes=0"));
+    fn only_the_focused_window_determines_security() {
         let window = |pkg: &str, flags: &str| {
             format!(
                 "Window #0 Window{{123 u0 {pkg}/NEVER-LOG}}:\n fl={flags}\nWindow #1 Window{{456 u0 unrelated}}:\n fl=SECURE\nmCurrentFocus=Window{{123 u0 {pkg}/NEVER-LOG}}\n"
             )
         };
         assert_eq!(
-            window_summary(&window(ID, "SECURE DIM_BEHIND")),
-            "focus=preview secure=yes"
+            window_summary(&window(PACKAGE, "SECURE DIM_BEHIND")),
+            "focus=production secure=yes"
         );
         assert_eq!(
             window_summary(&window("android", "DIM_BEHIND")),

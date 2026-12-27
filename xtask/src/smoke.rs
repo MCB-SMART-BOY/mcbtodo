@@ -126,9 +126,9 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
             .with_context(|| format!("{label} Applying workflow proposal review"))?;
         println!("Applying workflow review passed in the {label} terminal");
     }
-    workflow_history(root, bin_dir, None)?;
+    workflow_history(root, bin_dir)?;
     action_registry(root, bin_dir)?;
-    vault_journey(root, bin_dir, None)?;
+    vault_journey(root, bin_dir)?;
     let temp = tempfile::tempdir()?;
     let home = temp.path().join("home");
     fs::create_dir(&home)?;

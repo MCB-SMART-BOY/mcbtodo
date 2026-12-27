@@ -1,5 +1,5 @@
-name: Android signed upgrade
-run-name: GPUI 0.12.0 · signed in-place upgrades
+name: Android signed GPUI
+run-name: GPUI · offline workbench, backup and restore, Chinese input
 
 on:
   workflow_dispatch:
@@ -17,21 +17,16 @@ permissions:
   contents: read
 
 jobs:
-  upgrade:
-    # Draft assets need push access. Keep the APKs on this runner and never
-    # hand them to another job via a public artifact, cache or release.
+  workbench:
+    # Draft assets need push access. Keep the APK on this runner and never
+    # hand it to another job via a public artifact, cache or release.
     if: github.event_name == 'workflow_dispatch' && github.repository == 'MCB-SMART-BOY/mcbtodo' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
-    name: GPUI 0.12.0 · upgrade from legacy ${{ matrix.old }} on API 35
+    name: Signed GPUI on a clean API 35 x86_64 emulator
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        old: ["0.1.0", "0.2.0", "0.2.1"]
     env:
-      OLD_VERSION: ${{ matrix.old }}
       ASSET_ID: ${{ inputs.asset_id }}
       EXPECTED_SHA256: ${{ inputs.sha256 }}
       RUSTUP_TOOLCHAIN: stable
@@ -77,14 +72,10 @@ jobs:
             "platform-tools" "build-tools;37.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
           sudo chown "$USER" /dev/kvm
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
-          if [[ "$OLD_VERSION" == "0.2.0" ]]; then
-            rustup target add --toolchain stable x86_64-linux-android
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "ndk;30.0.16248370"
-            sudo apt-get install -y --no-install-recommends tesseract-ocr-chi-sim
-          fi
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          rustup target add --toolchain stable x86_64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "ndk;30.0.16248370"
       - name: Test the isolated Rust input service and cache its locked build dependencies
-        if: matrix.old == '0.2.0'
         working-directory: xtask/src/android_device/ime-fixture
         run: |
           cargo +stable fetch --locked --target x86_64-unknown-linux-gnu --target x86_64-linux-android
@@ -92,16 +83,15 @@ jobs:
       - name: Test the Rust driver without a device
         run: |
           cargo +stable test --locked -p mcbtodo-xtask --bin xtask android_device::
-      - name: Exercise the signed in-place upgrade on a new disposable AVD
-        timeout-minutes: 22
+      - name: Create two items, check lifecycle, restore the same build and test Chinese input
+        timeout-minutes: 25
         run: |
-          cargo +stable xtask android-device --old "$OLD_VERSION" \
-            --asset-id "$ASSET_ID" --sha256 "$EXPECTED_SHA256"
+          cargo +stable xtask android-device --asset-id "$ASSET_ID" --sha256 "$EXPECTED_SHA256"
       - name: Retain only the synthetic test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-device-${{ matrix.old }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: android-device-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mcbtodo-android/evidence/
           if-no-files-found: warn
           retention-days: 14

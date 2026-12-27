@@ -68,16 +68,7 @@ fi
 
 **已有新写入或无法确认进度时，禁止原地降级。** 保留最新数据，用当前版本在离线副本和服务重启后分别核对 `workspace head` 的全部字段、`workspace receipt 请求ID` 返回的完整回执和 `next --ids` 给出的就绪项。需要修复时向前修复，禁止用旧备份覆盖当前工作区。外部执行结果不明时先核实回执，避免重复执行。
 
-维护者可在支持 Bubblewrap 的 Linux 上运行以下演练。使用可信的本机 0.6.0 解包目录和待验核心归档，旁边保留同名 `.sha256` 文件。
-
-```sh
-cargo xtask upgrade-rehearsal \
-  --old-bin-dir "$old/usr/bin" \
-  --old-unit "$old/usr/lib/systemd/user/mcbtodo-daemon.service" \
-  --archive "$assets/mcbtodo-linux-$(uname -m).tar.gz"
-```
-
-演练使用临时 HOME 和安装目录，用 `systemd-analyze --user verify` 离线解析单元，直接启动服务并核对进程。它测试干净安装、冲突、遮蔽、混版拒绝、零写入时恢复切换前快照、新写入后阻止降级和卸载。它不操作登录会话中的服务管理器，也不覆盖发行版包管理器的安装测试。
+维护者可在支持 Bubblewrap 的 Linux 上运行 `cargo xtask release-check --sandbox`。它在临时目录检查当前归档的安装冲突、用户单元保护、服务重启和卸载后的数据保留。实际用户管理器的验收另用 `cargo xtask smoke-systemd`。
 
 ### 从 Cargo 切换到 AUR
 

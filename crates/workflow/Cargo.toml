@@ -3,7 +3,6 @@ name = "mcbtodo-workflow"
 repository.workspace = true
 version = "0.11.0"
 edition.workspace = true
-rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 description = "Workflow compilation, traversal, and scheduling primitives for mcbtodo."

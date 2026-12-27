@@ -1,6 +1,5 @@
-//! Signed Android upgrades and preview transfer on disposable, manual CI jobs.
+//! One signed GPUI build on a fresh, disposable GitHub-hosted emulator.
 mod ime;
-mod preview;
 mod startup;
 
 use ime::{Fixture, IME, IME_PACKAGE};
@@ -26,15 +25,15 @@ const IMAGE: &str = "system-images;android-35;google_apis;x86_64";
 const SERIAL: &str = "emulator-5554";
 const ARCHIVE_NAME: &str = "mcbtodo-backup.tar";
 const ARCHIVE_PATH: &str = "/sdcard/Download/mcbtodo-backup.tar";
-const NEW_ITEM: &str = "GPUI-Offline-After";
+const VERSION: &str = "0.12.0";
+const VERSION_CODE: &str = "5";
+const FIRST_ITEM: &str = "Meros-Offline";
+const SECOND_ITEM: &str = "GPUI-Offline-After";
 const WIDTH: usize = 720;
 const HEIGHT: usize = 1348;
 
 #[derive(clap::Args)]
 pub(crate) struct Args {
-    /// Historical production release or the separate signed preview transfer route.
-    #[arg(long, value_parser = ["0.1.0", "0.2.0", "0.2.1", "preview"])]
-    old: String,
     /// Numeric GitHub release asset ID, used to label the evidence.
     #[arg(long)]
     asset_id: String,
@@ -43,65 +42,17 @@ pub(crate) struct Args {
     sha256: String,
 }
 
-const MAIN_ACTIVITY: &str = "io.github.mcbsmartboy.mcbtodo.MainActivity";
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum App {
-    Production,
-    Preview,
-}
-
-impl App {
-    fn package(self) -> &'static str {
-        match self {
-            Self::Production => PACKAGE,
-            Self::Preview => preview::ID,
-        }
-    }
-
-    fn signer(self) -> &'static str {
-        match self {
-            Self::Production => SIGNER,
-            Self::Preview => preview::SIGNER,
-        }
-    }
-}
-
-struct Apk<'a> {
-    version: &'a str,
-    code: u8,
-    sha: &'a str,
-}
-
-fn legacy(version: &str) -> Result<Apk<'_>> {
-    let (code, sha) = match version {
-        "0.1.0" => (
-            1,
-            "6b70e631ac906a97ecd73aebdbe3a0d0941e820b9a7f5c7fcfe5259d6f3635c6",
-        ),
-        "0.2.0" => (
-            2,
-            "dd83c604fc06fda9d300940fddef0a1fde7a009c934478f78f1b3d9eec6a6a7d",
-        ),
-        "0.2.1" => (
-            3,
-            "be2a1a1f4e668c710c3102a6dbfc10851612d31390d35321ff2c62e9e2ce35cb",
-        ),
-        _ => bail!("unapproved historical release"),
-    };
-    Ok(Apk { version, code, sha })
-}
-
 fn decimal(id: &str) -> bool {
     (1..=19).contains(&id.len()) && !id.starts_with('0') && id.bytes().all(|n| n.is_ascii_digit())
 }
 
+fn is_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn validate_job(get: impl Fn(&str) -> Option<String>, args: &Args) -> Result<()> {
     ensure!(decimal(&args.asset_id), "invalid asset ID");
-    ensure!(
-        args.sha256.len() == 64 && args.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
-        "invalid candidate digest"
-    );
+    ensure!(is_digest(&args.sha256), "invalid candidate digest");
     for (var, expected) in [
         ("GITHUB_ACTIONS", "true"),
         ("RUNNER_ENVIRONMENT", "github-hosted"),
@@ -112,19 +63,13 @@ fn validate_job(get: impl Fn(&str) -> Option<String>, args: &Args) -> Result<()>
         ("RUNNER_TEMP", "/home/runner/work/_temp"),
         ("ASSET_ID", &args.asset_id),
         ("EXPECTED_SHA256", &args.sha256),
-        ("OLD_VERSION", &args.old),
     ] {
         ensure!(
             get(var).as_deref() == Some(expected),
             "dedicated GitHub job required ({var})"
         );
     }
-    let name = if args.old == "preview" {
-        "android-preview-device"
-    } else {
-        "android-device"
-    };
-    let workflow = format!("{REPO}/.github/workflows/{name}.yml@refs/heads/main");
+    let workflow = format!("{REPO}/.github/workflows/android-device.yml@refs/heads/main");
     ensure!(
         get("GITHUB_WORKFLOW_REF").as_deref() == Some(workflow.as_str()),
         "unexpected workflow"
@@ -147,23 +92,20 @@ fn private(path: &Path) -> Result<fs::Metadata> {
     Ok(meta)
 }
 
-fn check_digest(path: &Path, apk: &Apk<'_>) -> Result<()> {
+fn check_digest(path: &Path, sha: &str) -> Result<()> {
     let meta = private(path)?;
     ensure!(
         meta.is_file() && meta.nlink() == 1 && (1..=536870912).contains(&meta.len()),
         "unexpected APK file"
     );
     ensure!(
-        crate::engineering::digest(path)?.eq_ignore_ascii_case(apk.sha),
-        "SHA-256 mismatch for {}",
-        apk.version
+        crate::engineering::digest(path)?.eq_ignore_ascii_case(sha),
+        "GPUI APK SHA-256 mismatch"
     );
     Ok(())
 }
 
-fn check_identity(app: App, apk: &Apk<'_>, badging: &str, certs: &str) -> Result<()> {
-    let package = app.package();
-    let signer = app.signer();
+fn check_signer(certs: &str, expected: &str) -> Result<()> {
     let mut digests = certs.lines().filter_map(|line| {
         line.split_once("certificate SHA-256 digest: ")
             .map(|(_, sha)| sha)
@@ -173,22 +115,18 @@ fn check_identity(app: App, apk: &Apk<'_>, badging: &str, certs: &str) -> Result
             && certs
                 .lines()
                 .any(|s| s.starts_with("Verified using v2 scheme ") && s.ends_with(": true"))
-            && digests.next() == Some(signer)
-            && digests.all(|s| s == signer),
-        "unexpected APK signer for {}",
-        apk.version
+            && digests.next() == Some(expected)
+            && digests.all(|s| s == expected),
+        "unexpected APK signer"
     );
-    let launcher = if app == App::Production && apk.code == 5 {
-        GPUI
-    } else {
-        MAIN_ACTIVITY
-    };
+    Ok(())
+}
+
+fn check_identity(badging: &str, certs: &str) -> Result<()> {
+    check_signer(certs, SIGNER)?;
     for expected in [
-        format!(
-            "package: name='{package}' versionCode='{}' versionName='{}'",
-            apk.code, apk.version
-        ),
-        format!("launchable-activity: name='{launcher}'"),
+        format!("package: name='{PACKAGE}' versionCode='{VERSION_CODE}' versionName='{VERSION}'"),
+        format!("launchable-activity: name='{GPUI}'"),
     ] {
         ensure!(
             badging.lines().any(|s| s.starts_with(&expected)),
@@ -196,13 +134,21 @@ fn check_identity(app: App, apk: &Apk<'_>, badging: &str, certs: &str) -> Result
         );
     }
     ensure!(
-        badging
-            .lines()
-            .any(|s| s.starts_with("native-code: ") && s.contains("'x86_64'"))
+        [
+            "minSdkVersion:'26'",
+            "targetSdkVersion:'37'",
+            "native-code: 'arm64-v8a' 'x86_64'"
+        ]
+        .iter()
+        .all(|expected| badging.lines().any(|s| s == *expected))
             && !badging.contains("application-debuggable")
             && !badging.contains("testOnly=")
-            && !badging.contains("android.permission.INTERNET"),
-        "expected a non-debuggable offline x86_64 APK"
+            && badging
+                .lines()
+                .filter(|line| line.starts_with("uses-permission")
+                    || line.starts_with("uses-implied-permission"))
+                .eq(["uses-permission: name='android.permission.POST_NOTIFICATIONS'"]),
+        "expected the non-debuggable offline dual-ABI GPUI release"
     );
     Ok(())
 }
@@ -311,12 +257,7 @@ impl Job {
     fn create(args: &Args) -> Result<Self> {
         validate_job(|key| env::var(key).ok(), args)?;
         ensure!(env::consts::ARCH == "x86_64", "x86_64 runner required");
-        let dir = if args.old == "preview" {
-            "mcbtodo-android-preview"
-        } else {
-            "mcbtodo-android"
-        };
-        let stage = Path::new(&env::var("RUNNER_TEMP")?).join(dir);
+        let stage = Path::new(&env::var("RUNNER_TEMP")?).join("mcbtodo-android");
         ensure!(private(&stage)?.is_dir(), "missing staging directory");
         for dir in ["evidence", "home", "avd", "tmp", "android-user"] {
             fs::DirBuilder::new().mode(0o700).create(stage.join(dir))?;
@@ -384,12 +325,8 @@ impl Job {
         Ok(())
     }
 
-    fn verify(&self, apk: &Apk<'_>, path: &Path) -> Result<()> {
-        self.verify_for(App::Production, apk, path)
-    }
-
-    fn verify_for(&self, app: App, apk: &Apk<'_>, path: &Path) -> Result<()> {
-        check_digest(path, apk)?;
+    fn verify(&self, sha: &str, path: &Path) -> Result<()> {
+        check_digest(path, sha)?;
         let tools = self.sdk.join("build-tools/37.0.0");
         let certs = output(
             self.tool(tools.join("apksigner"))
@@ -401,64 +338,25 @@ impl Job {
                 .args(["dump", "badging"])
                 .arg(path),
         )?;
-        check_identity(app, apk, &badging, &certs)?;
+        check_identity(&badging, &certs)?;
         let manifest = output(
             self.tool(tools.join("aapt2"))
                 .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
                 .arg(path),
         )?;
         ensure!(
-            !manifest.contains(IME_PACKAGE)
+            manifest.lines().all(|line| {
+                !(line.contains("android:testOnly(") || line.contains("android:debuggable("))
+                    || line.ends_with("=false")
+                    || line.ends_with("=(type 0x12)0x0")
+            }) && !manifest.contains(IME_PACKAGE)
                 && !manifest.contains("android.permission.BIND_INPUT_METHOD")
                 && !manifest.contains("android.view.InputMethod"),
-            "a signed application may not declare the test keyboard"
+            "release manifest contains a debug, test or keyboard declaration"
         );
         self.record(&format!(
-            "{} {} code={} sha256={} signer={} x86_64 offline",
-            app.package(),
-            apk.version,
-            apk.code,
-            apk.sha,
-            app.signer()
+            "{PACKAGE} {VERSION} code={VERSION_CODE} sha256={sha} signer={SIGNER} arm64-v8a x86_64 offline"
         ))
-    }
-
-    fn download(&self, apk: &Apk<'_>, path: &Path) -> Result<()> {
-        let version = apk.version;
-        let url = format!(
-            "https://github.com/{REPO}/releases/download/android-v{version}/mcbtodo-android-{version}.apk"
-        );
-        self.fetch(&url, path, 536870912)?;
-        self.verify(apk, path)
-    }
-
-    fn fetch(&self, url: &str, path: &Path, max: u64) -> Result<()> {
-        let file = fs::File::create_new(path)?;
-        // The inherited umask on a hosted runner need not be private.
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        let status = self
-            .tool("/usr/bin/curl")
-            .args([
-                "--disable",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--retry",
-                "3",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--max-filesize",
-                &max.to_string(),
-                url,
-            ])
-            .stdout(file)
-            .status()?;
-        ensure!(status.success(), "download failed");
-        Ok(())
     }
 
     fn adb(&self) -> Command {
@@ -744,34 +642,22 @@ impl Phone<'_> {
             .record("Empty AVD, airplane mode, Wi-Fi and data disabled, 720x1348 density 290")
     }
 
-    fn install(&self, apk: &Apk<'_>, path: &Path, replace: bool) -> Result<()> {
-        self.install_for(App::Production, apk, path, replace)
-    }
-
-    fn install_for(&self, app: App, apk: &Apk<'_>, path: &Path, replace: bool) -> Result<()> {
+    fn install(&self, sha: &str, path: &Path) -> Result<()> {
         self.offline()?;
-        check_digest(path, apk)?;
-        let mut cmd = self.adb();
-        cmd.args(["install", "--no-incremental"]);
-        if replace {
-            ensure!(
-                matches!(
-                    (app, apk.code),
-                    (App::Production, 5) | (App::Preview, 4 | 5)
-                ),
-                "unexpected in-place replacement"
-            );
-            cmd.arg("-r");
-        }
-        let report = output(cmd.arg(path))?;
+        ensure!(
+            self.shell(&["pm", "list", "packages", PACKAGE])?.is_empty(),
+            "expected a clean installation"
+        );
+        check_digest(path, sha)?;
+        let report = output(self.adb().args(["install", "--no-incremental"]).arg(path))?;
         ensure!(
             report.lines().any(|s| s == "Success"),
             "install failed: {report}"
         );
-        let info = self.shell(&["dumpsys", "package", app.package()])?;
+        let info = self.shell(&["dumpsys", "package", PACKAGE])?;
         for field in [
-            format!("versionCode={}", apk.code),
-            format!("versionName={}", apk.version),
+            format!("versionCode={VERSION_CODE}"),
+            format!("versionName={VERSION}"),
         ] {
             ensure!(
                 info.split_ascii_whitespace().any(|s| s == field),
@@ -779,27 +665,14 @@ impl Phone<'_> {
             );
         }
         self.job.record(&format!(
-            "Installed {} {} (code {})",
-            app.package(),
-            apk.version,
-            apk.code
+            "Installed {PACKAGE} {VERSION} (code {VERSION_CODE})"
         ))
     }
 
-    fn cold_launch(&self, activity: &str) -> Result<()> {
-        self.cold_launch_for(App::Production, activity)
-    }
-
-    fn cold_launch_for(&self, app: App, activity: &str) -> Result<()> {
+    fn cold_launch(&self) -> Result<()> {
         self.offline()?;
-        self.shell(&["am", "force-stop", app.package()])?;
-        let log = self.shell(&[
-            "am",
-            "start",
-            "-W",
-            "-n",
-            &format!("{}/{activity}", app.package()),
-        ])?;
+        self.shell(&["am", "force-stop", PACKAGE])?;
+        let log = self.shell(&["am", "start", "-W", "-n", &format!("{PACKAGE}/{GPUI}")])?;
         ensure!(
             log.lines().any(|s| s == "Status: ok") && log.lines().any(|s| s == "LaunchState: COLD"),
             "expected cold launch: {log}"
@@ -807,15 +680,11 @@ impl Phone<'_> {
         self.job.record(&log)
     }
 
-    fn foreground(&self, activity: &str) -> Result<()> {
-        self.foreground_for(App::Production, activity)
-    }
-
-    fn foreground_for(&self, app: App, activity: &str) -> Result<()> {
+    fn foreground(&self) -> Result<()> {
         let log = self.shell(&["dumpsys", "activity", "activities"])?;
         ensure!(
-            resumed(&log)?.0 == format!("{}/{activity}", app.package()),
-            "{activity} is not resumed"
+            resumed(&log)?.0 == format!("{PACKAGE}/{GPUI}"),
+            "GPUI is not resumed"
         );
         Ok(())
     }
@@ -877,7 +746,7 @@ impl Phone<'_> {
             .record(&format!("{log}\nResumed original {current:?}"))
     }
 
-    fn lifecycle(&self, label: &str, marker: &str, both: bool) -> Result<()> {
+    fn lifecycle(&self) -> Result<()> {
         self.offline()?;
         let original = self.instance()?;
         self.resume(original)?;
@@ -891,16 +760,12 @@ impl Phone<'_> {
                 self.offline()?;
                 self.shell(&["wm", "user-rotation", "lock", rotation])?;
             }
-            let frame = format!("{label}-{name}");
-            self.read_frame(&frame, display, |tsv| {
-                check_list(tsv, marker, both, display)
-            })?;
+            self.read_frame(name, display, |tsv| check_list(tsv, true, display))?;
             original.require(self.instance()?)?;
             self.job.record(&format!(
-                "{frame}.png verified {display:?}, {original:?}, retained work list"
+                "{name}.png verified {display:?}, {original:?}, retained work list"
             ))?;
         }
-        // The caller proceeds with actual text entry after this check on the first pass.
         retry(20, || self.button(Button::Add))?;
         self.offline()
     }
@@ -919,29 +784,12 @@ impl Phone<'_> {
         output(self.adb().args(["exec-out", "cat", &xml]))
     }
 
-    fn screenshot(&self, activity: &str, name: &str) -> Result<PathBuf> {
-        self.capture(activity, name, Display::Portrait)
+    fn screenshot(&self, name: &str) -> Result<PathBuf> {
+        self.capture(name, Display::Portrait)
     }
 
-    fn capture(&self, activity: &str, name: &str, display: Display) -> Result<PathBuf> {
-        self.capture_for(App::Production, activity, name, display)
-    }
-
-    fn capture_for(
-        &self,
-        app: App,
-        activity: &str,
-        name: &str,
-        display: Display,
-    ) -> Result<PathBuf> {
-        ensure!(
-            matches!(
-                (app, activity),
-                (App::Production, ".MainActivity" | GPUI) | (App::Preview, MAIN_ACTIVITY)
-            ),
-            "unexpected screenshot activity"
-        );
-        self.foreground_for(app, activity)?;
+    fn capture(&self, name: &str, display: Display) -> Result<PathBuf> {
+        self.foreground()?;
         let png = bytes(self.adb().args(["exec-out", "screencap", "-p"]))?;
         display.check_png(&png)?;
         let path = self.job.evidence(&format!("{name}.png"));
@@ -949,57 +797,23 @@ impl Phone<'_> {
         Ok(path)
     }
 
-    fn create_legacy(&mut self, marker: &str) -> Result<()> {
-        self.cold_launch(".MainActivity")?;
-        let point = self.board_ui(App::Production, "legacy-title", |xml| {
-            let field = node(
-                xml,
-                &format!("{PACKAGE}:id/title"),
-                "android.widget.EditText",
-            )?;
-            clickable(field)
+    fn start_workspace(&mut self, import: bool) -> Result<()> {
+        self.cold_launch()?;
+        let button = retry(45, || {
+            self.foreground()?;
+            welcome(&self.hierarchy()?, import)
         })?;
-        self.tap(point)?;
-        self.shell(&["input", "text", marker])?;
-        self.shell(&["input", "keyevent", "KEYCODE_ENTER"])?;
-        self.board_ui(App::Production, "legacy-added", |xml| {
-            let row = node(
-                xml,
-                &format!("{PACKAGE}:id/item_title"),
-                "android.widget.TextView",
-            )?;
-            ensure!(attr(row, "text") == Some(marker), "legacy item missing");
-            Ok(())
-        })?;
-        self.screenshot(".MainActivity", "old-created")?;
-        self.job.record(&format!(
-            "Created via legacy EditText and Enter, verified item_title={marker}"
-        ))
-    }
-
-    fn confirm(&mut self, source: Source<'_>) -> Result<Workspace> {
-        // The secure review is never photographed. Only the validated copy summary is retained.
-        let review = retry(45, || {
-            self.foreground(GPUI)?;
-            review(&self.hierarchy()?, source)
-        })?;
-        self.job.record(&format!(
-            "{}\n确认使用副本 {:?}",
-            review.summary, review.button
-        ))?;
         self.offline()?;
-        self.foreground(GPUI)?;
-        self.tap(review.button)?;
-        retry(60, || self.foreground(GPUI))?;
-        Ok(review.workspace)
+        self.foreground()?;
+        self.tap(button)
     }
 
-    fn pick_document(&mut self, save: bool, name: &str) -> Result<()> {
+    fn pick_document(&mut self, save: bool) -> Result<()> {
         let (activity, point) = retry(45, || {
             let log = self.shell(&["dumpsys", "activity", "activities"])?;
             let (activity, _) = resumed(&log)?;
             let (package, _) = activity.split_once('/').context("no foreground package")?;
-            let point = document_picker(&self.hierarchy()?, package, save, name)?;
+            let point = document_picker(&self.hierarchy()?, package, save)?;
             Ok((activity.to_owned(), point))
         })?;
         self.offline()?;
@@ -1011,24 +825,16 @@ impl Phone<'_> {
         } else {
             "selected for import"
         };
-        self.job.record(&format!("SAF {action}: {name}"))
+        self.job.record(&format!("SAF {action}: {ARCHIVE_NAME}"))
     }
 
     fn archive_digest(&self, expected: &str) -> Result<()> {
-        self.document_digest(ARCHIVE_PATH, expected)
-    }
-
-    fn document_digest(&self, path: &str, expected: &str) -> Result<()> {
-        ensure!(
-            matches!(path, ARCHIVE_PATH | preview::PATH),
-            "unexpected device document"
-        );
-        verified_download(&self.shell(&["sha256sum", path])?, expected, path)
+        verified_download(&self.shell(&["sha256sum", ARCHIVE_PATH])?, expected)
     }
 
     fn export_backup(&mut self) -> Result<String> {
         self.offline()?;
-        self.foreground(GPUI)?;
+        self.foreground()?;
         self.shell(&["test", "!", "-e", ARCHIVE_PATH])?;
         let (_, toolbar) = self.button(Button::Add)?;
         self.tap((
@@ -1037,7 +843,7 @@ impl Phone<'_> {
         ))?;
         self.tap(self.read_screen("backup-menu", |tsv| backup_menu(tsv, toolbar))?)?;
         let point = retry(25, || {
-            self.foreground(GPUI)?;
+            self.foreground()?;
             let (point, message) = dialog(
                 &self.hierarchy()?,
                 "备份本机工作区",
@@ -1051,44 +857,44 @@ impl Phone<'_> {
             Ok(point)
         })?;
         self.tap(point)?;
-        self.pick_document(true, ARCHIVE_NAME)?;
+        self.pick_document(true)?;
         let (done, sha) = retry(60, || {
-            self.foreground(GPUI)?;
+            self.foreground()?;
             backup_confirmation(&self.hierarchy()?)
         })?;
         self.archive_digest(&sha)?;
         self.job.record(&format!(
             "GPUI read-back and Downloads SHA-256 match for two items: {sha}"
         ))?;
-        self.foreground(GPUI)?;
+        self.foreground()?;
         self.tap(done)?;
         self.wait_for_workbench()?;
         Ok(sha)
     }
 
-    fn restore_backup(
-        &mut self,
-        old: &Apk<'_>,
-        update: &Apk<'_>,
-        workspace: &Workspace,
-        marker: &str,
-    ) -> Result<()> {
-        ensure!(
-            restore_route(old),
-            "clean reinstall is restricted to the 0.2.1 upgrade"
-        );
+    fn restore_backup(&mut self, apk_sha: &str, candidate: &Path) -> Result<()> {
         let sha = self.export_backup()?;
-        let candidate = self.job.stage.join("candidate.apk");
+        // The completion dialog shows a digest, not a workspace ID. Read only the
+        // metadata member to stdout. No extraction on disk or private app access.
+        self.offline()?;
+        self.archive_digest(&sha)?;
+        let source = backup_source(&self.shell(&[
+            "toybox",
+            "tar",
+            "-xOf",
+            ARCHIVE_PATH,
+            "android-handoff.json",
+        ])?)?;
 
         // This is the only uninstall in the driver. Re-check the running child, its
         // transport and marker, the staged production APK and the readable archive first.
-        self.job.verify(update, &candidate)?;
+        self.job.verify(apk_sha, candidate)?;
         ensure!(
             self.emulator.try_wait()?.is_none(),
             "the dedicated emulator exited"
         );
         self.offline()?;
-        self.foreground(GPUI)?;
+        self.foreground()?;
         self.archive_digest(&sha)?;
         ensure!(
             output(self.adb().args(["uninstall", PACKAGE]))? == "Success",
@@ -1100,42 +906,36 @@ impl Phone<'_> {
         );
         self.archive_digest(&sha)?;
         self.job
-            .record("0.2.1 route: verified removal on our disposable AVD, backup intact")?;
-        self.install(update, &candidate, false)?;
-        self.cold_launch(GPUI)?;
-        let point = retry(45, || {
-            self.foreground(GPUI)?;
-            let (point, text) = dialog(
-                &self.hierarchy()?,
-                "开始使用 mcbtodo",
-                "android:id/button2",
-                "导入工作区",
-            )?;
-            ensure!(
-                text.contains("本机尚未建立工作区")
-                    && text.contains("正式版备份")
-                    && text.contains("不能被导入覆盖"),
-                "expected a clean install with formal backup import"
-            );
-            Ok(point)
-        })?;
+            .record("Removed only the disposable installation, backup intact")?;
+        self.install(apk_sha, candidate)?;
+        self.start_workspace(true)?;
         self.archive_digest(&sha)?;
-        self.tap(point)?;
-        self.pick_document(false, ARCHIVE_NAME)?;
-        self.confirm(Source::Backup {
-            workspace,
-            sha: &sha,
+        self.pick_document(false)?;
+        // The protected review is never photographed or copied into the evidence.
+        let (button, epoch) = retry(45, || {
+            self.foreground()?;
+            review(&self.hierarchy()?, &source, &sha)
         })?;
-        self.work_list("restored", marker, true)?;
-        self.cold_launch(GPUI)?;
-        self.work_list("restored-cold", marker, true)?;
+        self.offline()?;
+        self.foreground()?;
         self.archive_digest(&sha)?;
-        self.job.record("PASS: same workspace, new generation, one migration record, two restored rows after cold start")
+        self.job.record(&format!(
+            "GPUI backup workspace {} revision {}, epoch {} → {epoch}, 2 items, 0 prior records, SHA-256 {sha}",
+            source.root, source.seq, source.epoch
+        ))?;
+        self.tap(button)?;
+        self.work_list("restored", true)?;
+        self.cold_launch()?;
+        self.work_list("restored-cold", true)?;
+        self.archive_digest(&sha)?;
+        self.job.record(
+            "PASS: same build and workspace, fresh generation, two restored rows after cold start",
+        )
     }
 
-    fn ime_probe(&mut self, fixture: &Fixture, marker: &str) -> Result<()> {
+    fn ime_probe(&mut self, fixture: &Fixture) -> Result<()> {
         self.offline()?;
-        self.foreground(GPUI)?;
+        self.foreground()?;
         ensure!(
             private(&fixture.apk)?.is_file()
                 && crate::engineering::digest(&fixture.apk)? == fixture.sha,
@@ -1157,8 +957,9 @@ impl Phone<'_> {
             report.lines().any(|line| line == "Success"),
             "installing test keyboard failed"
         );
-        self.shell(&["ime", "enable", IME])?;
-        let outcome = self.type_chinese();
+        let outcome = self
+            .shell(&["ime", "enable", IME])
+            .and_then(|_| self.type_chinese());
         // Always restore the prior system keyboard before testing persistence, including
         // on a failed assertion. Never attempt cleanup after a transport change.
         self.guard()?;
@@ -1167,14 +968,20 @@ impl Phone<'_> {
         reset?;
         disable?;
         ensure!(
-            self.shell(&["settings", "get", "secure", "default_input_method"])? == previous,
-            "failed to restore the default keyboard"
+            self.shell(&["settings", "get", "secure", "default_input_method"])? == previous
+                && !self
+                    .shell(&["ime", "list", "-s"])?
+                    .lines()
+                    .any(|service| service
+                        .split_once('/')
+                        .is_some_and(|(package, _)| package == IME_PACKAGE)),
+            "failed to restore the default keyboard or disable the test input method"
         );
         self.job
             .record("Restored the default keyboard and disabled the temporary IME")?;
         outcome?;
-        self.cold_launch(GPUI)?;
-        self.work_list("ime-cold-all", marker, true)?;
+        self.cold_launch()?;
+        self.work_list("ime-cold-all", true)?;
         self.check_chinese("ime-cold", TextStage::List)?;
         self.job.record("PASS: composed, committed and retained 安卓排程验证 with a visible emoji after cold start")
     }
@@ -1191,7 +998,7 @@ impl Phone<'_> {
         })?;
         self.tap(self.button(Button::Add)?)?;
         let keys = retry(30, || keyboard_keys(&self.raw_frame()?))?;
-        self.screenshot(GPUI, "ime-ready")?;
+        self.screenshot("ime-ready")?;
         self.tap(keys[2])?; // 预编辑+
         self.check_chinese("ime-composing", TextStage::Composing)?;
         let keys = retry(20, || keyboard_keys(&self.raw_frame()?))?;
@@ -1208,7 +1015,7 @@ impl Phone<'_> {
     }
 
     fn raw_frame(&self) -> Result<Vec<u8>> {
-        self.foreground(GPUI)?;
+        self.foreground()?;
         bytes(self.adb().args(["exec-out", "screencap"]))
     }
 
@@ -1237,7 +1044,7 @@ impl Phone<'_> {
         check: impl Fn(&str) -> Result<T>,
     ) -> Result<T> {
         retry(30, || {
-            let path = self.capture(GPUI, name, display)?;
+            let path = self.capture(name, display)?;
             // Try sparse text first, then a uniform block for tightly packed list rows.
             for mode in ["11", "6"] {
                 let tsv = output(
@@ -1258,10 +1065,10 @@ impl Phone<'_> {
     }
 
     fn wait_for_workbench(&mut self) -> Result<()> {
-        // Migration, backup and the canvas share a single Activity. A foreground
+        // Setup, backup and the canvas share a single Activity. A foreground
         // match alone must never authorize a screenshot of a protected dialog.
         retry(25, || {
-            self.foreground(GPUI)?;
+            self.foreground()?;
             workbench_visible(&self.hierarchy()?)
         })
     }
@@ -1270,101 +1077,83 @@ impl Phone<'_> {
         self.offline()?;
         self.wait_for_workbench()?;
         let (_, toolbar) = retry(55, || self.button(Button::Add)).inspect_err(|_| {
-            let _ = self.screenshot(GPUI, "missing-toolbar");
+            let _ = self.screenshot("missing-toolbar");
         })?;
         self.tap((540, toolbar))
     }
 
-    fn work_list(&mut self, name: &str, marker: &str, both: bool) -> Result<()> {
+    fn work_list(&mut self, name: &str, both: bool) -> Result<()> {
         self.select_work_list()?;
-        self.read_screen(name, |tsv| check_list(tsv, marker, both, Display::Portrait))?;
-        self.job.record(&format!(
-            "{name}.png verified {marker}{}",
-            if both {
-                " and GPUI-Offline-After in distinct rows"
-            } else {
-                ""
-            }
-        ))
+        self.read_screen(name, |tsv| check_list(tsv, both, Display::Portrait))?;
+        let titles = if both {
+            format!("{FIRST_ITEM} and {SECOND_ITEM} in distinct rows")
+        } else {
+            FIRST_ITEM.to_owned()
+        };
+        self.job.record(&format!("{name}.png verified {titles}"))
     }
 
-    fn add_offline(&self) -> Result<()> {
+    fn add_offline(&self, label: &str, title: &str, point: Point) -> Result<()> {
         self.offline()?;
-        self.tap(self.button(Button::Add)?)?;
+        self.foreground()?;
+        self.tap(point)?;
         retry(25, || self.button(Button::Create)).inspect_err(|_| {
-            let _ = self.screenshot(GPUI, "missing-form");
+            let _ = self.screenshot("missing-form");
         })?;
-        self.screenshot(GPUI, "new-form")?;
+        self.screenshot(&format!("{label}-form"))?;
         // The form focuses the title automatically. Wait for the IME and re-locate the
         // button after text entry because adjustResize moves the sheet above the IME.
         thread::sleep(Duration::from_secs(1));
-        self.shell(&["input", "text", NEW_ITEM])?;
-        self.read_screen("new-filled", |tsv| {
+        self.foreground()?;
+        self.shell(&["input", "text", title])?;
+        self.read_screen(&format!("{label}-filled"), |tsv| {
             ensure!(
-                title_rows(tsv, NEW_ITEM, 50..145, 210..730).len() == 1,
+                title_rows(tsv, title, 50..145, 210..730).len() == 1,
                 "new title missing from form"
             );
             Ok(())
         })?;
         self.tap(retry(12, || self.button(Button::Create))?)?;
-        self.read_screen("created-detail", |tsv| {
+        self.read_screen(&format!("{label}-detail"), |tsv| {
             ensure!(
-                title_rows(tsv, NEW_ITEM, 15..76, 170..460).len() == 1,
+                title_rows(tsv, title, 15..76, 170..460).len() == 1,
                 "new detail title missing"
             );
             Ok(())
         })?;
         self.job.record(&format!(
-            "Offline form submission verified in details: {NEW_ITEM}"
+            "Offline form submission verified in details: {title}"
         ))
     }
 }
 
 pub(crate) fn run(args: Args) -> Result<()> {
-    let update = Apk {
-        version: "0.12.0",
-        code: 5,
-        sha: &args.sha256,
-    };
     let job = Job::create(&args)?;
     let candidate = job.stage.join("candidate.apk");
     job.record(&format!("Repository {REPO}, asset {}", args.asset_id))?;
-    job.verify(&update, &candidate)?;
-    if args.old == "preview" {
-        return preview::run(&job, &args, &update, &candidate);
-    }
-    let old = legacy(&args.old)?;
-    let historical = job.stage.join("old.apk");
-    let marker = format!("Meros-{}-Offline", old.version.replace('.', ""));
-    job.download(&old, &historical)?;
-    let fixture = (old.version == "0.2.0")
-        .then(|| job.prepare_ime())
-        .transpose()?;
+    job.verify(&args.sha256, &candidate)?;
+    let fixture = job.prepare_ime()?;
     let mut phone = job.start()?;
     phone.configure()?;
-    phone.install(&old, &historical, false)?;
-    phone.create_legacy(&marker)?;
-    phone.install(&update, &candidate, true)?;
-    phone.cold_launch(GPUI)?;
-    let workspace = phone.confirm(Source::Legacy)?;
-    phone.work_list("migrated", &marker, false)?;
-    phone.lifecycle("old", &marker, false)?;
-    phone.add_offline()?;
-    for name in ["cold-1", "cold-2"] {
-        phone.cold_launch(GPUI)?;
-        phone.work_list(name, &marker, true)?;
-        if name == "cold-1" {
-            phone.lifecycle("both", &marker, true)?;
-        }
-    }
-    phone.offline()?;
+    phone.install(&args.sha256, &candidate)?;
+    phone.start_workspace(false)?;
+    // An empty week shows the first-work prompt instead of the toolbar add button.
+    let first = retry(60, || {
+        phone.foreground()?;
+        first_work(&phone.hierarchy()?)
+    })?;
+    phone.add_offline("first", FIRST_ITEM, first)?;
+    phone.cold_launch()?;
+    phone.work_list("first-list", false)?;
+    phone.add_offline("second", SECOND_ITEM, phone.button(Button::Add)?)?;
+    phone.cold_launch()?;
+    phone.work_list("cold-1", true)?;
+    phone.lifecycle()?;
+    phone.cold_launch()?;
+    phone.work_list("cold-2", true)?;
     job.record("PASS: both offline items present after two cold launches")?;
-    if let Some(fixture) = fixture {
-        phone.ime_probe(&fixture, &marker)?;
-    }
-    if restore_route(&old) {
-        phone.restore_backup(&old, &update, &workspace, &marker)?;
-    }
+    phone.restore_backup(&args.sha256, &candidate)?;
+    phone.ime_probe(&fixture)?;
     phone.offline()
 }
 
@@ -1435,8 +1224,18 @@ fn matching<'a>(
     Ok(item)
 }
 
-fn node<'a>(xml: &'a str, id: &str, class: &str) -> Result<&'a str> {
-    matching(xml, id, class, PACKAGE, None)
+fn first_work(xml: &str) -> Result<Point> {
+    workbench_visible(xml)?;
+    let mut buttons = nodes(xml).filter(|n| attr(n, "content-desc") == Some("新建第一项工作"));
+    let button = buttons.next().context("empty workbench not ready")?;
+    ensure!(
+        buttons.next().is_none()
+            && attr(button, "class") == Some("android.widget.Button")
+            && attr(button, "package") == Some(PACKAGE)
+            && attr(button, "enabled") == Some("true"),
+        "unexpected first-work control"
+    );
+    clickable(button)
 }
 
 fn clickable(item: &str) -> Result<Point> {
@@ -1484,7 +1283,8 @@ fn bounds(item: &str) -> Result<Rect> {
 }
 
 fn uuid(value: &str) -> bool {
-    value.len() == 36
+    value != "00000000-0000-0000-0000-000000000000"
+        && value.len() == 36
         && value.bytes().enumerate().all(|(i, ch)| {
             if matches!(i, 8 | 13 | 18 | 23) {
                 ch == b'-'
@@ -1496,56 +1296,69 @@ fn uuid(value: &str) -> bool {
 
 type Point = (usize, usize);
 
+#[derive(serde::Deserialize)]
 struct Workspace {
     root: String,
     epoch: String,
+    seq: u64,
+    digest: String,
 }
 
-#[derive(Clone, Copy)]
-enum Source<'a> {
-    Legacy,
-    Preview {
-        workspace: &'a Workspace,
-        sha: &'a str,
-    },
-    Backup {
-        workspace: &'a Workspace,
-        sha: &'a str,
-    },
+fn backup_source(json: &str) -> Result<Workspace> {
+    let envelope: serde_json::Value = serde_json::from_str(json)?;
+    let snapshot = &envelope["snapshot"];
+    let source = &envelope["source"];
+    let workspace: Workspace = serde_json::from_value(snapshot.clone())?;
+    ensure!(
+        envelope["version"] == 1
+            && envelope["sha256"].as_str().is_some_and(is_digest)
+            && is_digest(&workspace.digest)
+            && source["package"] == "gpui"
+            && source["cursor"] == *snapshot
+            && source.get("selection") == Some(&serde_json::Value::Null)
+            && source["decisions"]
+                == serde_json::json!({"pending":null,"retired":null,"acknowledged":null})
+            && source.get("history").is_none()
+            && uuid(&workspace.root)
+            && uuid(&workspace.epoch)
+            && workspace.seq >= 2,
+        "expected a fresh GPUI snapshot with no prior records"
+    );
+    Ok(workspace)
 }
 
-struct Review {
-    button: Point,
-    workspace: Workspace,
-    summary: String,
+fn welcome(xml: &str, import: bool) -> Result<Point> {
+    let (id, caption) = if import {
+        ("android:id/button2", "导入工作区")
+    } else {
+        ("android:id/button1", "新建本地工作区")
+    };
+    let (button, text) = dialog(xml, "开始使用 mcbtodo", id, caption)?;
+    ensure!(
+        text.contains("本机尚未建立工作区")
+            && text.contains("正式版备份")
+            && text.contains("不能被导入覆盖"),
+        "expected a clean install with formal backup import"
+    );
+    Ok(button)
 }
 
 fn dialog(xml: &str, title: &str, button_id: &str, caption: &str) -> Result<(Point, String)> {
-    dialog_for(App::Production, xml, title, button_id, caption)
-}
-
-fn dialog_for(
-    app: App,
-    xml: &str,
-    title: &str,
-    button_id: &str,
-    caption: &str,
-) -> Result<(Point, String)> {
     let heading = matching(
         xml,
         "android:id/alertTitle",
         "android.widget.TextView",
-        app.package(),
+        PACKAGE,
         None,
     )?;
     let message = matching(
         xml,
         "android:id/message",
         "android.widget.TextView",
-        app.package(),
+        PACKAGE,
         None,
     )?;
-    let accept = matching(xml, button_id, "android.widget.Button", app.package(), None)?;
+    let accept = matching(xml, button_id, "android.widget.Button", PACKAGE, None)?;
     ensure!(
         attr(heading, "text") == Some(title) && attr(accept, "text") == Some(caption),
         "expected {title} with {caption}"
@@ -1556,98 +1369,41 @@ fn dialog_for(
     Ok((clickable(accept)?, text))
 }
 
-fn review(xml: &str, source: Source<'_>) -> Result<Review> {
-    let title = match source {
-        Source::Legacy => "核对旧版工作区",
-        Source::Backup { .. } | Source::Preview { .. } => "核对导入副本",
-    };
-    let (button, summary) = dialog(xml, title, "android:id/button1", "确认使用副本")?;
+fn review(xml: &str, source: &Workspace, sha: &str) -> Result<(Point, String)> {
+    let (button, summary) = dialog(xml, "核对导入副本", "android:id/button1", "确认使用副本")?;
     let lines: Vec<_> = summary.lines().filter(|s| !s.is_empty()).collect();
     let [
-        label,
+        "正式版备份",
         root,
         from,
         to,
-        count,
-        extra @ ..,
+        "共 2 项工作。",
+        "已保留 0 条以往迁移核对记录，仅供追溯，不会重发请求。恢复会更换世代。",
+        "请与导出时的 SHA-256 核对",
+        digest,
         "请核对以上内容。确认后启用副本，原库保留。",
     ] = lines.as_slice()
     else {
-        bail!("review must show no pending requests and a retained original");
+        bail!("expected a clean two-item GPUI backup review with no prior records");
     };
-    let root = root.strip_prefix("工作区 ").context("missing workspace")?;
-    let (from, revision) = from
-        .strip_prefix("原世代 ")
-        .and_then(|s| s.split_once(" · 版本 "))
-        .context("missing source generation")?;
-    let to = to
+    let epoch = to
         .strip_prefix("新世代 ")
         .context("missing new generation")?;
     ensure!(
-        uuid(root) && uuid(from) && uuid(to) && !from.eq_ignore_ascii_case(to),
-        "invalid generation change"
+        *root == format!("工作区 {}", source.root)
+            && *from == format!("原世代 {} · 版本 {}", source.epoch, source.seq)
+            && uuid(epoch)
+            && !epoch.eq_ignore_ascii_case(&source.epoch)
+            && *digest == sha,
+        "unexpected workspace, generation or backup digest"
     );
-    match source {
-        Source::Legacy => ensure!(
-            *label == "本机旧版"
-                && *count == "共 1 项工作。"
-                && revision == "1"
-                && extra == ["没有待核对请求。"],
-            "expected one original legacy item with no pending requests"
-        ),
-        Source::Preview { workspace, sha } => ensure!(
-            *label == "原生测试版 .preview"
-                && *count == "共 2 项工作。"
-                && revision == "3"
-                && root == workspace.root
-                && from == workspace.epoch
-                && extra == ["没有待核对请求。", "请与导出时的 SHA-256 核对", sha],
-            "expected the selected preview copy, two items and the verified export digest"
-        ),
-        Source::Backup { workspace, sha } => {
-            ensure!(
-                *label == "正式版备份"
-                    && *count == "共 2 项工作。"
-                    && decimal(revision)
-                    && revision.parse::<u64>()? >= 2
-                    && root == workspace.root
-                    && from == workspace.epoch,
-                "backup must retain the migrated workspace, two items and source generation"
-            );
-            // The first candidate also printed the explicit empty-receipt line.
-            // A historical request is unexpected in this clean synthetic scenario.
-            let history = extra.strip_prefix(&["没有待核对请求。"]).unwrap_or(extra);
-            ensure!(
-                history
-                    == [
-                        "已保留 1 条以往迁移核对记录，仅供追溯，不会重发请求。恢复会更换世代。",
-                        "请与导出时的 SHA-256 核对",
-                        sha
-                    ],
-                "expected one migration record and the exported SHA-256"
-            );
-        }
-    }
-    Ok(Review {
-        button,
-        workspace: Workspace {
-            root: root.to_owned(),
-            epoch: to.to_owned(),
-        },
-        // Never copy arbitrary dialog, URI or historical request text into an artifact.
-        summary: format!(
-            "{title} · {label} · workspace {root} · {from} (revision {revision}) → {to} · {count}"
-        ),
-    })
+    Ok((button, epoch.to_owned()))
 }
 
 fn backup_confirmation(xml: &str) -> Result<(Point, String)> {
     let (point, summary) = dialog(xml, "已回读并核对备份", "android:id/button1", "完成")?;
     let sha = summary.strip_prefix("共 2 项工作。请另行保存摘要。全新安装时先选择「导入工作区」，核对摘要后再恢复。\n\nSHA-256\n").context("expected a verified two-item backup")?;
-    ensure!(
-        sha.len() == 64 && sha.bytes().all(|n| n.is_ascii_hexdigit()),
-        "invalid backup SHA-256"
-    );
+    ensure!(is_digest(sha), "invalid backup SHA-256");
     Ok((point, sha.to_owned()))
 }
 
@@ -1666,7 +1422,7 @@ fn backup_menu(tsv: &str, toolbar: usize) -> Result<Point> {
     Ok((431, top + 60))
 }
 
-fn document_picker(xml: &str, package: &str, save: bool, name_expected: &str) -> Result<Point> {
+fn document_picker(xml: &str, package: &str, save: bool) -> Result<Point> {
     ensure!(
         matches!(
             package,
@@ -1690,7 +1446,7 @@ fn document_picker(xml: &str, package: &str, save: bool, name_expected: &str) ->
             None,
         )?;
         ensure!(
-            attr(name, "text") == Some(name_expected)
+            attr(name, "text") == Some(ARCHIVE_NAME)
                 && attr(save, "text")
                     .is_some_and(|s| s.eq_ignore_ascii_case("save") || s == "保存"),
             "unexpected SAF filename or save button"
@@ -1709,13 +1465,13 @@ fn document_picker(xml: &str, package: &str, save: bool, name_expected: &str) ->
         return clickable(save);
     }
     // The file title itself is a TextView. Tap it inside the containing enabled
-    // card, avoiding the adjacent Preview icon and any similarly named documents.
+    // card, avoiding the adjacent file icon and any similarly named documents.
     let file = matching(
         xml,
         "android:id/title",
         "android.widget.TextView",
         package,
-        Some(name_expected),
+        Some(ARCHIVE_NAME),
     )?;
     let point = bounds(file)?.center();
     let mut cards = nodes(xml).filter(|item| {
@@ -1732,20 +1488,12 @@ fn document_picker(xml: &str, package: &str, save: bool, name_expected: &str) ->
     Ok(point)
 }
 
-fn verified_download(report: &str, sha: &str, path: &str) -> Result<()> {
+fn verified_download(report: &str, sha: &str) -> Result<()> {
     ensure!(
-        sha.len() == 64
-            && sha.bytes().all(|n| n.is_ascii_hexdigit())
-            && report.split_whitespace().eq([sha, path]),
+        is_digest(sha) && report.split_whitespace().eq([sha, ARCHIVE_PATH]),
         "the local Downloads file must match the app's read-back digest"
     );
     Ok(())
-}
-
-fn restore_route(old: &Apk<'_>) -> bool {
-    old.version == "0.2.1"
-        && old.code == 3
-        && legacy(old.version).is_ok_and(|pinned| pinned.sha == old.sha)
 }
 
 #[derive(Clone, Copy)]
@@ -2015,7 +1763,7 @@ fn title_rows(
 fn portrait_list_rows(tsv: &str, title: &str) -> Vec<usize> {
     let mut rows = title_rows(tsv, title, 170..275, PORTRAIT_ROWS);
     // On the 720px AVD a short ID begins at x=150, before the title
-    // column. Tesseract can merge the two as "#34ba_Meros-020-Offline".
+    // column. Tesseract can merge the two as "#34ba_Meros-Offline".
     // Only accept this exact cell shape. Count it alongside any separate
     // hits so duplicate rows still fail the uniqueness check.
     rows.extend(words(tsv).filter_map(|(x, y, word)| {
@@ -2028,25 +1776,25 @@ fn portrait_list_rows(tsv: &str, title: &str) -> Vec<usize> {
     rows
 }
 
-fn check_list(tsv: &str, marker: &str, both: bool, display: Display) -> Result<()> {
+fn check_list(tsv: &str, both: bool, display: Display) -> Result<()> {
     let rows = |text| match display {
         Display::Portrait => portrait_list_rows(tsv, text),
         // The right-hand details pane can repeat the same title. Only count the list.
         Display::Landscape => title_rows(tsv, text, 150..500, 155..470),
     };
-    let old = rows(marker);
-    let new = rows(NEW_ITEM);
+    let first = rows(FIRST_ITEM);
+    let second = rows(SECOND_ITEM);
     ensure!(
-        old.len() == 1,
-        "expected exactly one migrated row for {marker}"
+        first.len() == 1,
+        "expected exactly one row for {FIRST_ITEM}"
     );
     if both {
         ensure!(
-            new.len() == 1 && new[0].abs_diff(old[0]) >= 40,
-            "expected a distinct new row"
+            second.len() == 1 && second[0].abs_diff(first[0]) >= 40,
+            "expected a distinct second row"
         );
     } else {
-        ensure!(new.is_empty(), "new item already present before creation");
+        ensure!(second.is_empty(), "second item present before creation");
     }
     Ok(())
 }
@@ -2063,7 +1811,6 @@ mod tests {
     #[test]
     fn only_dedicated_manual_job_accepts_the_downloaded_asset() -> Result<()> {
         let mut args = Args {
-            old: "0.2.0".into(),
             asset_id: "2381".into(),
             sha256: "aF".repeat(32),
         };
@@ -2081,24 +1828,8 @@ mod tests {
             ),
             ("ASSET_ID", args.asset_id.clone()),
             ("EXPECTED_SHA256", args.sha256.clone()),
-            ("OLD_VERSION", args.old.clone()),
         ]);
         validate_job(|key| vars.get(key).cloned(), &args)?;
-        let mut preview_job = vars.clone();
-        let preview_args = Args {
-            old: "preview".to_owned(),
-            asset_id: args.asset_id.clone(),
-            sha256: args.sha256.clone(),
-        };
-        preview_job.insert("OLD_VERSION", preview_args.old.clone());
-        assert!(validate_job(|key| preview_job.get(key).cloned(), &preview_args).is_err());
-        preview_job.insert(
-            "GITHUB_WORKFLOW_REF",
-            format!("{REPO}/.github/workflows/android-preview-device.yml@refs/heads/main"),
-        );
-        validate_job(|key| preview_job.get(key).cloned(), &preview_args)?;
-        preview_job.insert("OLD_VERSION", args.old.clone());
-        assert!(validate_job(|key| preview_job.get(key).cloned(), &args).is_err());
         for key in vars.keys() {
             assert!(
                 validate_job(
@@ -2155,74 +1886,60 @@ mod tests {
         fs::write(&path, "synthetic")?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         let sha = crate::engineering::digest(&path)?;
-        let apk = Apk {
-            version: "test",
-            code: 5,
-            sha: &sha,
-        };
-        check_digest(&path, &apk)?;
+        check_digest(&path, &sha)?;
         let link = path.with_extension("link");
         symlink(&path, &link)?;
-        assert!(check_digest(&link, &apk).is_err());
+        assert!(check_digest(&link, &sha).is_err());
         fs::write(&path, "different")?;
-        assert!(check_digest(&path, &apk).is_err());
+        assert!(check_digest(&path, &sha).is_err());
         fs::write(&path, "synthetic")?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
-        assert!(check_digest(&path, &apk).is_err());
+        assert!(check_digest(&path, &sha).is_err());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         fs::hard_link(&path, path.with_extension("hard"))?;
-        assert!(check_digest(&path, &apk).is_err());
+        assert!(check_digest(&path, &sha).is_err());
         Ok(())
     }
 
     #[test]
-    fn pins_the_historical_apks_and_production_identity() -> Result<()> {
+    fn only_the_production_gpui_signature_identity_and_permission_are_allowed() -> Result<()> {
         let cert = format!(
             "Verified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: 1\nV3.0 Signer: certificate SHA-256 digest: {SIGNER}"
         );
-        assert!(legacy("0.3.0").is_err());
-        for (version, code) in [("0.1.0", 1), ("0.2.0", 2), ("0.2.1", 3)] {
-            let old = legacy(version)?;
-            assert_eq!(old.code, code);
-            assert_eq!(hex::decode(old.sha)?.len(), 32);
-            check_identity(
-                App::Production,
-                &old,
-                &format!(
-                    "package: name='{PACKAGE}' versionCode='{code}' versionName='{version}'\nlaunchable-activity: name='{PACKAGE}.MainActivity'\nnative-code: 'arm64-v8a' 'x86_64'"
-                ),
-                &cert,
-            )?;
-        }
-        let apk = Apk {
-            version: "0.12.0",
-            code: 5,
-            sha: "",
-        };
         let info = format!(
-            "package: name='{PACKAGE}' versionCode='5' versionName='0.12.0'\nlaunchable-activity: name='{GPUI}'\nnative-code: 'arm64-v8a' 'x86_64'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'"
+            "package: name='{PACKAGE}' versionCode='5' versionName='0.12.0'\nlaunchable-activity: name='{GPUI}'\nminSdkVersion:'26'\ntargetSdkVersion:'37'\nnative-code: 'arm64-v8a' 'x86_64'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'"
         );
-        check_identity(App::Production, &apk, &info, &cert)?;
+        check_identity(&info, &cert)?;
+        let test_signer = "ab".repeat(32);
+        let fixture_cert = cert.replace(SIGNER, &test_signer);
+        check_signer(&fixture_cert, &test_signer)?;
+        assert!(check_signer(&fixture_cert, &"cd".repeat(32)).is_err());
+        assert!(check_signer(&cert, &test_signer).is_err());
+        assert!(check_identity(&info, &fixture_cert).is_err());
         for wrong in [
             cert.replace(SIGNER, "other"),
             cert.replace("signers: 1", "signers: 2"),
             cert.replace("true", "false"),
             format!("{cert}\nSigner #2 certificate SHA-256 digest: other"),
         ] {
-            assert!(check_identity(App::Production, &apk, &info, &wrong).is_err());
+            assert!(check_identity(&info, &wrong).is_err());
         }
         for wrong in [
-            info.replace(PACKAGE, "preview"),
-            info.replace(GPUI, "dev.gpui.mobile.UpgradeActivity"),
-            info.replace(GPUI, MAIN_ACTIVITY),
+            info.replace(PACKAGE, "other"),
+            info.replace(GPUI, "other.Activity"),
             format!("{info}\ntestOnly='-1'"),
             info.replace("'5'", "'4'"),
-            info.replace("0.12.0", "0.2.1"),
+            info.replace("0.12.0", "9.9.9"),
             info.replace("x86_64", "x86"),
+            info.replace("arm64-v8a", "armeabi-v7a"),
+            info.replace("'26'", "'25'"),
+            info.replace("'37'", "'36'"),
             info.replace("POST_NOTIFICATIONS", "INTERNET"),
+            format!("{info}\nuses-permission: name='android.permission.READ_CONTACTS'"),
+            format!("{info}\nuses-implied-permission: name='android.permission.INTERNET'"),
             format!("{info}\napplication-debuggable"),
         ] {
-            assert!(check_identity(App::Production, &apk, &wrong, &cert).is_err());
+            assert!(check_identity(&wrong, &cert).is_err());
         }
         Ok(())
     }
@@ -2234,7 +1951,7 @@ mod tests {
         );
         workbench_visible(&surface)?;
         assert!(workbench_visible("").is_err());
-        assert!(workbench_visible(&surface.replace(PACKAGE, preview::ID)).is_err());
+        assert!(workbench_visible(&surface.replace(PACKAGE, "foreign")).is_err());
         assert!(workbench_visible(&surface.replace("true", "false")).is_err());
         for id in ["alertTitle", "message", "button1", "button2", "button3"] {
             let dialog = format!(r#"{surface}<node index="1" resource-id="android:id/{id}" />"#);
@@ -2293,41 +2010,24 @@ mod tests {
         assert!(Display::Portrait.check_png(&landscape).is_err());
         assert!(Display::Landscape.check_png(&portrait).is_err());
         assert!(Display::Landscape.check_png(&landscape[..20]).is_err());
-        let marker = "Meros-010-Offline";
-        let old = "5\t1\t11\t1\t1\t4\t456\t286\t177\t18\t75.26\tMeros-010-Offline\n";
+        let first = "5\t1\t11\t1\t1\t4\t456\t286\t177\t18\t75.26\tMeros-Offline\n";
         let new = "5\t1\t10\t1\t1\t4\t456\t210\t181\t19\t85.61\tGPUI-Offline-After\n";
-        let detail = "5\t1\t4\t1\t1\t1\t698\t290\t276\t27\t80.12\tMeros-010-Offline\n";
-        assert!(check_list(detail, marker, false, Display::Landscape).is_err());
-        check_list(&format!("{old}{detail}"), marker, false, Display::Landscape)?;
-        check_list(old, marker, false, Display::Landscape)?;
-        check_list(&format!("{new}{old}"), marker, true, Display::Landscape)?;
-        assert!(check_list(old, marker, true, Display::Landscape).is_err());
-        assert!(check_list(old, marker, false, Display::Portrait).is_err());
-        assert!(
-            check_list(
-                &format!("{new}{old}{old}"),
-                marker,
-                true,
-                Display::Landscape
-            )
-            .is_err()
-        );
+        let detail = "5\t1\t4\t1\t1\t1\t698\t290\t276\t27\t80.12\tMeros-Offline\n";
+        assert!(check_list(detail, false, Display::Landscape).is_err());
+        check_list(&format!("{first}{detail}"), false, Display::Landscape)?;
+        check_list(first, false, Display::Landscape)?;
+        check_list(&format!("{new}{first}"), true, Display::Landscape)?;
+        assert!(check_list(first, true, Display::Landscape).is_err());
+        assert!(check_list(first, false, Display::Portrait).is_err());
+        assert!(check_list(&format!("{new}{first}{first}"), true, Display::Landscape).is_err());
         Ok(())
     }
 
     #[test]
-    fn only_the_pinned_021_route_can_remove_the_test_app_after_a_verified_download() -> Result<()> {
-        assert!(!restore_route(&legacy("0.1.0")?));
-        assert!(!restore_route(&legacy("0.2.0")?));
-        assert!(restore_route(&legacy("0.2.1")?));
-        assert!(!restore_route(&Apk {
-            version: "0.2.1",
-            code: 3,
-            sha: "other"
-        }));
+    fn require_the_exact_verified_download_and_menu_position() -> Result<()> {
         let sha = "e3".repeat(32);
         let report = format!("{sha}  {ARCHIVE_PATH}");
-        verified_download(&report, &sha, ARCHIVE_PATH)?;
+        verified_download(&report, &sha)?;
         for wrong in [
             "".to_owned(),
             report.replace("e3", "11"),
@@ -2335,7 +2035,7 @@ mod tests {
             format!("{report}\n{report}"),
             format!("{report}.bak"),
         ] {
-            assert!(verified_download(&wrong, &sha, ARCHIVE_PATH).is_err());
+            assert!(verified_download(&wrong, &sha).is_err());
         }
         let menu = "5\t1\t1\t1\t1\t1\t328\t200\t92\t20\t80.0\tAndroid\n";
         assert_eq!(backup_menu(menu, 164)?, (431, 260));
@@ -2356,17 +2056,14 @@ mod tests {
 <node index="2" resource-id="android:id/button1" class="android.widget.Button" package="{docs}" enabled="true" clickable="true" text="SAVE" bounds="[535,1174][695,1261]"/>
 </hierarchy>"#
         );
-        assert_eq!(
-            document_picker(&save, docs, true, ARCHIVE_NAME)?,
-            (615, 1217)
-        );
+        assert_eq!(document_picker(&save, docs, true)?, (615, 1217));
         for wrong in [
             save.replace("Downloads", "Cloud"),
             save.replace("SAVE", "REPLACE"),
             save.replace(ARCHIVE_NAME, "other.tar"),
             save.replace("true", "false"),
         ] {
-            assert!(document_picker(&wrong, docs, true, ARCHIVE_NAME).is_err());
+            assert!(document_picker(&wrong, docs, true).is_err());
         }
         let open = format!(
             r#"<hierarchy>
@@ -2374,26 +2071,21 @@ mod tests {
 <node index="1" resource-id="android:id/title" class="android.widget.TextView" package="{docs}" enabled="true" clickable="false" text="{ARCHIVE_NAME}" bounds="[134,753][331,787]"/>
 </node></hierarchy>"#
         );
-        assert_eq!(
-            document_picker(&open, docs, false, ARCHIVE_NAME)?,
-            (232, 770)
-        );
+        assert_eq!(document_picker(&open, docs, false)?, (232, 770));
         for wrong in [
             open.repeat(2),
             open.replace("353,832", "353,650"),
             open.replace("true", "false"),
             open.replace(ARCHIVE_NAME, "mcbtodo-backup (1).tar"),
         ] {
-            assert!(document_picker(&wrong, docs, false, ARCHIVE_NAME).is_err());
+            assert!(document_picker(&wrong, docs, false).is_err());
         }
-        assert!(
-            document_picker(&open.replace(docs, "other"), "other", false, ARCHIVE_NAME).is_err()
-        );
+        assert!(document_picker(&open.replace(docs, "other"), "other", false).is_err());
         Ok(())
     }
 
     #[test]
-    fn restoration_binds_review_to_the_actual_migration_and_readback() -> Result<()> {
+    fn restoration_binds_review_to_the_clean_snapshot_and_readback() -> Result<()> {
         let xml = |title: &str, text: &str, button: &str| {
             format!(
                 r#"<hierarchy>
@@ -2419,50 +2111,70 @@ mod tests {
         ] {
             assert!(backup_confirmation(&wrong).is_err());
         }
-        let old = Workspace {
-            root: "11111111-1111-4111-8111-111111111111".into(),
-            epoch: "22222222-2222-4222-8222-222222222222".into(),
-        };
+        let root = "11111111-1111-4111-8111-111111111111";
+        let epoch = "22222222-2222-4222-8222-222222222222";
         let new = "33333333-3333-4333-8333-333333333333";
+        let nil = "00000000-0000-0000-0000-000000000000";
+        let cursor =
+            serde_json::json!({"root":root,"epoch":epoch,"seq":2,"digest":"cd".repeat(32)});
+        let envelope = serde_json::json!({
+            "version":1,
+            "sha256":"ab".repeat(32),
+            "snapshot":cursor,
+            "source":{"package":"gpui","selection":null,"cursor":cursor,
+                "decisions":{"pending":null,"retired":null,"acknowledged":null}}
+        });
+        let source = backup_source(&envelope.to_string())?;
+        for (key, value) in [
+            ("/version", serde_json::json!(2)),
+            ("/sha256", serde_json::json!(null)),
+            ("/sha256", serde_json::json!("xx".repeat(32))),
+            ("/source/package", serde_json::json!("other")),
+            ("/source/selection", serde_json::json!({})),
+            ("/source/decisions/pending", serde_json::json!("pending")),
+            ("/source/cursor/epoch", serde_json::json!(new)),
+            ("/snapshot/root", serde_json::json!(new)),
+        ] {
+            let mut altered = envelope.clone();
+            *altered.pointer_mut(key).unwrap() = value;
+            assert!(backup_source(&altered.to_string()).is_err());
+        }
+        assert!(backup_source(&envelope.to_string().replace(&"cd".repeat(32), "bad")).is_err());
+        let mut with_history = envelope.clone();
+        with_history["source"]["history"] = serde_json::json!([{}]);
+        assert!(backup_source(&with_history.to_string()).is_err());
+        assert!(backup_source(&envelope.to_string().replace(root, nil)).is_err());
+        assert!(backup_source(&envelope.to_string().replace(epoch, "invalid")).is_err());
         let restore = xml(
             "核对导入副本",
             &format!(
-                "正式版备份&#10;工作区 {}&#10;原世代 {} · 版本 3&#10;新世代 {new}&#10;共 2 项工作。&#10;&#10;没有待核对请求。&#10;已保留 1 条以往迁移核对记录，仅供追溯，不会重发请求。恢复会更换世代。&#10;&#10;请与导出时的 SHA-256 核对&#10;{sha}&#10;&#10;请核对以上内容。确认后启用副本，原库保留。",
-                old.root, old.epoch
+                "正式版备份&#10;工作区 {root}&#10;原世代 {epoch} · 版本 2&#10;新世代 {new}&#10;共 2 项工作。&#10;&#10;已保留 0 条以往迁移核对记录，仅供追溯，不会重发请求。恢复会更换世代。&#10;&#10;请与导出时的 SHA-256 核对&#10;{sha}&#10;&#10;请核对以上内容。确认后启用副本，原库保留。"
             ),
             "确认使用副本",
         );
-        let expected = Source::Backup {
-            workspace: &old,
-            sha: &sha,
-        };
-        let checked = review(&restore, expected)?;
-        let current = restore.replace("没有待核对请求。&#10;", "");
-        review(&current, expected)?;
-        assert!(
-            review(
-                &current.replace(
-                    "请与导出时",
-                    "历史请求原文（只读）&#10;unexpected&#10;请与导出时"
-                ),
-                expected
-            )
-            .is_err()
-        );
-        assert!(!checked.summary.contains(&sha));
-        assert_eq!(checked.workspace.root, old.root);
-        assert_eq!(checked.workspace.epoch, new);
-        assert!(review(&restore, Source::Legacy).is_err());
+        assert_eq!(review(&restore, &source, &sha)?, ((554, 1091), new.into()));
         for wrong in [
             restore.replace(&sha, &"ce".repeat(32)),
-            restore.replace(&old.root, new),
-            restore.replace(&old.epoch, &old.root),
-            restore.replace(new, &old.epoch),
+            restore.replace(root, new),
+            restore.replace(epoch, root),
+            restore.replace(new, epoch),
+            restore.replace(new, nil),
             restore.replace("共 2", "共 1"),
-            restore.replace("已保留 1", "已保留 0"),
-            restore.replace("正式版备份", "本机旧版"),
+            restore.replace("已保留 0", "已保留 1"),
+            restore.replace(
+                "请与导出时",
+                "历史请求原文（只读）&#10;unexpected&#10;请与导出时",
+            ),
+            restore.replace("正式版备份", "其他来源"),
+            restore.replace("原库保留", "删除原库"),
+            restore.replace("版本 2", "版本 3"),
+            restore.replace("确认使用副本", "稍后核对"),
+            restore.replace("650,1140", "750,1140"),
+            restore.replace(PACKAGE, "other"),
+            restore.replace("true", "false"),
+            restore.repeat(2),
         ] {
-            assert!(review(&wrong, expected).is_err());
+            assert!(review(&wrong, &source, &sha).is_err());
         }
         Ok(())
     }
@@ -2642,32 +2354,43 @@ mod tests {
     }
 
     #[test]
-    fn accept_only_the_single_item_copy_review() -> Result<()> {
+    fn new_workspace_and_restore_use_distinct_controls_only_on_an_empty_install() -> Result<()> {
         let xml = format!(
             r#"<hierarchy>
-<node index="0" resource-id="android:id/alertTitle" text="核对旧版工作区" class="android.widget.TextView" package="{PACKAGE}" enabled="true"/>
-<node index="1" resource-id="android:id/message" text="本机旧版&#10;工作区 11111111-1111-4111-8111-111111111111&#10;原世代 22222222-2222-4222-8222-222222222222 · 版本 1&#10;新世代 33333333-3333-4333-8333-333333333333&#10;共 1 项工作。&#10;&#10;没有待核对请求。&#10;&#10;请核对以上内容。确认后启用副本，原库保留。" class="android.widget.TextView" package="{PACKAGE}" enabled="true"/>
-<node index="2" resource-id="android:id/button1" text="确认使用副本" class="android.widget.Button" package="{PACKAGE}" enabled="true" clickable="true" bounds="[458,928][650,1026]"/>
+<node index="0" resource-id="android:id/alertTitle" text="开始使用 mcbtodo" class="android.widget.TextView" package="{PACKAGE}" enabled="true"/>
+<node index="1" resource-id="android:id/message" text="本机尚未建立工作区。如需恢复正式版备份，请选择「导入工作区」。已有工作区不能被导入覆盖。" class="android.widget.TextView" package="{PACKAGE}" enabled="true"/>
+<node index="2" resource-id="android:id/button1" text="新建本地工作区" class="android.widget.Button" package="{PACKAGE}" enabled="true" clickable="true" bounds="[433,757][650,855]"/>
+<node index="3" resource-id="android:id/button2" text="导入工作区" class="android.widget.Button" package="{PACKAGE}" enabled="true" clickable="true" bounds="[266,757][433,855]"/>
 </hierarchy>"#
         );
-        assert_eq!(review(&xml, Source::Legacy)?.button, (554, 977));
-        for (before, after) in [
-            ("共 1", "共 2"),
-            ("没有待核对", "存在待核对"),
-            ("原库保留", "删除原库"),
-            (
-                "33333333-3333-4333-8333-333333333333",
-                "22222222-2222-4222-8222-222222222222",
-            ),
-            ("版本 1", "版本 2"),
-            ("650,1026", "750,1026"),
-            ("确认使用副本", "稍后核对"),
-            (PACKAGE, "other"),
-            ("true", "false"),
+        assert_eq!(welcome(&xml, false)?, (541, 806));
+        assert_eq!(welcome(&xml, true)?, (349, 806));
+        for wrong in [
+            xml.replace(PACKAGE, "other"),
+            xml.replace("本机尚未", "已经"),
+            xml.replace("不能被", "允许"),
+            xml.replace("true", "false"),
+            xml.replace("button2", "button1"),
+            xml.repeat(2),
         ] {
-            assert!(review(&xml.replace(before, after), Source::Legacy).is_err());
+            assert!(welcome(&wrong, true).is_err());
+            assert!(welcome(&wrong, false).is_err());
         }
-        assert!(review(&xml.repeat(2), Source::Legacy).is_err());
+        let button = format!(
+            r#"<node index="0" class="android.view.View" package="{PACKAGE}" enabled="true">
+<node index="4" text="" class="android.widget.Button" package="{PACKAGE}" content-desc="新建第一项工作" clickable="true" enabled="true" bounds="[109,729][682,801]"/></node>"#
+        );
+        assert_eq!(first_work(&button)?, (395, 765));
+        for wrong in [
+            button.replace(PACKAGE, "other"),
+            button.replace("新建第一项工作", "其他"),
+            button.replace("true", "false"),
+            button.replace("682,801", "740,801"),
+            button.repeat(2),
+            format!("{xml}{button}"),
+        ] {
+            assert!(first_work(&wrong).is_err());
+        }
         Ok(())
     }
 
@@ -2715,12 +2438,11 @@ mod tests {
 
     #[test]
     fn merged_id_and_title_are_confined_to_the_list_and_counted_once() -> Result<()> {
-        let marker = "Meros-020-Offline";
         let new = "5\t1\t1\t1\t5\t4\t222\t318\t181\t19\t91.038666\tGPUI-Offline-After\n";
-        let old = "5\t1\t1\t1\t6\t3\t150\t394\t250\t18\t0.000000\t#34ba_Meros-020-Offline\n";
-        let pair = format!("{new}{old}");
-        check_list(&pair, marker, true, Display::Portrait)?;
-        assert!(check_list(&pair, marker, true, Display::Landscape).is_err());
+        let first = "5\t1\t1\t1\t6\t3\t150\t394\t250\t18\t0.000000\t#34ba_Meros-Offline\n";
+        let pair = format!("{new}{first}");
+        check_list(&pair, true, Display::Portrait)?;
+        assert!(check_list(&pair, true, Display::Landscape).is_err());
         for bad in [
             pair.replace("150", "34"),
             pair.replace("394", "720"),
@@ -2729,34 +2451,36 @@ mod tests {
             pair.replace("34ba", "34ba0"),
             pair.replace('#', ""),
             pair.replace('_', "-"),
-            pair.replace("020", "021"),
-            pair.replace(marker, &format!("{marker}Extra")),
-            format!("{pair}{}", old.replace("150", "223").replace("#34ba_", "")),
+            pair.replace("Meros", "Other"),
+            pair.replace(FIRST_ITEM, &format!("{FIRST_ITEM}Extra")),
+            format!(
+                "{pair}{}",
+                first.replace("150", "223").replace("#34ba_", "")
+            ),
         ] {
-            assert!(check_list(&bad, marker, true, Display::Portrait).is_err());
+            assert!(check_list(&bad, true, Display::Portrait).is_err());
         }
         Ok(())
     }
 
     #[test]
     fn keyboard_and_details_cannot_satisfy_list_assertions() -> Result<()> {
-        let marker = "Meros-021-Offline";
         let new = "5\t1\t10\t1\t1\t4\t222\t234\t181\t19\t85.61\tGPUI-Offline-After\n";
-        let old = "5\t1\t11\t1\t1\t4\t223\t310\t177\t18\t75.26\tMeros-021-Offline\n";
-        let both = format!("{new}{old}");
-        check_list(old, marker, false, Display::Portrait)?;
-        check_list(&both, marker, true, Display::Portrait)?;
-        assert!(check_list(&both, marker, false, Display::Portrait).is_err());
+        let first = "5\t1\t11\t1\t1\t4\t223\t310\t177\t18\t75.26\tMeros-Offline\n";
+        let both = format!("{new}{first}");
+        check_list(first, false, Display::Portrait)?;
+        check_list(&both, true, Display::Portrait)?;
+        assert!(check_list(&both, false, Display::Portrait).is_err());
         for wrong in [
             new.to_owned(),
-            old.to_owned(),
+            first.to_owned(),
             both.replace("310", "234"),
             both.replace("222", "35"),
             both.replace("222", "86"),
-            both.replace("021", "020"),
-            format!("{both}{old}"),
+            both.replace("Meros", "Other"),
+            format!("{both}{first}"),
         ] {
-            assert!(check_list(&wrong, marker, true, Display::Portrait).is_err());
+            assert!(check_list(&wrong, true, Display::Portrait).is_err());
         }
         Ok(())
     }

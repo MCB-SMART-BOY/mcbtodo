@@ -3,7 +3,6 @@ name = "mcbtodo-execution"
 repository.workspace = true
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 description = "Sandbox and Agent execution adapters for mcbtodo workflows."

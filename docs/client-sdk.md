@@ -155,6 +155,6 @@ cargo xtask ci
 
 在已安装匹配核心的环境，设置 `MCB_RUNTIME_DIR` 为其程序目录的绝对路径，取消设置 `MCB_SESSION` 和 `MCB_VAULT` 后运行 `cargo test --locked -p mcbtodo-client --all-features --test desktop_host -- --ignored`。该[测试](../crates/client/tests/desktop_host.rs)只使用临时工作区，覆盖窗口间读取、排期、完成、撤回和重开，不启动 GPUI 窗口。
 
-用两份可信的外部程序复验。指定 `MCB_INCOMPATIBLE_CORE` 为其他 IPC 的核心路径，`MCB_COMPATIBLE_CORE` 为同一 IPC 但不同发行版本的核心路径，执行 `cargo test --locked -p mcbtodo --test sdk_mixed -- --ignored`。前者验证双向拒绝写入且游标不动，后者在替换服务后继续使用同一会话核对原回执、去重并写入。只使用临时数据。
+Linux 上运行 `cargo test --locked -p mcbtodo --test workspace_ipc`。[测试](../apps/mcbtodo/tests/workspace_ipc.rs)使用本次构建的服务和临时工作区。错误协议或契约必须在写入前被拒绝，游标保持不变。服务重启后，原 SDK 会话应能核对待确认请求，重试返回相同回执，后续写入只提交一次。
 
 切换前先核对未决写入，备份并退出旧服务。按[服务切换步骤](../deploy/systemd/README.md)重启服务。IPC 改变时必须同时更新使用旧协议的客户端。保留新提交，不要用旧数据库覆盖。

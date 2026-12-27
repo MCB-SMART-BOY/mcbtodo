@@ -1,7 +1,7 @@
 use mcbtodo_domain::Id;
 use mcbtodo_mobile::dispatch;
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 fn send(root: &Path, request: Value) -> Value {
     serde_json::from_str(&dispatch(root, &request.to_string())).unwrap()
@@ -161,71 +161,4 @@ fn broken_transfer_and_wrong_choice_cannot_replace_live_tasks() {
         false
     );
     assert_eq!(list(&root), before);
-}
-
-#[test]
-#[ignore = "MCB_ANDROID_021_FIXTURE is a trusted two-argument runner linked to Android tag android-v0.2.1"]
-fn mobile_021_upgrades_a_copy_and_keeps_decisions() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("workspace");
-    let start = old(&root, json!({"op":"list"}));
-    let pending = json!({"op":"add","title":"从旧应用带出","cursor":start["cursor"],"request_id":Id::new_v4()});
-    let written = old(&root, pending.clone());
-    assert_eq!(send(&root, json!({"op":"list"}))["code"], "upgrade");
-    let preview = ok(&root, json!({"op":"upgrade"}));
-    assert_eq!(preview["count"], 1);
-    assert_eq!(old(&root, json!({"op":"list"})), written);
-    ok(&root, confirm(&preview));
-    let after = list(&root);
-    assert_eq!(after["items"], written["items"]);
-    assert_ne!(after["cursor"], written["cursor"]);
-    let received = ok(&root, json!({"op":"pending","change":pending.to_string()}));
-    assert_eq!(received["receipt"], true);
-    let missing =
-        json!({"op":"add","title":"无回执","cursor":written["cursor"],"request_id":Id::new_v4()});
-    assert_eq!(
-        ok(&root, json!({"op":"pending","change":missing.to_string()}))["receipt"],
-        false
-    );
-    assert_eq!(list(&root), after);
-    assert_eq!(old(&root, json!({"op":"list"})), written);
-    let next = add(&root, "已升级");
-    assert_eq!(next["items"].as_array().unwrap().len(), 2);
-    eprintln!(
-        "PASS android-v0.2.1 legacy => reviewed copy, stable id, pending/no receipt, old root unchanged, new write"
-    );
-}
-
-#[test]
-#[ignore = "MCB_ANDROID_021_FIXTURE is a trusted two-argument runner linked to Android tag android-v0.2.1"]
-fn changed_legacy_workspace_requires_a_new_preview() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("workspace");
-    let current = old(&root, json!({"op":"list"}));
-    let original = ok(&root, json!({"op":"upgrade"}));
-    let saved = old(
-        &root,
-        json!({"op":"add","cursor":current["cursor"],"title":"预览之后","request_id":Id::new_v4()}),
-    );
-    assert_eq!(send(&root, confirm(&original))["ok"], false);
-    assert_eq!(send(&root, json!({"op":"resume"}))["ok"], false);
-    assert_eq!(send(&root, json!({"op":"list"}))["code"], "upgrade");
-    let latest = ok(&root, json!({"op":"upgrade"}));
-    assert_ne!(latest["token"], original["token"]);
-    assert_eq!(latest["count"], 1);
-    ok(&root, confirm(&latest));
-    assert_eq!(list(&root)["items"], saved["items"]);
-    assert_eq!(old(&root, json!({"op":"list"})), saved);
-}
-
-fn old(root: &Path, data: Value) -> Value {
-    let result = Command::new(std::env::var_os("MCB_ANDROID_021_FIXTURE").unwrap())
-        .arg(root)
-        .arg(data.to_string())
-        .output()
-        .unwrap();
-    assert!(result.status.success());
-    let v: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(v["ok"], true);
-    v
 }

@@ -385,6 +385,10 @@ pub(crate) fn exercise(root: &Path, bin: &Path, out: &Path, sandbox: bool) -> Re
         hashes == fingerprints(&installed)?,
         "packaged executable mismatch"
     );
+    crate::recovery::check(&installed)?;
+    if sandbox {
+        crate::recovery::install::check(&staging.path().join("usr"))?;
+    }
     crate::journeys::daily(&installed)?;
     crate::journeys::replay::current(root, &installed)?;
     crate::journeys::shell::run(&installed)?;

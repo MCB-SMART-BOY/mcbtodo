@@ -3,7 +3,6 @@ name = "mcbtodo-xtask"
 repository.workspace = true
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 publish = false
 license.workspace = true
 description = "Repository development tasks for the mcbtodo workspace."

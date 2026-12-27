@@ -5,6 +5,8 @@ mod engineering;
 mod package;
 #[cfg(any(target_os = "macos", windows))]
 mod portable_dist;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod recovery;
 mod release;
 #[cfg(target_os = "linux")]
 mod runner;
@@ -31,8 +33,6 @@ mod native_query;
 mod smoke;
 #[cfg(target_os = "linux")]
 mod systemd_smoke;
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-mod upgrade;
 #[cfg(target_os = "linux")]
 mod workspace_bench;
 
@@ -74,7 +74,7 @@ enum Task {
         #[arg(long)]
         bubblewrap_only: bool,
     },
-    /// Exercise a signed Android upgrade on a new, dedicated GitHub-hosted AVD.
+    /// Exercise a signed GPUI APK on a new, dedicated GitHub-hosted AVD.
     #[cfg(target_os = "linux")]
     AndroidDevice(android_device::Args),
     /// Verify the SDK sample, Android workspaces and isolated test keyboard on Linux.
@@ -110,22 +110,6 @@ enum Task {
     /// Combine two verified releases into one versioned, portable tar archive.
     #[cfg(target_os = "linux")]
     SuiteDist(linux_dist::Suite),
-    /// Rehearse a clean install, upgrade and rollback in temporary homes.
-    #[cfg(target_os = "linux")]
-    UpgradeRehearsal {
-        #[arg(long)]
-        old_bin_dir: PathBuf,
-        #[arg(long)]
-        old_unit: PathBuf,
-        #[arg(long)]
-        archive: PathBuf,
-    },
-    /// Exercise one SQLite writer and a new reader in separate disposable homes.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    UpgradeHistory(upgrade::history::Options),
-    /// Rehearse Markdown journal upgrades, historical restores and optional daily operations.
-    #[cfg(target_os = "linux")]
-    MarkdownHistory(upgrade::markdown_history::Options),
     /// Build, extract and exercise the native offline client distribution.
     #[cfg(any(target_os = "macos", windows))]
     PortableDist(Distribution),
@@ -170,15 +154,12 @@ enum Task {
         #[arg(long, global = true)]
         sandbox: bool,
     },
-    /// Replay the historical workflow and Vault fixture in temporary homes.
+    /// Check workflow history across a restart and backup restore.
     #[cfg(target_os = "linux")]
     SmokeWorkflowHistory {
         /// Directory of the binaries being checked.
         #[arg(long)]
         bin_dir: Option<PathBuf>,
-        /// Optionally create the waiting run with the baseline binaries first.
-        #[arg(long)]
-        baseline_bin_dir: Option<PathBuf>,
     },
     /// Run versioned Actions through CLI, Daemon, and a disposable Vault.
     #[cfg(target_os = "linux")]
@@ -207,9 +188,6 @@ enum Task {
         /// Directory of the binaries being checked.
         #[arg(long)]
         bin_dir: Option<PathBuf>,
-        /// Optional directory of older binaries used to create the pending queue.
-        #[arg(long)]
-        baseline_bin_dir: Option<PathBuf>,
     },
     /// Compare frozen WorkItem queries across CLI, MCP and local/daemon PTYs.
     #[cfg(target_os = "linux")]
@@ -362,16 +340,6 @@ fn main() -> Result<()> {
             candidate,
         } => journeys::replay::compare(root, &baseline, candidate.as_deref()),
         #[cfg(target_os = "linux")]
-        Task::UpgradeRehearsal {
-            old_bin_dir,
-            old_unit,
-            archive,
-        } => upgrade::run(&old_bin_dir, &old_unit, &archive),
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        Task::UpgradeHistory(options) => options.run(root),
-        #[cfg(target_os = "linux")]
-        Task::MarkdownHistory(options) => options.run(root),
-        #[cfg(target_os = "linux")]
         Task::Bench { case } => bench::measure(root, case),
         #[cfg(target_os = "linux")]
         Task::ReleaseCheck { out_dir, sandbox } => {
@@ -434,14 +402,9 @@ fn main() -> Result<()> {
         #[cfg(not(target_os = "linux"))]
         Task::Smoke { .. } => anyhow::bail!("workspace smoke requires Linux"),
         #[cfg(target_os = "linux")]
-        Task::SmokeWorkflowHistory {
-            bin_dir,
-            baseline_bin_dir,
-        } => smoke::workflow_history(
-            root,
-            &bins(bin_dir, false)?,
-            baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
-        ),
+        Task::SmokeWorkflowHistory { bin_dir } => {
+            smoke::workflow_history(root, &bins(bin_dir, false)?)
+        }
         #[cfg(target_os = "linux")]
         Task::SmokeActionRegistry { bin_dir } => {
             smoke::action_registry(root, &bins(bin_dir, false)?)
@@ -455,14 +418,7 @@ fn main() -> Result<()> {
             smoke::effect_receipts(root, &engineering::effect_programs(root, bin_dir)?)
         }
         #[cfg(target_os = "linux")]
-        Task::SmokeVaultJourney {
-            bin_dir,
-            baseline_bin_dir,
-        } => smoke::vault_journey(
-            root,
-            &bins(bin_dir, false)?,
-            baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
-        ),
+        Task::SmokeVaultJourney { bin_dir } => smoke::vault_journey(root, &bins(bin_dir, false)?),
         #[cfg(target_os = "linux")]
         Task::SmokeWorkQuery { bin_dir } => smoke::work_query(root, &bins(bin_dir, false)?),
         #[cfg(target_os = "linux")]

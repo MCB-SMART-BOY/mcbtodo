@@ -43,6 +43,5 @@ remains `outcome_unknown` after restart and restore.
 
 The Action runs in the Daemon. The ordinary `smoke --sandbox` suite
 exercises the packaged-process path with the real Worker, including
-interrupted script behavior. The [historical v1 fixture](../workflow-history/README.md)
-provides the compatibility comparison using `smoke-workflow-history
---baseline-bin-dir`.
+interrupted script behavior. Run `cargo xtask smoke-workflow-history` to
+check the same build across a restart with the [workflow fixture](../workflow-history/README.md).

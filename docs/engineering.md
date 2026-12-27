@@ -1,6 +1,6 @@
 # 如何验证一次修改
 
-根目录的 [rust-toolchain.toml](../rust-toolchain.toml) 选择 stable 通道和格式、静态检查组件。Cargo 清单的 `rust-version` 声明公开包的兼容下限。保留每个工作区各自的 `Cargo.lock`。两个仓库共用命令习惯，各自维护实现。Meros 检查关系身份、推导和通用执行，mcbtodo 检查工作意图、持久化、外部编辑与各客户端看到的事实。这里的版本指当前检出，历史结论及原始材料可从[场景索引](../evidence/README.md)追溯。
+根目录的 [rust-toolchain.toml](../rust-toolchain.toml) 选择 stable 通道和格式、静态检查组件。工作区统一跟随最新 stable。保留每个工作区各自的 `Cargo.lock`。两个仓库共用命令习惯，各自维护实现。Meros 检查关系身份、推导和通用执行，mcbtodo 检查工作意图、持久化、外部编辑与各客户端看到的事实。这里的版本指当前检出，历史结论及原始材料可从[场景索引](../evidence/README.md)追溯。
 
 在 Linux 上可将 `CARGO_TARGET_DIR` 和 `CARGO_BUILD_BUILD_DIR` 指向独立目录。用 `cargo xtask ci` 验证时，测试按 Cargo 返回的路径分别使用完整构建与最小特性构建的核心。若本机已装有 `/usr/lib/systemd/user/mcbtodo-daemon.service`，首次启动、选库和重连的 TUI 演练会用 Bubblewrap 隔离预装服务。演练只写临时主目录，工作流 Worker 仍按宿主环境验证运行依赖。
 
@@ -8,7 +8,7 @@
 
 只评审[目标格式](vault-standard.md)时按[工作流](../.agents/workflows/vault-design.md)核对反例与可观测结果。文档和智能体调整先验证实际路由、引用、所述命令与实施状态。运行 `cargo xtask agent validate` 检查注册表，`cargo xtask agent prepare --harness generic --workflow vault-design` 检查生成的评审上下文。
 
-实施时每次只保留一条当前写入路径。对照输入、独立结果和故障恢复先于性能取舍。破坏性变更说明被移除的职责、现存数据的处置、拒绝条件和一次性转换退出点。记录可以证明的边界，不能把历史编号、协议标记或临时输入识别写成长期支持矩阵。
+实施时每次只保留一条当前写入路径。对照输入、独立结果和故障恢复先于性能取舍。1.0 前允许破坏性变更，说明被移除的职责、现存数据的处置和拒绝条件。记录可以证明的边界，不能把历史编号、协议标记或临时输入识别写成长期支持矩阵。
 
 ## 从故障选入口
 
@@ -22,7 +22,7 @@ cargo xtask bench --list
 | 问题 | 命令 | 成功条件 |
 | --- | --- | --- |
 | 修改是否破坏边界 | `cargo xtask quick` | 格式、[依赖边界](../xtask/tests/dependency_boundary.rs)、工程驱动、助手路由、编辑、映射与小图回归通过 |
-| 独立客户端如何检查 | Linux 上运行 `cargo xtask check-clients` | SDK 示例、Android 原生桥接、GPUI 宿主和合成测试键盘各按独立清单与锁文件检查。只有测试键盘启用平台回调生成器的 `ime-fixture` 特性。真服务联调用 `cargo xtask smoke sdk`。签名覆盖、离线写入、前后台、旋转和冷启动见[Android 独立设备验收](android-device.md) |
+| 独立客户端如何检查 | Linux 上运行 `cargo xtask check-clients` | SDK 示例、Android 原生桥接、GPUI 宿主和合成测试键盘各按独立清单与锁文件检查。只有测试键盘启用平台回调生成器的 `ime-fixture` 特性。真服务联调用 `cargo xtask smoke sdk`。签名校验、离线写入、前后台、旋转和冷启动见[Android 独立设备验收](android-device.md) |
 | 是否可以评审 | `cargo xtask verify` | 工作区全目标 Clippy、测试及固定 Markdown 输入通过。Linux 另跑单根跨日和重启演练 |
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP |
 | 开发树的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
@@ -41,27 +41,22 @@ macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设�
 
 `cargo xtask quick` 检查 Git 跟踪的文件和未被忽略的新增文件，拒绝 Java 源码、Gradle 构建文件和预制 DEX。清单与 XML 资源继续使用 Android 平台格式。打包时由 Rust 生成最小平台回调，官方 SDK 工具仍可使用其所需的 JDK。
 
-在有完整历史标签的检出中，从 [Android 原生工作区](../apps/android/README.md) 的 `apps/android/native` 运行以下两项演练。第一条的输出目录必须尚不存在。第二条需要 Bubblewrap。
+在 [Android 原生工作区](../apps/android/README.md) 的 `apps/android/native` 下运行 `cargo xtask verify`。有 Bubblewrap 时再运行 `cargo xtask low-space`，在独立的 8 MiB 文件系统检查写入失败和重试。
 
-```sh
-cargo xtask history --samples /path/to/new-synthetic-samples
-cargo xtask low-space
-```
-
-历史演练按原始提交逐个构建 0.1.0、0.2.0 和 0.2.1 的锁定桥接程序，每版生成已提交但丢失回复和未提交两份样本。低空间演练在隔离的 8 MiB 文件系统复核失败后的重试。设备侧另按[正式覆盖升级](android-device.md)和[预览版迁出](android-preview-device.md)两条路径检查签名、实际界面与冷启动。测试键盘只在专用模拟器的输入验收中启用。
+[设备验收](android-device.md)从空白模拟器和当前签名 GPUI 安装包开始，检查离线写入、窗口恢复、中文输入和同版备份回读。测试键盘只在专用模拟器中启用。
 
 ## 重构期间必须保住的行为
 
-在 Linux 上用[固定输入回放](../xtask/src/journeys/replay.rs)检查一次核心升级。只传可信的本机程序。相对路径从仓库根解析，旧程序应保存在本次 Cargo 构建的输出路径以外。
+Linux 上的 `ci` 与 `release-check` 自动对当前构建和解包程序检查固定输入。要对照重构前后的行为，可另行运行[回放](../xtask/src/journeys/replay.rs)。只传可信的本机程序。相对路径从仓库根解析，基准程序保存在本次 Cargo 构建的输出路径以外。
 
 ```sh
-cargo xtask replay --baseline /path/to/old/mcbtodo
-cargo xtask replay --baseline /path/to/old/mcbtodo --candidate /path/to/new/mcbtodo
+cargo xtask replay --baseline /path/to/baseline/mcbtodo
+cargo xtask replay --baseline /path/to/baseline/mcbtodo --candidate /path/to/candidate/mcbtodo
 ```
 
 默认用 `--locked` 构建本次检出。指定候选程序时跳过核心构建，核对其版本与工作区一致。命令打印两个程序的 SHA-256，拒绝相同文件内容。两次演练分别在私有临时 HOME 里初始化，从 [Markdown 夹具](../tests/fixtures/vault/) 复制数据。先检查 `next`、`why` 与 `show`，再用过期修订完成任务，要求退出码 4、标准输出为空、诊断与阻塞关系正确。随后正常完成，检查下游解锁及服务重启后的状态。
 
-投影使用[单独的夹具](../tests/fixtures/projection-vault/)和固定时刻 `2026-11-20T00:00:00Z`。两次导出的记录都必须逐字节匹配[完整样例](contracts/vectors/valid/complete-snapshot/)。当前清单必须完全一致。旧版只允许导出器版本和按[投影契约](contracts/mcbtodo-projection-v1.md)重算的快照 ID 变化。Linux 的 `ci` 与 `release-check` 自动对当前构建、解包程序分别执行这组检查，无需旧版。跨版本回放只比较相同输入，实际旧库切换与回退另用[升级演练](release-0.7.md#复验入口)。
+投影使用[单独的夹具](../tests/fixtures/projection-vault/)和固定时刻 `2026-11-20T00:00:00Z`。两次导出的记录都必须逐字节匹配[完整样例](contracts/vectors/valid/complete-snapshot/)。当前清单必须完全一致。基准构建只允许导出器版本和按[投影契约](contracts/mcbtodo-projection-v1.md)重算的快照 ID 变化。
 
 1. [日常闭环](../xtask/src/journeys/daily.rs)用空工作区创建 A → B → C，提案只预览，采纳后安排 A 并给 B 设截止日期。提交 B、A、B，回执按首次输入顺序列出 B、A，历史事件按依赖顺序写入 A、B，只有 C 解锁。通过真实 Bash 管道重复完成，再重启、备份校验、恢复到另一个 HOME。事件、修订、计划、排期与就绪集合必须一致，自动化保持暂停。
 2. [小图对照](../crates/application/tests/completion.rs)核对汇合、分叉和批外未满足的前置。独立预期、冷加载、分页事件、投影版本分别检查。用[固定输入](../crates/application/tests/workspace_contracts.rs)区分项目过滤、路径冲突、周期规则与无效依赖。

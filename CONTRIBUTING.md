@@ -10,7 +10,7 @@
 
 ## 在本地运行
 
-使用最新 stable Rust、Cargo 与 C 编译工具链。[工具链配置](rust-toolchain.toml)跟随 stable 通道。已用 rustup 的开发者可运行 `rustup update stable` 更新工具链。公开包清单的 `rust-version = "1.100"` 是兼容下限，日常构建和 CI 都使用 stable。工程工具、测试替身和基准使用 Rust，通过 `cargo xtask` 统一调用。构建使用 crates.io 发布的 [Meros](https://github.com/MCB-SMART-BOY/meros)，按 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock) 核对 facade、DAG 和特性。从仓库根目录运行单根 SQLite 工作区的进程测试。
+使用最新 stable Rust、Cargo 与 C 编译工具链。[工具链配置](rust-toolchain.toml)跟随 stable 通道。已用 rustup 的开发者可运行 `rustup update stable` 更新工具链。工程工具、测试替身和基准使用 Rust，通过 `cargo xtask` 统一调用。构建使用 crates.io 发布的 [Meros](https://github.com/MCB-SMART-BOY/meros)，按 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock) 核对 facade、DAG 和特性。从仓库根目录运行单根 SQLite 工作区的进程测试。
 
 ```sh
 cargo test --locked -p mcbtodo --test workspace_root
@@ -37,7 +37,7 @@ cargo build --locked -p mcbtodo --bin mcbtodo
 
 ## 怎样修改契约
 
-跟随最新 stable，允许破坏性变更。一次改完调用方、样例、测试和文档，删除被替代的入口。持久化数据只维护一套当前格式。旧数据需要保留时，写明源清单、一次性转换、拒绝条件、独立重读和切换中断的处理。切换前保留原件，切换后要处理新增提交，禁止直接用旧副本覆盖。未知格式明确报错。可重建缓存可直接作废。
+1.0 前只维护当前版本的 API、IPC 和持久化格式，允许破坏性变更。改动时同步更新调用方、样例、测试和文档，删除被替代的入口。日常检查和发行验收都用当前构建。确有数据搬迁需求时，在副本上做一次性转换并独立核验。切换前保留原件，切换后要处理新增提交，禁止直接用旧副本覆盖。未知格式明确报错。可重建缓存可直接作废。
 
 涉及 Vault 时，先区分[已批准的格式与 Scope 语义](docs/vault-standard.md)、[工程架构](docs/vault-architecture.md)、[单根操作](docs/workspace-root.md)和[旧 Markdown 演练](docs/vault-markdown.md)。标准变更写明影响到的决定，工程架构写明替换与退出条件。实现提交需要可复现的运行证据。设计阶段保留待验收项，勿在使用指南中提前承诺。
 
@@ -54,10 +54,10 @@ cargo xtask smoke daily
 | 改动 | 追加检查 |
 | --- | --- |
 | 工作流、Worker、审批与恢复 | `cargo xtask smoke --sandbox`，在 Linux 环境准备 Bubblewrap 和 Nushell |
-| 核心升级与重构 | Linux 上用 `cargo xtask replay --baseline /path/to/old/mcbtodo` 对照可信旧版。用 `--candidate FILE` 复验已有候选程序。两次运行各用独立临时 HOME 和样例副本 |
+| 需要比较重构前后的行为 | 在 Linux 上按需运行 `cargo xtask replay --baseline /path/to/baseline/mcbtodo`，用相同输入对照两个构建 |
 | Cargo 包 | 在干净检出中用 `cargo xtask crate-check` 解包编译、核对来源与许可。发布准备加 `--publish-dry-run` 预演，不上传 |
 | systemd、计时或服务恢复 | [`cargo xtask smoke-systemd`](deploy/systemd/README.md)，需要可访问的用户管理器 |
-| 交付归档 | 开发时用 `cargo xtask release-check --sandbox` 验证核心。正式核心标签上运行 `cargo xtask linux-dist --out-dir target/dist` 生成核心和 SDK。核心系统包和组合归档见[双标签打包](distro/README.md#linux-组合包)。用 `cargo xtask upgrade-rehearsal` 复验，见[切换指南](docs/release-0.7.md)与[发布工作流](.agents/workflows/release.md)，核实目标架构及归档中的命令 |
+| 交付归档 | 开发时用 `cargo xtask release-check --sandbox` 验证核心。正式核心标签上运行 `cargo xtask linux-dist --out-dir target/dist` 生成核心和 SDK。核心系统包和组合归档见[双标签打包](distro/README.md#linux-组合包)。按[发布工作流](.agents/workflows/release.md)复验安装、服务重启和当前版备份恢复 |
 | 文档和示例 | [文档维护流程](.agents/workflows/documentation.md)，检查页面、标题链接和实际命令 |
 | Vault 设计、写入与换机 | [语义评审](.agents/workflows/vault-design.md)、[事务与恢复](.agents/workflows/storage.md)、[跨库操作](.agents/workflows/sync.md) |
 | 开发助手与路由 | `cargo xtask agent validate` 和 `cargo test --locked -p mcbtodo-xtask --test agents`，检查实际加载范围 |

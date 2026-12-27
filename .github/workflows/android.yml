@@ -3,7 +3,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "apps/android/**"
+      - "apps/android/native/**"
+      - "!apps/android/native/preview/**"
       - "apps/android-owner/**"
       - ".cargo/config.toml"
       - "rust-toolchain.toml"
@@ -18,138 +19,33 @@ on:
       - "crates/platform/**"
       - "crates/workflow/**"
       - "Cargo.toml"
-      - "LICENSE"
-      - "docs/third-party-notices.md"
+
 permissions:
   contents: read
-env:
-  RUSTUP_TOOLCHAIN: stable
+
 jobs:
-  migration:
-    name: Verify released bridges and storage exhaustion
+  native:
+    name: Verify Android callbacks, GPUI backups and storage recovery
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      RUSTUP_TOOLCHAIN: stable
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: false
           persist-credentials: false
       - name: Prepare stable Rust and the isolated storage test
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
           cargo xtask setup-runner --bubblewrap-only
-          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/android-history" >> "$GITHUB_ENV"
-      - name: Check all three release tags and pending decisions
+      - name: Check the current platform bridge and workspace backups
         working-directory: apps/android/native
-        run: cargo xtask history --samples "$RUNNER_TEMP/synthetic-samples"
+        run: cargo xtask verify
       - name: Retry after ENOSPC on a private 8 MiB filesystem
         working-directory: apps/android/native
         run: cargo xtask low-space
-  offline:
-    name: Build both Android ABIs and verify the preview export launcher
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: apps/android
-    env:
-      ANDROID_SERIAL: emulator-5554
-      IMAGE: system-images;android-35;google_apis;x86_64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Prepare Android SDK, NDK and stable Rust
-        run: |
-          df -h .
-          # SDK provisioning and external APK signing use the runner JDK.
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target aarch64-linux-android,x86_64-linux-android
-          tools=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
-          test -x "$tools"
-          export PATH="$(dirname "$tools"):$ANDROID_HOME/platform-tools:$PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.16248370" "emulator" "$IMAGE" > "$RUNNER_TEMP/sdk.log" || { tail -c 1500 "$RUNNER_TEMP/sdk.log"; exit 1; }
-          sudo chown "$USER" /dev/kvm
-          # Different command-line tools use different user configuration roots.
-          # Use the same isolated registry and an explicit data path for both.
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
-          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          mkdir -p "$ANDROID_AVD_HOME"
-          avd="$ANDROID_AVD_HOME/mcbtest.avd"
-          echo no | avdmanager create avd --force --name mcbtest --package "$IMAGE" --device pixel_6 --path "$avd"
-          test -s "$avd/config.ini"
-          if ! test -s "$ANDROID_AVD_HOME/mcbtest.ini"; then
-            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/mcbtest.ini"
-          fi
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mcbtest
-      - name: Check workspace decisions, receipt recovery and host-only features
-        working-directory: apps/android/native
-        run: cargo xtask verify
-      - name: Build preview APK and check callback DEX and both 16 KiB ABIs
-        working-directory: apps/android/native
-        run: |
-          cargo xtask apk "$ANDROID_HOME" ../app/build/outputs/apk/preview
-          cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/preview/app-preview-unsigned.apk
-      - name: Exercise a clean virtual phone
-        timeout-minutes: 10
-        run: |
-          adb start-server
-          emulator="$ANDROID_HOME/emulator/emulator"
-          "$emulator" -accel-check
-          "$emulator" -avd mcbtest -port 5554 -no-snapshot -no-window -no-audio -no-boot-anim \
-            -gpu swiftshader -no-metrics -accel on -camera-back none -camera-front none \
-            > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          pid=$!
-          stop_phone() {
-            timeout -k 3 12 adb logcat -d -t 600 > "$RUNNER_TEMP/logcat.log" || true
-            timeout -k 3 10 adb emu kill || true
-            kill "$pid" 2>/dev/null || true
-          }
-          trap stop_phone EXIT
-          deadline=$((SECONDS + 300))
-          until timeout -k 2 6 adb shell getprop sys.boot_completed | grep -q "^1"; do
-            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > deadline )); then
-              tail -100 "$RUNNER_TEMP/emulator.log"
-              exit 1
-            fi
-            sleep 3
-          done
-          adb shell input keyevent 82
-          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
-            adb shell settings put global "$setting" 0
-          done
-          # Sign a disposable copy. Never install a release certificate on CI.
-          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          key="$RUNNER_TEMP/smoke.p12"
-          keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass android -keypass android \
-            -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Ephemeral preview"
-          "$signer" sign --ks "$key" --ks-key-alias smoke --ks-pass pass:android \
-            --out "$RUNNER_TEMP/preview.apk" app/build/outputs/apk/preview/app-preview-unsigned.apk
-          rm "$key"
-          "$signer" verify "$RUNNER_TEMP/preview.apk"
-          adb install "$RUNNER_TEMP/preview.apk"
-          cd native
-          timeout -k 3 120 cargo xtask emulator "$RUNNER_TEMP"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: android-emulator-evidence
-          path: |
-            ${{ runner.temp }}/emulator.log
-            ${{ runner.temp }}/logcat.log
-            ${{ runner.temp }}/workspace*.png
-            ${{ runner.temp }}/workspace*.xml
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-preview-export-unsigned
-          path: |
-            apps/android/app/build/outputs/apk/preview/app-preview-unsigned.apk
-            apps/android/app/build/outputs/apk/preview/output-metadata.json
-            apps/android/app/build/outputs/apk/preview/unsigned.sha256
-          if-no-files-found: error

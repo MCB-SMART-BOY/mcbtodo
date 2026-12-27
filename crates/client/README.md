@@ -273,7 +273,6 @@ and material together must fit within 64 KiB.
 ## Development
 
 Use the latest stable Rust channel and the repository's Cargo workspace.
-The inherited `rust-version` declares the workspace compatibility floor.
 Run `cargo test --locked -p mcbtodo-client --all-features` from the repository
 root. On Linux, `cargo xtask smoke sdk` runs the standalone
 `examples/sdk-daily` consumer against an isolated service with only the default

@@ -10,7 +10,7 @@ use std::{
 
 const CLIENT: &str = "mcbtodo";
 
-pub(crate) fn tar() -> Result<Command> {
+fn tar() -> Result<Command> {
     // A runner may have Git's GNU tar first in PATH. We need the system
     // libarchive tar on Windows for ZIP and native drive-letter support.
     #[cfg(windows)]
@@ -51,15 +51,14 @@ fn guide() -> String {
 请保留原核心和原工作区。使用兼容桌面版时，先核对桌面和核心的 `--build-info` 中 `workspace_ipc` 均为 {}，`workspace_contract` 均为 `{}`，再确认工作区磁盘格式兼容。
 核对后可将核心程序放在同架构的桌面程序或 .app 旁边。桌面按需启动私有子进程，同一进程中的窗口共用一个工作区写锁。常驻后台服务、原生 Agent 适配器仍限 Linux。Markdown 备份和私有提案仅适用于 Unix。
 
-### 旧 SQLite 工作区与备份
+### 当前 SQLite 工作区的备份与恢复
 
-退出桌面并停止全部写入后，保留原目录、日志和设备设置。以下示例使用相互独立的路径，请先换成实际位置。每次安装都使用不存在的新目录。Windows 工作区和副本须放在本地 NTFS 卷。
+退出桌面并停止全部写入。将示例中的 workspace 换成当前工作区路径，备份和恢复分别使用不存在的新目录。Windows 工作区和副本须放在本地 NTFS 卷。
 
-* 从旧库转换用 `{cli} upgrade old-workspace new-workspace`。
-* 生成未加密的私有备份用 `{cli} --vault new-workspace backup snapshot`。
-* 试恢复验证用 `{cli} backup --verify snapshot`，确认无误后可用 `{cli} restore snapshot restored-workspace` 恢复到新位置。
+* 用 `{cli} --vault workspace backup snapshot` 生成未加密的私有备份。
+* 用 `{cli} backup --verify snapshot` 试恢复，确认无误后用 `{cli} restore snapshot restored-workspace` 恢复到新位置。
 
-转换和恢复均保留根身份、开始新世代。核对历史和管理权限后再选择一个新目录接管，重新签发会话和普通授权。已有新增写入时切勿用旧库覆盖。Windows 上的 Markdown 工作区请另行保留。
+恢复保留根身份并开始新世代。核对历史和管理权限后再选择一个目录接管，重新签发会话和普通授权。遇到不支持的格式时保留原件，停止写入。Windows 上的 Markdown 工作区请另行保留。
 "#,
         env!("CARGO_PKG_VERSION"),
         mcbtodo_client::WORKSPACE_IPC,
@@ -205,8 +204,7 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
         }
     }
     exercise(&extracted)?;
-    crate::upgrade::previous::if_requested(root, &extracted)?;
-    crate::engineering::desktop_host(root, &extracted)?;
+    crate::engineering::paired_core(root, &extracted)?;
     let sum = digest(&archive)?;
     let check = format!("{name}.sha256");
     fs::write(stage.join(&check), format!("{sum}  {name}\n"))?;

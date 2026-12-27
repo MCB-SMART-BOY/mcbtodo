@@ -112,21 +112,6 @@ jobs:
           cd "$RUNNER_TEMP/dist"
           sha256sum -c ./*.sha256
           test "$(jq -r .commit "provenance-linux-$ARCH.json")" = "$GITHUB_SHA"
-      - name: Upgrade from the pinned split release and verify rollback
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          case "$ARCH" in
-            aarch64) expected=ce78b017c6d290d76b0034eb9220ecb907d33817d327e12d31358cd5961fbdf9 ;;
-            x86_64)  expected=36a078275dca3298d0216087186a33ef69a5bb97ac58a688adaa6753f22c2506 ;;
-          esac
-          archive="mcbtodo-desktop-linux-$ARCH.tar.gz"
-          curl -fsSL --retry 3 "https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.6.0/$archive" -o "$RUNNER_TEMP/$archive"
-          echo "$expected  $RUNNER_TEMP/$archive" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-          old="$RUNNER_TEMP/mcbtodo-desktop-linux-$ARCH/usr"
-          cargo xtask upgrade-rehearsal --old-bin-dir "$old/bin" \
-            --old-unit "$old/lib/systemd/user/mcbtodo-daemon.service" \
-            --archive "$RUNNER_TEMP/dist/mcbtodo-linux-$ARCH.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
@@ -153,7 +138,6 @@ jobs:
             target: x86_64-apple-darwin
     env:
       RUSTUP_TOOLCHAIN: stable-${{ matrix.target }}
-      MCBTODO_PREVIOUS_CORE: v0.10.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

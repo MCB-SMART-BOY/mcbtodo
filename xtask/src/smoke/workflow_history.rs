@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use super::{MAPPING_UNIT, Smoke, copy_fixture, path_arg};
 
-pub(crate) fn run(root: &Path, bin_dir: &Path, baseline_bin_dir: Option<&Path>) -> Result<()> {
+pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
     let source = root.join("tests/fixtures/workflow-history");
     let golden: Value = serde_json::from_slice(&fs::read(source.join("observed.json"))?)?;
     let revision = golden["waiting"]["revision"]
@@ -80,27 +80,16 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, baseline_bin_dir: Option<&Path>) 
     fs::remove_file(graph)?;
     smoke.cli(&bind)?;
 
-    // The optional old binary writes a real durable prefix that the current
-    // Daemon must resume, without copying databases into the repository.
-    let before_restart = Smoke {
-        bin_dir: baseline_bin_dir.unwrap_or(bin_dir),
-        home: smoke.home.clone(),
-    };
     let enqueue = ["workflow", "run", revision, "--run-id", run_id];
-    // Only explicit historical inputs may use the pre-unification service.
-    let first = if baseline_bin_dir.is_some_and(|dir| dir.join("mcbtodo-daemon").is_file()) {
-        before_restart.start_daemon_command(&mut before_restart.command("mcbtodo-daemon"))?
-    } else {
-        before_restart.start_daemon()?
-    };
-    before_restart.cli(&enqueue)?;
-    let waiting = before_restart.await_run(run_id, "waiting")?;
+    let first = smoke.start_daemon()?;
+    smoke.cli(&enqueue)?;
+    let waiting = smoke.await_run(run_id, "waiting")?;
     ensure!(
         waiting == golden["waiting"],
         "waiting state changed: {waiting}"
     );
     ensure!(
-        before_restart.json(&["workflow", "trace", run_id, "0"])? == golden["steps"][0],
+        smoke.json(&["workflow", "trace", run_id, "0"])? == golden["steps"][0],
         "the committed prefix changed before restart"
     );
     drop(first);

@@ -161,6 +161,7 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
         run(Command::new(bin.join("mcbtodo"))
             .current_dir(root)
             .args(EXAMPLE))?;
+        paired_core(root, &bin)?;
         crate::journeys::resident(&bin)?;
         crate::journeys::sdk(root, &bin)?;
         if matches!(profile, Profile::Ci) {
@@ -391,25 +392,39 @@ fn validate_example(root: &Path) -> Result<()> {
         .args(EXAMPLE))
 }
 
-// Keep native client checks identical between CI and a developer checkout. The
-// supported command surface is smaller on Windows than on macOS.
-#[cfg(any(windows, target_os = "macos"))]
-pub(crate) fn desktop_host(root: &Path, dir: &Path) -> Result<()> {
-    run(cargo(root)
-        .args([
-            "test",
-            "--locked",
-            "-p",
-            "mcbtodo-client",
-            "--all-features",
-            "--test",
-            "desktop_host",
-            "--",
-            "--ignored",
-        ])
-        .env("MCB_RUNTIME_DIR", dir.canonicalize()?)
-        .env_remove("MCB_VAULT")
-        .env_remove("MCB_SESSION"))
+// Check the paired SDK with this exact core in CI and in portable archives.
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+pub(crate) fn paired_core(root: &Path, dir: &Path) -> Result<()> {
+    crate::recovery::check(dir)?;
+    let bin = dir.canonicalize()?;
+    let test = || {
+        let mut cmd = cargo(root);
+        cmd.args(["test", "--locked", "-p", "mcbtodo-client", "--all-features"])
+            .env("MCB_RUNTIME_DIR", &bin)
+            .env_remove("MCB_VAULT")
+            .env_remove("MCB_SESSION");
+        cmd
+    };
+    // These attached-owner tests probe the login service on Linux. Its
+    // isolated workspace and SDK journeys run separately on that platform.
+    #[cfg(any(windows, target_os = "macos"))]
+    run(test().args(["--test", "desktop_host", "--", "--ignored"]))?;
+    // An obsolete --exact filter exits successfully with zero tests.
+    let name = "desk::workspace::migration::tests::restore_rejects_changes_after_review_and_keeps_the_original";
+    let result = test()
+        .args(["--lib", "--", "--ignored", "--exact", name])
+        .stderr(std::process::Stdio::inherit())
+        .output()?;
+    let report = String::from_utf8(result.stdout)?;
+    print!("{report}");
+    ensure!(
+        result.status.success()
+            && report
+                .lines()
+                .any(|l| l.starts_with("test result: ok. 1 passed;")),
+        "expected {name} to run and pass"
+    );
+    Ok(())
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -449,8 +464,7 @@ fn portable_clients(root: &Path) -> Result<()> {
     let mut build = cargo(root);
     build.args(["build", "-p", "mcbtodo"]);
     let bin = artifacts(build, &["mcbtodo"], |_| Ok(()))?;
-    desktop_host(root, &bin)?;
-    crate::upgrade::previous::if_requested(root, &bin)?;
+    paired_core(root, &bin)?;
     test(
         "mcbtodo-tui",
         &[

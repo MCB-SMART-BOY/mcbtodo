@@ -19,19 +19,10 @@ this repository and its disposable test workspace.
   index 5. The mapping WorkUnit points to the workflow revision and the
   Evidence refers to its run UUID and that index.
 
-Run on Linux with locally built binaries.
+Run the current build on Linux.
 
 ```sh
-cargo build --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
-cargo xtask smoke-workflow-history --bin-dir target/debug
-```
-
-To exercise an upgrade, build the baseline binaries separately and pass
-their directory.
-
-```sh
-cargo xtask smoke-workflow-history --bin-dir target/debug \
-  --baseline-bin-dir /path/to/a429008/target/debug
+cargo xtask smoke-workflow-history
 ```
 
 The runner installs the captured snapshot in a temporary home, verifies
@@ -43,9 +34,6 @@ completion and MCP proposal paths. A second temporary home verifies the
 restored revision, Markdown, full event, pending proposal and run output.
 The existing Linux smoke includes this scenario with the checked binaries.
 
-When capturing another historical case, generate the snapshot and observe
-the outputs with the binary under study in a new temporary home. Preserve
-the original fixture and record the source commit of the new capture.
 This fixture covers the approved branch and its skipped nodes. Coverage
 of other historical graphs and external Worker or Agent outcomes requires
 their own evidence.

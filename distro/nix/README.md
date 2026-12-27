@@ -1,12 +1,12 @@
 # 使用 Nix 安装 mcbtodo 核心
 
-[共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本、Rust 最低要求和 Cargo 锁文件。nixpkgs 提供构建环境、pkg-config 与 SQLite。[rust-overlay](https://github.com/oxalica/rust-overlay) 的固定快照从官方发行清单选择 `rust-bin.stable.latest.minimal`，将同一版 rustc、Cargo 和标准库交给 `makeRustPlatform`。首次求值需要取回带摘要的快照。构建日志会打印并核对编译器和 Cargo 版本。
+[共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本和 Cargo 锁文件。nixpkgs 提供构建环境、pkg-config 与 SQLite。[rust-overlay](https://github.com/oxalica/rust-overlay) 的固定快照从官方发行清单选择 `rust-bin.stable.latest.minimal`，将同一版 rustc、Cargo 和标准库交给 `makeRustPlatform`。首次求值需要取回带摘要的快照。构建日志会打印并核对编译器和 Cargo 版本。
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
 
-## 从 0.11.0 源码构建
+## 从当前源码构建
 
-在 0.11.0 源码根目录运行以下命令。使用同一份源码中的 Nix 配方和 Cargo.lock。构建完成后，核对核心版本和[工作区协议](../../docs/release-0.11.md)。切换前保留原程序和原工作区。
+在项目根目录运行以下命令。使用同一份源码中的 Nix 配方和 Cargo.lock。构建完成后，核对核心版本和[工作区协议](../../docs/release-0.11.md)。切换前保留原程序和原工作区。
 
 ```sh
 nix-build --expr 'let pkgs = import <nixpkgs> {}; in pkgs.callPackage ./distro/nix/package.nix { src = ./.; }'
@@ -22,24 +22,6 @@ nix-prefetch-url --unpack "https://github.com/oxalica/rust-overlay/archive/$REV.
 ```
 
 将 `package.nix` 中的归档提交号和 `sha256` 一起更新。可直接使用上一步的 Nix Base32 摘要。不要改用浮动分支。分别在两种 Linux 架构上重建，核对日志中的 `rustc --version` 和 `cargo --version` 与本次 stable 一致，并完成下方的安装与沙箱检查。
-
-## 复验历史 0.10.0 发行源码
-
-需要多用户 Nix 和提供 Rust 1.100 或更新版本的 `<nixpkgs>`。从 [0.10.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.0)下载源码归档、修订版 Nix 配方和各自的 `.sha256` 文件，放入同一空目录。标签内的原配方在 nixpkgs 要求系统 AWS-LC 时会构建失败。修订版从 Cargo 锁定的源码构建 AWS-LC，继续使用系统 SQLite。
-
-```sh
-sha256sum -c mcbtodo-0.10.0-source.tar.gz.sha256 || exit 1
-sha256sum -c mcbtodo-0.10.0-package.nix.sha256 || exit 1
-tar -xzf mcbtodo-0.10.0-source.tar.gz || exit 1
-nix-build --expr '
-  let pkgs = import <nixpkgs> {};
-  in pkgs.callPackage ./mcbtodo-0.10.0-package.nix { src = ./mcbtodo-0.10.0; }
-' || exit 1
-./result/bin/mcbtodo --version
-./result/bin/mcbtodo --build-info
-```
-
-版本应为 `mcbtodo 0.10.0`，`workspace_ipc` 应为 `9`。本版可与 SDK 0.11.0 配合。仍依赖 IPC 5 的 Desktop 0.10.1 需继续使用原核心和原工作区。切换运行中的服务见[升级说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.0/docs/release-0.10.md)。NUR 与 nixpkgs 目录均为本仓库的构建入口。
 
 ## Workflow 的隔离要求
 
@@ -78,7 +60,7 @@ nix-build --expr '
 '
 ```
 
-以下复验需要在构建结果所在的同一系统使用完整的 `v0.10.0` 标签检出。精简发行源码不包含全部测试夹具。将 `result` 指向待测构建结果。下列检查在临时工作区中执行，不启动个人的 systemd 用户服务。测试工具会调用 Rust 编译器和 C 链接器，生成静态 ELF 工作流样例，需准备 glibc 的静态库。
+在运行构建结果的系统上，用与该结果对应的完整源码检出复验。精简发行源码不包含全部测试夹具。将 `result` 指向待测构建结果。下列检查在临时工作区中执行，不启动个人的 systemd 用户服务。测试工具会调用 Rust 编译器和 C 链接器，生成静态 ELF 工作流样例，需准备 glibc 的静态库。
 
 ```sh
 nix-store --verify-path "$(readlink -f result)"

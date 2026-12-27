@@ -1,5 +1,4 @@
-//! Exercise the daemon's admission boundary without a CLI capabilities probe
-//! or a local manifest check. Every frame carries the same valid write.
+//! Exercise admission and recovery against the current daemon with a private writer ticket.
 #![cfg(all(target_os = "linux", feature = "meros-graph"))]
 
 use anyhow::{Result, ensure};
@@ -7,7 +6,7 @@ use mcbtodo_application::workspace::{Resident, Workspace};
 use mcbtodo_domain::{
     Id,
     workspace::{
-        Action, Request,
+        Action, Cursor, Request,
         access::{Admin, Right, Subject},
         service::{Command, Reply},
     },
@@ -21,6 +20,7 @@ use serde_json::json;
 use std::{
     io::Write,
     os::unix::net::UnixStream,
+    path::PathBuf,
     process::{Child, Command as Process},
     thread,
     time::{Duration, Instant},
@@ -59,10 +59,7 @@ fn start(paths: &WorkspacePaths) -> Result<Service> {
     Ok(service)
 }
 
-#[test]
-fn only_the_current_workspace_contract_can_commit_a_ticketed_write() -> Result<()> {
-    let home = tempfile::tempdir()?;
-    let paths = WorkspacePaths::from_home(home.path().to_owned());
+fn writer(paths: &WorkspacePaths) -> Result<(PathBuf, Id, Cursor)> {
     paths.prepare_state()?;
     let mut owner = Resident::new(Workspace::create(&paths.vault_root(), "IPC")?, 8)?;
     let Reply::User(user) = owner.handle(Command::Admin(Admin::AddUser {
@@ -81,14 +78,20 @@ fn only_the_current_workspace_contract_can_commit_a_ticketed_write() -> Result<(
     let (ticket, verifier) = Access::issue(&head, session, head.root);
     let file = paths.state_dir().join("writer.ticket");
     paths.write_state_file(&file, &ticket)?;
-    let access = Access::from_file(&file, "cli")?;
     owner.handle(Command::Admin(Admin::Open {
         id: session,
         user: user.id,
         verifier,
     }))?;
-    let base = owner.status()?.head;
-    drop(owner);
+    Ok((file, session, owner.status()?.head))
+}
+
+#[test]
+fn only_the_current_workspace_contract_can_commit_a_ticketed_write() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let (ticket, session, base) = writer(&paths)?;
+    let access = Access::from_file(&ticket, "cli")?;
 
     let service = start(&paths)?;
     let root = paths.vault_root().canonicalize()?;
@@ -127,12 +130,13 @@ fn only_the_current_workspace_contract_can_commit_a_ticketed_write() -> Result<(
     };
     let send = |operation| request_typed(&socket, &root, Some(&base), &access, operation, TIMEOUT);
     let lookup = Command::Receipt { request_id };
+    let current = wire::PROTOCOL_VERSION;
+    let unsupported = current.wrapping_add(1);
     for (version, contract) in [
-        (9, None),
-        (11, None),
-        (11, Some("segments-v2.plan-set-v1")),
-        (12, None),
-        (12, Some("segments-v2.plan-set-v1")),
+        (unsupported, None),
+        (unsupported, Some(wire::WORKSPACE_CONTRACT)),
+        (current, None),
+        (current, Some("unknown-contract")),
     ] {
         let result = submit(version, contract);
         if version != wire::PROTOCOL_VERSION {
@@ -152,7 +156,7 @@ fn only_the_current_workspace_contract_can_commit_a_ticketed_write() -> Result<(
     }
 
     // The same bytes inside the supported envelope must be admissible.
-    let Reply::Receipt(receipt) = submit(12, Some(wire::WORKSPACE_CONTRACT))?? else {
+    let Reply::Receipt(receipt) = submit(current, Some(wire::WORKSPACE_CONTRACT))?? else {
         unreachable!()
     };
     assert_eq!(receipt.created, [item]);
@@ -164,5 +168,48 @@ fn only_the_current_workspace_contract_can_commit_a_ticketed_write() -> Result<(
     let cold = Workspace::open(&root)?;
     assert_eq!(cold.head(), &receipt.cursor);
     assert_eq!(cold.receipt(request_id)?, Some(receipt));
+    Ok(())
+}
+
+#[test]
+fn sdk_reconciles_pending_writes_after_restart() -> Result<()> {
+    use mcbtodo_client::{Credentials, DailyAction, SubmitOutcome, TimeZone, host};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let (ticket, _, base) = writer(&paths)?;
+    let connect = || host::connect(&paths, None, Credentials::from_file(&ticket)?);
+    let owner = start(&paths)?;
+    let session = connect()?.session(None)?;
+    let create = session.prepare_daily(
+        session.identity()?.cursor(),
+        TimeZone::UTC,
+        [DailyAction::Add {
+            title: "One".into(),
+        }],
+    )?;
+    let SubmitOutcome::Acknowledged(first) = session.submit(&create) else {
+        anyhow::bail!("creation was not acknowledged")
+    };
+    drop(owner);
+
+    // A retried write must return its first receipt even across a daemon restart.
+    let _replacement = start(&paths)?;
+    let fresh = connect()?;
+    assert_eq!(session.reconcile(&create.pending())?, first);
+    let SubmitOutcome::Acknowledged(retry) = session.submit(&create) else {
+        anyhow::bail!("retry was not acknowledged")
+    };
+    assert_eq!(retry, first);
+    let done = session.prepare_daily(
+        first.cursor(),
+        TimeZone::UTC,
+        [DailyAction::Complete(first.created()[0])],
+    )?;
+    let SubmitOutcome::Acknowledged(second) = session.submit(&done) else {
+        anyhow::bail!("completion was not acknowledged")
+    };
+    assert_eq!(second.cursor().sequence(), base.seq + 2);
+    assert_eq!(fresh.session(None)?.reconcile(&done.pending())?, second);
     Ok(())
 }

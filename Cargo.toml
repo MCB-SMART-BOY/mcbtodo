@@ -8,8 +8,6 @@ exclude = ["apps/android/native", "apps/android-owner", "examples/sdk-daily"]
 [workspace.package]
 version = "0.11.0"
 edition = "2024"
-# Minimum supported release for published crates. The toolchain follows stable.
-rust-version = "1.100"
 publish = true
 license = "Apache-2.0"
 repository = "https://github.com/MCB-SMART-BOY/mcbtodo"

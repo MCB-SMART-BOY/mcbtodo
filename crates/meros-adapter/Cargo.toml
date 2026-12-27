@@ -3,7 +3,6 @@ name = "mcbtodo-meros-adapter"
 repository.workspace = true
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 description = "Meros facade adapter for live mcbtodo dependency graphs and read-only projection snapshots."

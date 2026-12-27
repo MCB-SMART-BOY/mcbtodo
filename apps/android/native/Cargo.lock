@@ -582,10 +582,8 @@ dependencies = [
  "anyhow",
  "hex",
  "mcbtodo-android-platform-dex",
- "roxmltree",
  "serde_json",
  "sha2",
- "tar",
  "tempfile",
  "zip",
 ]

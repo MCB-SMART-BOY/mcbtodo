@@ -9,10 +9,8 @@ publish.workspace = true
 zip = { version = "9", default-features = false }
 anyhow.workspace = true
 hex.workspace = true
-roxmltree = "0.21.3"
 serde_json.workspace = true
 sha2.workspace = true
-tar.workspace = true
 tempfile.workspace = true
 
 [lints.rust]

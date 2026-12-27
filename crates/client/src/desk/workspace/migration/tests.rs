@@ -252,148 +252,64 @@ fn reopening_a_copy_can_start_the_selected_service_without_losing_a_concurrent_c
 }
 
 #[test]
-#[ignore = "requires MCB_TEST_OLD_CORE and MCB_RUNTIME_DIR pointing to a compatible new core"]
-fn real_migration_with_ordinary_grants_sessions_and_restore() -> Result<()> {
+#[ignore = "requires MCB_RUNTIME_DIR pointing to the paired core with SQLite backup and restore"]
+fn restore_rejects_changes_after_review_and_keeps_the_original() -> Result<()> {
+    ensure!(std::env::var_os("MCB_RUNTIME_DIR").is_some());
+    ensure!(std::env::var_os("MCB_SESSION").is_none() && std::env::var_os("MCB_VAULT").is_none());
+    let core = installed()?;
     let temp = tempfile::tempdir()?;
-    let home = temp.path().canonicalize()?;
-    let paths = WorkspacePaths::from_home(home.clone());
+    let paths = WorkspacePaths::from_home(temp.path().canonicalize()?);
     paths.prepare_state()?;
-    let root = paths.data_dir().join("upgraded-workspace");
-    let old = |args: &[&str]| -> Result<serde_json::Value> {
-        let result =
-            Command::new(std::env::var_os("MCB_TEST_OLD_CORE").context("missing old core")?)
-                .env_clear()
-                .env("HOME", &home)
-                .env("USERPROFILE", &home)
-                .arg("--vault")
-                .arg(&root)
-                .args(args)
-                .output()?;
-        ensure!(
-            result.status.success(),
-            "old core: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        Ok(serde_json::from_slice(&result.stdout)?)
+    let root = paths.data_dir().join("original");
+    let command = |vault: &Path| {
+        let mut cmd = core.workspace_command(&paths);
+        cmd.arg("--vault").arg(vault);
+        cmd
     };
-    old(&["workspace", "init", "before"])?;
-    old(&["workspace", "use"])?;
-    old(&["workspace", "add", "keep this"])?;
-    // The previous Windows writer exposed workspace operations only.
+    let created: Cursor = read(
+        Kind::Empty,
+        command(&root).args(["workspace", "init", "before"]),
+    )?;
+    location::select(&paths, &root, created.root)?;
     #[cfg(unix)]
     {
-        old(&["user", "add", "Alice"])?;
-        let users = old(&["user", "list"])?;
-        let alice = users
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|u| u["name"] == "Alice")
-            .unwrap()["id"]
-            .as_str()
-            .unwrap();
-        old(&["grant", alice, "--rights", "read,write"])?;
-        old(&[
-            "session",
-            "open",
-            alice,
-            "--out",
-            home.join("ticket").to_str().unwrap(),
-        ])?;
-    }
-    fs::write(root.join("draft"), "preserve me")?;
-    let source: Cursor = serde_json::from_value(old(&["workspace", "head"])?)?;
-    let original = fs::read(root.join(".mcb/workspace.sqlite3"))?;
-    let initial = selection(&paths)?;
-    let plan = Migration::plan(&Target::discover(&paths, None)?, &paths)?;
-    assert_eq!(
-        plan.destination(),
-        paths.data_dir().join("upgraded-workspace-2")
-    );
-    let lock = OwnerLock::acquire(&root.join(".mcb"))?;
-    let error = plan
-        .prepare(&paths, None)
-        .err()
-        .context("running source should be rejected")?;
-    assert_eq!(
-        SetupIssue::classify(&error),
-        Some(SetupIssue::OwnerBusy),
-        "{error:#}"
-    );
-    assert!(!plan.destination().exists() && !plan.backup().unwrap().exists());
-    drop(lock);
-    let ready = plan.prepare(&paths, None)?;
-    assert_eq!(selection(&paths)?, initial);
-    assert_eq!(ready.review().source, source);
-    let extra_member = usize::from(cfg!(unix));
-    assert_eq!(ready.review().users, 1 + extra_member);
-    assert_eq!(ready.review().closed_sessions, extra_member);
-    assert_eq!(ready.review().inactive_grants, extra_member);
-    assert_eq!(ready.review().management_grants, 1);
-    assert_eq!(fs::read(root.join(".mcb/workspace.sqlite3"))?, original);
-    assert_eq!(
-        fs::read(plan.backup().unwrap().join(".mcb/workspace.sqlite3"))?,
-        original
-    );
-    assert_eq!(fs::read(plan.destination().join("draft"))?, b"preserve me");
-    assert!(
-        ready
-            .select_after::<()>(&paths, || bail!("connection failed"))
-            .is_err()
-    );
-    assert_eq!(selection(&paths)?, initial);
-    let report = ready.review().head.clone();
-    #[cfg(target_os = "linux")]
-    {
-        let alternate = home.join("another-current-root");
-        let core = installed()?;
-        let cursor: Cursor = read(
-            Kind::Empty,
-            core.workspace_command(&paths)
-                .arg("--vault")
-                .arg(&alternate)
-                .args(["workspace", "init", "another"]),
+        let user: UserView = read(Kind::Current, command(&root).args(["user", "add", "Alice"]))?;
+        let id = user.id.to_string();
+        read::<serde_json::Value>(
+            Kind::Current,
+            command(&root).args(["grant", &id, "--rights", "read,write"]),
         )?;
-        for success in [true, false] {
-            let result = ready.select_after(&paths, || {
-                assert_eq!(location::resolve(&paths, None)?, plan.destination());
-                location::select(&paths, &alternate, cursor.root)?;
-                ensure!(success, "connection failed");
-                Ok(())
-            });
-            assert_eq!(
-                SetupIssue::classify(&result.unwrap_err()),
-                Some(SetupIssue::RootChanged)
-            );
-            assert_eq!(location::resolve(&paths, None)?, alternate);
-            paths.compare_write_state(
-                &paths.state_dir().join("workspace.json"),
-                selection(&paths)?.as_deref(),
-                initial.as_ref().unwrap().as_bytes(),
-            )?;
-        }
+        read::<serde_json::Value>(
+            Kind::Current,
+            command(&root)
+                .args(["session", "open", &id, "--out"])
+                .arg(paths.home_dir().join("ticket")),
+        )?;
     }
-    drop(ready);
-    let core = installed()?;
-    let archive = home.join("archive");
-    let _: serde_json::Value = read(
-        Kind::Current,
-        core.workspace_command(&paths)
-            .arg("--vault")
-            .arg(plan.destination())
-            .arg("backup")
-            .arg(&archive),
-    )?;
-    let restore = Migration::plan(&Target::discover(&paths, Some(&archive))?, &paths)?;
-    let restored = restore.prepare(&paths, None)?;
-    assert_eq!(restored.review().source, report);
+    fs::write(root.join("draft"), b"preserve me")?;
+    let source: Cursor = read(Kind::Current, command(&root).args(["workspace", "head"]))?;
+    let initial = selection(&paths)?;
+    let archive = paths.home_dir().join("archive");
+    read::<serde_json::Value>(Kind::Current, command(&root).arg("backup").arg(&archive))?;
+    let database = root.join(".mcb/workspace.sqlite3");
+    let original = fs::read(&database)?;
+    let snapshot = fs::read(archive.join("workspace.sqlite3"))?;
+
+    let plan = Migration::plan(&Target::discover(&paths, Some(&archive))?, &paths)?;
+    let restored = plan.prepare(&paths, None)?;
+    let review = restored.review();
+    assert_eq!(review.source, source);
+    let extra_member = usize::from(cfg!(unix));
+    assert_eq!(review.users, 1 + extra_member);
+    assert_eq!(review.closed_sessions, extra_member);
+    assert_eq!(review.inactive_grants, extra_member);
+    assert_eq!(review.management_grants, 1);
+    assert_eq!(fs::read(plan.destination().join("draft"))?, b"preserve me");
     assert_eq!(selection(&paths)?, initial);
-    let _: serde_json::Value = read(
+
+    read::<serde_json::Value>(
         Kind::Current,
-        core.workspace_command(&paths)
-            .arg("--vault")
-            .arg(restore.destination())
-            .args(["workspace", "add", "new write"]),
+        command(plan.destination()).args(["workspace", "add", "new write"]),
     )?;
     let stale = restored
         .connect(&paths, Tz::UTC, None)
@@ -405,6 +321,8 @@ fn real_migration_with_ordinary_grants_sessions_and_restore() -> Result<()> {
         "{stale:#}"
     );
     assert_eq!(selection(&paths)?, initial);
-    assert_eq!(fs::read(root.join(".mcb/workspace.sqlite3"))?, original);
+    assert_eq!(fs::read(database)?, original);
+    assert_eq!(fs::read(archive.join("workspace.sqlite3"))?, snapshot);
+    assert_eq!(fs::read(root.join("draft"))?, b"preserve me");
     Ok(())
 }

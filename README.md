@@ -12,7 +12,7 @@
 
 **[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.11.0)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.12.0) · [Android GPUI 工作台](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0) · [版本配对与升级](docs/release-0.11.md) · [English quick start](#english-quick-start)
 
-**核心 0.11.0、SDK 0.12.0 和 Desktop 0.12.0 使用工作区 IPC 12。** 核对两端 `--build-info` 中的 `workspace_contract` 均为 `segments-v2.plan-set-v1.vault-v1`。从 0.10 系列或任一 IPC 11 预览升级前，请停写、备份并[将旧 SQLite 工作区转换到新目录](docs/release-0.11.md)。保留原目录和配套旧程序。
+**核心 0.11.0、SDK 0.12.0 和 Desktop 0.12.0 使用工作区 IPC 12。** 核对两端 `--build-info` 中的 `workspace_contract` 均为 `segments-v2.plan-set-v1.vault-v1`。已有工作区请先停写、备份，按[本次发行说明](docs/release-0.11.md)核对数据格式。
 
 在 Linux、macOS 和 Windows 上，选择对应架构的[核心和桌面包](distro/README.md#按平台安装)，使用同一套 SQLite 工作台。macOS 和 Windows 上，桌面通过私有管道访问配套核心，同一进程内的窗口可共享工作区。其他进程无法接入。三平台均可[离线升级、备份和恢复 SQLite 工作区](docs/migration.md)，Windows 仅支持本机 NTFS 卷。常驻服务和外部 Agent 限 Linux。
 
@@ -20,7 +20,7 @@
 
 **Windows** 可从[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)选择对应架构的 Desktop MSI。默认安装私有核心，已有核心时可以在安装界面取消该组件。[安装选项与 WinGet](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/windows)
 
-**Android**　日常使用 [GPUI 工作台 0.12.0（签名 APK）](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/android-v0.12.0/mcbtodo-android-0.12.0.apk)，内含本机核心。[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0)提供校验值。已经使用同包 GPUI 时，保留原应用和数据，直接覆盖更新。旧原生版也可直接升级，请勿为查看回执点击旧版「确认结果」。只有独立的 `.preview` 和 `.desktop.lab` 需要[按包名迁出数据](apps/android/README.md)。
+**Android**　日常使用 [GPUI 工作台 0.12.0（签名 APK）](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/android-v0.12.0/mcbtodo-android-0.12.0.apk)，内含本机核心。[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0)提供校验值。同包同签名更新时请保留原应用和数据。参见[本机备份与恢复](apps/android/README.md)。
 
 ## 试用单根工作区
 
@@ -62,7 +62,7 @@ Linux 的核心安装方式包括[预编译归档](distro/README.md#选择安装
 cargo install --locked --version '=0.11.0' mcbtodo
 ```
 
-桌面通过 `mcbtodo-client` 访问工作区。切换版本前先阅读[停写与恢复说明](docs/release-0.11.md)。原 0.6.0 资料保存在[历史发行说明](docs/release-0.6.md)。
+桌面通过 `mcbtodo-client` 访问工作区。切换版本前先阅读[停写与恢复说明](docs/release-0.11.md)。
 
 在 Linux 新账户或[隔离 HOME](docs/workspace-desk.md#从空库开始) 中，打开一个终端建立单根工作区，保持服务在前台运行。已有单根的用户跳过建库。已启用 [systemd 用户服务](deploy/systemd/README.md)时不要再启动第二个服务。
 
@@ -120,9 +120,9 @@ Before upgrading, resolve pending writes and close all clients and services. Kee
 
 ## 开发
 
-项目跟随最新 stable Rust，允许破坏性变更。新格式只维护一份当前契约，切换时明确可迁移的数据范围。升级前请保留原始副本。
+项目跟随最新 stable Rust。1.0 前允许破坏性变更，只维护当前 API、IPC 和存储格式。升级前请保留完整备份。
 
-Linux 上用 `cargo xtask replay --baseline /path/to/old/mcbtodo` 对照可信旧版与当前源码的日常命令、重启结果和投影快照。在干净检出中用 `cargo xtask crate-check` 打包、解包编译并检查各个 crate。参数与验收范围见[工程手册](docs/engineering.md)。
+用 `cargo xtask quick` 做快速检查，提交前在对应平台运行 `cargo xtask verify`。在干净检出中用 `cargo xtask crate-check` 打包、解包编译并检查各个 crate。参数与验收范围见[工程手册](docs/engineering.md)。
 
 [Vault 格式与 Scope 语义](docs/vault-standard.md)和[工程架构](docs/vault-architecture.md)规定长期目标。源码实现见[单根 SQLite 工作区](docs/workspace-root.md)和[常驻查询与恢复实测](docs/workspace-resident.md)。现有库的目录约定见 [Markdown 文件布局](docs/vault-markdown.md)。
 

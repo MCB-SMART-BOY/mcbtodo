@@ -86,7 +86,6 @@ jobs:
             target: aarch64-pc-windows-msvc
     env:
       RUSTUP_TOOLCHAIN: stable-${{ matrix.target }}
-      MCBTODO_PREVIOUS_CORE: v0.10.1
       RUSTFLAGS: -D warnings
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0

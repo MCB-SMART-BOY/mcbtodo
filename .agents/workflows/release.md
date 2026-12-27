@@ -2,7 +2,7 @@
 
 确认版本、目标平台、源码提交和许可证。按[贡献流程](contribution.md)核对第三方来源与通知，检查标签对应的源码、样例、夹具和归档不含个人数据。核对核心与 SDK 示例的锁文件从 crates.io 解析已发布的 Meros 模块，运行依赖边界测试。CI 和独立解包构建均不得依赖其他仓库的本地检出或补丁。
 
-发行说明列出破坏性变更、实际可读输入、切换条件、恢复与尚未覆盖的场景。试验结果与设计目标另列。若新增持久格式，须用发行产物验证一次性转换与拒绝路径。
+发行说明列出破坏性变更、实际可读输入、切换条件、恢复与尚未覆盖的场景。试验结果与设计目标另列。持久格式变更须用发行产物验证当前格式的读写、恢复及对未知格式的拒绝。
 
 1. 从干净、准确的发行检出运行 `cargo xtask ci`。依据[发行说明](../../distro/README.md)检查包清单、必要输入、元数据、LICENSE 与通知。用 `cargo xtask crate-check --publish-dry-run` 打包并解包编译，核对每份归档的提交、路径、干净状态、清单和许可，再预演发布。普通 CI 用 `cargo xtask crate-check`，省去发布预演。
 2. Linux 上运行 `cargo xtask release-check --sandbox`，核对解包后的核心程序、架构、systemd 单元、校验和及实际运行结果。按需执行 `cargo xtask source-archive`。记录源码包所用的准确标签。
@@ -13,15 +13,11 @@
 
 [Arch 核心配方](../../distro/aur/README.md)只使用核心源码和两个架构的核心发行归档、来源清单与校验和。桌面配方由桌面仓库独立生成。另核 Nix 使用的核心源码及摘要。
 
-使用可信的单程序旧版运行 `cargo xtask replay --baseline /path/to/old/mcbtodo`，[对照日常响应、重启和投影](../../docs/engineering.md#重构期间必须保住的行为)。另用可信旧包运行 `cargo xtask upgrade-rehearsal`，分别验证切换后零写入与已有新写入的回退。参数与操作顺序见[0.7.0 切换指南](../../docs/release-0.7.md)。
+## 当前核心的恢复验收
 
-## 历史写入器与当前候选
+原生 CI 和解包验收使用本次构建的核心，在临时 HOME 创建 SQLite 工作区。核对备份试恢复、根身份、新世代、回执、依赖解锁、已有目标保护和未知格式拒绝。Linux 的 `cargo xtask release-check --sandbox` 与 `cargo xtask linux-dist` 还在临时目录检查初装冲突、用户单元保护、服务重启和卸载后的数据保留。离线核对 systemd 单元后直接启动受测进程，不操作登录会话的服务管理器。
 
-输入限于已核验来源和摘要的本机程序。使用全新的临时 HOME 和合成数据，记录每次输出的写入器及读取器摘要。以下命令的 `--baseline` 可重复传入。请为每种历史契约选择相应版本，逐项报告不能生成的对象或备份。
-
-- 对 SQLite 用 `cargo +stable xtask upgrade-history --baseline OLD --candidate NEW`。检查原件摘要、根与世代、旧回执、依赖解锁、新备份再次恢复和拒绝覆盖。支持分段的预览写入器另加 `--segments`，核对已缩回单段的历史。0.3 和旧 Windows 写入器保留完整原目录，其他有 SQLite 备份能力的版本还需核对旧备份直接恢复。
-- 在 macOS 和 Windows 的原生 CI 与归档核验中，`MCBTODO_PREVIOUS_CORE=v0.10.1` 让同一套检查使用对应架构的旧发行附件。解包前校验仓内登记的 SHA-256。使用该旧程序分别生成 CLI 与 SDK 的临时来源，核对冷备份、名册和接管。旧 Windows CLI 只能准备本机所有者，Unix 上额外建立普通授权和会话。默认本地构建不下载或执行旧程序。Windows 在本机 NTFS 卷操作。
-- Linux 上用 `cargo +stable xtask markdown-history --baseline OLD --candidate NEW` 核对文档、工作流、完成日志、备份和恢复。支持日常命令的版本再加 `--daily`。分体版的同版 `mcbtodo-daemon` 必须与 CLI 放在同一目录。为 Unix 套接字保留足够的路径长度。旧备份不会包含当时未归档的个人状态，操作前保留完整旧 HOME。
+按需用 `cargo xtask replay --baseline /path/to/baseline/mcbtodo` [对照日常响应、重启和投影](../../docs/engineering.md#重构期间必须保住的行为)。历史版本的验收方法见对应标签。当前发行无需下载或执行旧包。
 
 各项检查均不授予上传权限。已有明确授权时才用 `cargo publish --locked -p NAME` 发布对应包。GitHub Release、资产上传、AUR 与上游各自核对授权和最终可见结果，报告已公开版本与失败项。
 

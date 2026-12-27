@@ -22,7 +22,7 @@ const BODY: &str = "Keep the original review notes.";
 const TAG: &str = "follow-up";
 const TRIAGE: &str = "propose_triage_inbox";
 
-pub(crate) fn run(root: &Path, bin_dir: &Path, baseline_bin_dir: Option<&Path>) -> Result<()> {
+pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let smoke = Smoke {
         bin_dir,
@@ -91,16 +91,12 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, baseline_bin_dir: Option<&Path>) 
     let apply = arguments(APPLY, RUST_OS_PROJECT);
     let competing = arguments(STALE, OTHER_PROJECT);
     let receipt = json!({"proposal_id": APPLY, "status": "queued"});
-    let intake = Smoke {
-        bin_dir: baseline_bin_dir.unwrap_or(bin_dir),
-        home: smoke.home.clone(),
-    };
     ensure!(
-        intake.mcp_call(TRIAGE, apply.clone())? == receipt
-            && intake.mcp_call(TRIAGE, competing.clone())?["proposal_id"] == STALE,
+        smoke.mcp_call(TRIAGE, apply.clone())? == receipt
+            && smoke.mcp_call(TRIAGE, competing.clone())?["proposal_id"] == STALE,
         "intake did not queue both requests"
     );
-    let proposals = intake.json(&["proposal", "list"])?;
+    let proposals = smoke.json(&["proposal", "list"])?;
     let queue = smoke.paths().proposals_dir();
     let records = [APPLY, STALE].map(|id| queue.join(format!("{id}.json")));
     let [first, second] = &records;
@@ -118,7 +114,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, baseline_bin_dir: Option<&Path>) 
     ensure!(
         smoke.json(&["proposal", "list"])? == proposals
             && [fs::read(first)?, fs::read(second)?] == pending_bytes,
-        "candidate reads or replays changed the original pending records"
+        "reads or replays changed the original pending records"
     );
     let pending = proposals.as_array().context("proposal list missing")?;
     ensure!(
