@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["xtask"]
+
+[workspace.package]
+edition = "2024"
+version = "0.0.0"
+publish = false
+license = "Apache-2.0"
+
+[package]
+name = "mcbtodo-ime-fixture"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = { version = "0.21.1", default-features = false }
+
+[profile.release]
+panic = "abort"
+strip = "symbols"
+opt-level = "s"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
