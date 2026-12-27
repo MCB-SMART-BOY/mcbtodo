@@ -100,6 +100,14 @@ pub(super) fn interrupted_text(ui: &Ui) -> &str {
     }
     ui.desk.interrupted_prompt().unwrap_or("请按 F4 核对历史")
 }
+
+// Reconfirming attachments cannot transfer the original question.
+fn recall_blocker(ui: &Ui) -> Option<&'static str> {
+    let to = ui.composer.as_ref()?.recalled_for.as_deref()?;
+    (*to != Recipient::of(&ui.desk))
+        .then_some("接收方已变化，未发送。请切回原会话、程序和模型，或按 Ctrl+U 清空原稿")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
     Work(u64),
@@ -489,7 +497,7 @@ pub(super) fn preview(ui: &Ui) -> String {
     let local = desk.agent_name() == "local";
     let mut lines = vec![
         format!(
-            "{} · {} · {}",
+            "账号 {} · 范围 {} · 当前程序 {}",
             desk.user_name(),
             desk.scope_label(),
             desk.agent_name()
@@ -508,7 +516,9 @@ pub(super) fn preview(ui: &Ui) -> String {
     if command && !selected.empty() {
         lines.push("命令无法附带材料或技能。按 Ctrl+X 移除全部。".into());
     }
-    if !selected.empty() && selected.recipient.as_ref() != Some(&Recipient::of(desk)) {
+    if let Some(reason) = recall_blocker(ui) {
+        lines.push(reason.into());
+    } else if !selected.empty() && selected.recipient.as_ref() != Some(&Recipient::of(desk)) {
         lines.push("接收方已变化，按 F9 核对后再确认。".into());
     }
     if command && line != "/ask" {
@@ -528,7 +538,7 @@ pub(super) fn preview(ui: &Ui) -> String {
             flag(access.draft),
             flag(access.tools)
         ));
-        lines.push("程序可能联网、计费或复用历史。F11 查看 Vault 和原生 CLI 授权。回复留在本机会话，计划草案与工具写入另有回执。".into());
+        lines.push("普通提问不计时。程序可能联网、计费或复用历史。F11 查看工作区和原生 CLI 授权。计划草案与工具写入另有回执。".into());
     }
     if selected.focus.is_some() || Desk::shares_focus(text) {
         let row = ui.row().filter(|r| {
@@ -573,7 +583,7 @@ pub(super) fn preview(ui: &Ui) -> String {
             .iter()
             .map(|s| format!("\n本轮技能 · {}\n{}", s.name, s.content)),
     );
-    lines.push("\nF2 程序 · F3 对话 · F4 原文与复制 · F6 模型 · F7 偏好 · F8 连接\nF9 材料 · F10 技能 · F11 授权 · F12 当前工作 · Ctrl+X 清空附件\nCtrl+T 计时提问 · Ctrl+G 后台执行 · Ctrl+P 计划 · Ctrl+S 范围\nCtrl+N 新会话 · Ctrl+R 恢复提问 · Ctrl+L 最新消息 · Ctrl+B 今日".into());
+    lines.push("\nF2 程序 · F3 对话 · F4 原文与复制 · F6 模型 · F7 偏好 · F8 连接\nF9 材料 · F10 技能 · F11 授权 · F12 当前工作 · Ctrl+X 清空附件\nCtrl+T 计时提问 · Ctrl+G 后台执行（不带会话输入） · Ctrl+P 计划 · Ctrl+S 范围\nCtrl+N 新会话 · Ctrl+R 核对提问 · Ctrl+L 最新消息 · Ctrl+B 今日".into());
     lines
         .join("\n")
         .lines()
@@ -752,12 +762,8 @@ pub(super) enum Delivery {
 // Multiple shortcuts can enter here without generating a physical Enter.
 pub(super) fn submit(ui: &mut Ui, kind: Delivery) -> Option<Action> {
     let draft = ui.composer.as_ref()?;
-    if draft
-        .recalled_for
-        .as_deref()
-        .is_some_and(|to| *to != Recipient::of(&ui.desk))
-    {
-        ui.error = Some("接收方已变化，未发送。请切回原会话和程序，或按 Ctrl+U 清空".into());
+    if let Some(reason) = recall_blocker(ui) {
+        ui.error = Some(reason.into());
         return Some(Action::Draw);
     }
     match kind {

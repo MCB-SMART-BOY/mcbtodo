@@ -1,5 +1,11 @@
 # TUI design system
 
+For the user-facing steps, see [the terminal guide](tui-daily.md).
+For a change to agent dispatch or approval, start with [the decision
+points](#decisions-in-a-terminal-window) and reproduce the outcome using
+[the verification paths](#verification). The SQLite and Markdown clients
+have different input and commit paths.
+
 ## SQLite workspace
 
 The terminal opens the same calendar board as Desktop with the terminal
@@ -68,16 +74,52 @@ verification. The owner can select the new copy only after preparation
 and inspection. A secondary window cannot create a root or change the
 device selection. Terminal and Desktop still use their own local chats.
 
-A window reserves its conversation before a timed start. The reservation
-covers the root, epoch, user, scope and conversation until the reply.
-Other windows can still navigate and answer their own approvals. A stop
-request also reaches the worker between the start receipt and dispatch.
-The shared execution, the model response and a proposed plan can each
-have a different outcome. A missing receipt is never a reason to resend.
-A successful foreground answer stays in the conversation. A shared
-`RunUpdate::Receive` records receipt. Before review the initiating user
-can explicitly write a separate summary through `RunUpdate::Deliver`.
-The worker rechecks the current execution and user before sharing it.
+### Decisions in a terminal window
+
+Track one scope, work UUID and execution UUID through a handoff. A person
+chooses the work, the allowed materials and the evidence required for
+acceptance. A program can suggest a change, the reviewer can return its
+result, and the account with decision rights can submit a plan. The task
+can still be open after all three actions.
+
+| Boundary | What the person sees | What the implementation checks |
+| --- | --- | --- |
+| Assignment | Executor and reviewer | Saving roles never launches the program. Starting a job checks readiness, the home scope and the responsible account. |
+| Chat | F1 shows the acting account, scope, chosen program, model when available, material and current input | Preview reads the current projection only. At dispatch, the worker checks recipient, access and attachment revisions again. Switching the program keeps the workspace identity. |
+| Timed question | Ctrl+T reviews a question with the assigned work and any selected skills | The window reserves the root, epoch, user, scope and conversation before recording a start. Cancellation can arrive between the start receipt and dispatch. |
+| Background job | A separate instruction and one destination per work item | Ctrl+G leaves the chat draft in its window. The job receives the selected work and reviewed inputs. Its text result is visible to readers of that work. |
+| Execution review | The initiating account can share a checked summary. The reviewer can accept or return the result. | A foreground `RunUpdate::Receive` records receipt. `RunUpdate::Deliver` shares the summary. Marking work complete is a separate action. |
+| Plan decision | Selection, exact edits and the reverse diff for undo | Compare the current intent with the reviewed snapshot, including identity, proof, source, basis, selection, edits and issues. A changed translation or advisory overlap alone preserves a valid review. |
+
+The terminal keeps the connection selected in its own session. It does
+not adopt the Desktop project selection. An interactive terminal program
+takes over the TTY under the local owner's system account. No work or
+composer text is pasted into it. See [agent programs](agent-programs.md)
+for the execution environment of each protocol.
+
+### Recovering a turn
+
+The serial worker resets turn progress before it checks cancellation,
+generation or attachments. For an acknowledged reply, the SDK exposes
+that turn's result. Identical prompts in history cannot identify it.
+
+- Before dispatch, keep the unsent input. Preserve any newer draft in
+  the window. Opening F1 or pressing Enter in the preview sends nothing.
+- After dispatch, a disconnect leaves the outcome unknown. A received
+  reply can also be followed by a rejected draft or an unconfirmed
+  finish. Keep these results separate and never enqueue the question
+  again on Enter. The timer may still be running.
+- Explicit recall uses the original input held by this window, removes
+  the work-sharing option and omits attachments. Historical expanded
+  material is read-only. Preview and submission both check the original
+  recipient, including the account, session, workspace generation, scope,
+  conversation, agent, model and service. Editing and reopening the chat
+  retain that check. Clearing the composer discards the recalled text.
+- Check a pending write by its original receipt. Reopen an unresolved
+  plan in the original scope before deciding again. A confirmed write
+  with a refresh or cleanup warning remains confirmed.
+
+### Palette
 
 The default palette uses graphite surfaces and mint accents when
 `COLORTERM` advertises true color. Other terminals use ANSI colors.
@@ -495,6 +537,22 @@ or monochrome palette. A nonempty `NO_COLOR` selects monochrome, which retains
 bold, reverse video, and selection symbols.
 
 ## Verification
+
+Run `cargo +stable test --locked -p mcbtodo-tui` for the terminal tests
+and `cargo +stable xtask smoke tui` on Linux for the pseudo-terminal
+journeys. Keep the assertions close to the action that could change
+a user's data.
+
+- [The delivery test](../crates/tui/src/tui/desk/attachments/delivery.rs)
+  counts calls to a temporary program through the real window worker.
+  It checks preflight cancellation, changed revisions, missing replies
+  and recall followed by a recipient switch. [The execution test](../crates/tui/src/tui/desk/items/tasks/tests.rs)
+  also reads the running timer after a rejected draft or a disconnect.
+- [The terminal journeys](../xtask/src/journeys/tui.rs) run an account
+  with read and draft rights. A reply containing `/done` stays text,
+  a proposal remains a draft and the owner checks the acting identity.
+  Another journey selects one of two edits, changes its interval,
+  confirms it and undoes it. CLI reads check both items at each decision.
 
 The SQLite PTY journey starts with two CLI-created intervals on different
 days, moves and undoes the second, rejects an overlap, appends and removes
