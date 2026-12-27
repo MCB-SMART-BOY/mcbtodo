@@ -64,14 +64,7 @@ enum Failure {
 
 impl Failure {
     fn response(self) -> String {
-        let message = match self {
-            Self::Invalid => "无法执行这项操作。请检查任务、标题和前置条件。",
-            Self::Conflict => "工作区或请求已变化。请刷新后重新核对。",
-            Self::Unknown => "暂时无法确认结果。请保留原请求并重试。",
-            Self::Upgrade => "旧工作区需要先转换副本，原始数据将保留。",
-            Self::Unavailable => "暂时无法打开工作区。请保留数据并重试。",
-        };
-        json!({"ok":false, "code":self, "error":message, "items":[]}).to_string()
+        json!({"ok":false, "code":self, "items":[]}).to_string()
     }
 }
 
@@ -210,6 +203,7 @@ fn run(root: &Path, request: &str) -> Result<String, Failure> {
         return Err(Failure::Upgrade);
     }
     let mut owner = open(root, write.is_none()).map_err(|_| unavailable)?;
+    let submitted = write.is_some();
     if let Some(request) = write {
         submit(&mut owner, request, zone)?;
     }
@@ -221,13 +215,28 @@ fn run(root: &Path, request: &str) -> Result<String, Failure> {
         date,
         since: None,
     };
-    let Reply::Board(board) = owner
-        .handle_as(Caller::local("android"), command)
-        .map_err(|_| unavailable)?
-    else {
-        return Err(unavailable);
+    refresh(
+        owner.handle_as(Caller::local("android"), command),
+        submitted,
+    )
+}
+
+// submit has already checked the receipt. A missing projection cannot
+// change a confirmed write into an uncertain one or an empty board.
+fn refresh(reply: anyhow::Result<Reply>, confirmed: bool) -> Result<String, Failure> {
+    let unavailable = || {
+        if confirmed {
+            Ok(json!({"ok":true,"warning":"refresh_failed"}).to_string())
+        } else {
+            Err(Failure::Unavailable)
+        }
     };
-    let cursor = serde_json::to_string(&board.view.cursor).map_err(|_| unavailable)?;
+    let Ok(Reply::Board(board)) = reply else {
+        return unavailable();
+    };
+    let Ok(cursor) = serde_json::to_string(&board.view.cursor) else {
+        return unavailable();
+    };
     let items: Vec<_> = board
         .view
         .rows
@@ -240,6 +249,19 @@ fn run(root: &Path, request: &str) -> Result<String, Failure> {
         })
         .collect();
     Ok(json!({"ok":true, "cursor":cursor, "items":items}).to_string())
+}
+
+#[test]
+fn failed_projection_cannot_erase_a_confirmed_decision() {
+    let failed = || Err(anyhow::anyhow!("private workspace"));
+    assert!(matches!(
+        refresh(failed(), false),
+        Err(Failure::Unavailable)
+    ));
+    assert_eq!(
+        refresh(failed(), true).ok(),
+        Some(json!({"ok":true,"warning":"refresh_failed"}).to_string())
+    );
 }
 
 /// Dispatch one request for the private workspace in the app's files directory.
