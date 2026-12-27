@@ -660,6 +660,20 @@ mod reviewed {
         }
     }
     #[test]
+    fn grouped_edits_locate_the_actual_duplicate_row() -> Result<()> {
+        let root = incomplete_pair()?;
+        let state = tempfile::tempdir()?;
+        let (plan, _) = run(
+            root.path(),
+            state.path(),
+            draft(vec![rename(FIRST), rename(SECOND), rename(FIRST)]),
+        )?;
+        assert_eq!(plan.issues, [PlanIssueReason::DuplicateField.at(3)]);
+        assert!(run(root.path(), state.path(), apply(&plan)).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn revalidate_subset_and_publish_once_per_document() -> Result<()> {
         let dir = incomplete_pair()?;
         let state = tempfile::tempdir()?;

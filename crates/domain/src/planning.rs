@@ -168,6 +168,12 @@ impl From<PlanIssueReason> for PlanIssue {
     }
 }
 
+impl std::error::Error for PlanIssue {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.reason)
+    }
+}
+
 impl std::fmt::Display for PlanIssue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(n) = self.row {

@@ -378,10 +378,8 @@ fn measure_workspace_authority() -> Result<()> {
                         ensure!(matches!(result?, Reply::Head(_)))
                     } else {
                         ensure!(
-                            result
-                                .unwrap_err()
-                                .to_string()
-                                .contains("permission denied")
+                            result.unwrap_err().downcast_ref::<FailureCode>()
+                                == Some(&FailureCode::PermissionDenied)
                         )
                     }
                 }

@@ -729,10 +729,9 @@ impl Resident {
             let local: BTreeMap<_, _> = plan
                 .rows
                 .iter()
-                .enumerate()
-                .filter_map(|(i, r)| {
+                .filter_map(|r| {
                     if let Edit::Create { key, .. } = &r.edit {
-                        Some((format!("@{key}"), (i + 1, r.id, r.selected)))
+                        Some((format!("@{key}"), (r.id, r.selected)))
                     } else {
                         None
                     }
@@ -753,10 +752,9 @@ impl Resident {
                     let mut labels = Vec::new();
                     for dep in requires {
                         if dep.starts_with('@') {
-                            let &(_, prerequisite, selected) =
-                                local.get(dep).with_context(|| {
-                                    format!("row {} · unknown prerequisite {dep}", i + 1)
-                                })?;
+                            let &(prerequisite, selected) = local.get(dep).with_context(|| {
+                                format!("row {} · unknown prerequisite {dep}", i + 1)
+                            })?;
                             if row.selected && !selected {
                                 plan.issues
                                     .push(PlanIssueReason::PrerequisiteUnselected.at(i + 1));

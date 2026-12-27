@@ -162,7 +162,7 @@ impl Preview {
         {
             plan.issues.push(PlanIssueReason::TimezoneChanged.into());
         }
-        let mut groups = BTreeMap::<Id, Vec<&PlanRow>>::new();
+        let mut groups = BTreeMap::<Id, Vec<(usize, &PlanRow)>>::new();
         for (index, row) in plan.rows.iter().enumerate().filter(|(_, r)| r.selected) {
             let id = row.id;
             if plan.status == PlanStatus::Draft {
@@ -175,7 +175,7 @@ impl Preview {
                         .push(PlanIssueReason::RevisionChanged.at(index + 1));
                     continue;
                 }
-                groups.entry(id).or_default().push(row);
+                groups.entry(id).or_default().push((index + 1, row));
             }
         }
         let mut edges = DependencyEdits::default();
@@ -194,16 +194,15 @@ impl Preview {
                 match render(vault, id, &rows, &mut next.guards, &mut edges) {
                     Ok(rendered) => next.add(vault, id, rendered)?,
                     Err(e) => {
-                        let reason = e
-                            .downcast_ref::<PlanIssueReason>()
-                            .copied()
-                            .unwrap_or(PlanIssueReason::Invalid);
-                        let row = plan
-                            .rows
-                            .iter()
-                            .position(|row| row.selected && row.id == id)
-                            .map(|i| i + 1);
-                        plan.issues.push(PlanIssue { reason, row });
+                        let row = match rows.as_slice() {
+                            [(number, _)] => Some(*number),
+                            _ => None,
+                        };
+                        plan.issues
+                            .push(e.downcast_ref::<PlanIssue>().copied().unwrap_or(PlanIssue {
+                                reason: PlanIssueReason::Invalid,
+                                row,
+                            }));
                     }
                 }
             }
@@ -426,7 +425,7 @@ struct DependencyEdits {
 fn render(
     vault: &Vault,
     id: Id,
-    rows: &[&PlanRow],
+    rows: &[(usize, &PlanRow)],
     guards: &mut BTreeSet<Id>,
     edges: &mut DependencyEdits,
 ) -> Result<document::Rendered> {
@@ -443,12 +442,12 @@ fn render(
         expected.status,
         WorkUnitStatus::Completed | WorkUnitStatus::Cancelled
     );
-    for row in rows {
+    for &(number, row) in rows {
         match &row.edit {
             Edit::Due { date, .. } => {
                 ensure!(
                     changed.insert("due".into()),
-                    PlanIssueReason::DuplicateField
+                    PlanIssueReason::DuplicateField.at(number)
                 );
                 expected.deadline = date.map(|value| Deadline::Date { value });
                 edited_deadline = expected.deadline != doc.data.deadline;
@@ -456,7 +455,7 @@ fn render(
             Edit::Rename { title: t, .. } => {
                 ensure!(
                     changed.insert("title".into()),
-                    PlanIssueReason::DuplicateField
+                    PlanIssueReason::DuplicateField.at(number)
                 );
                 title = t.clone();
             }
@@ -470,7 +469,7 @@ fn render(
                 );
                 ensure!(
                     changed.insert(prerequisite.clone()),
-                    PlanIssueReason::DuplicateField
+                    PlanIssueReason::DuplicateField.at(number)
                 );
                 guards.insert(dep);
                 if vault
@@ -497,9 +496,9 @@ fn render(
                 ..
             } => {
                 let next = parse_block(start, end, vault.timezone()).map_err(anyhow::Error::msg)?;
-                blocks.push((*replace, Some(next)));
+                blocks.push((number, *replace, Some(next)));
             }
-            Edit::Unschedule { remove, .. } => blocks.push((Some(*remove), None)),
+            Edit::Unschedule { remove, .. } => blocks.push((number, Some(*remove), None)),
             _ => anyhow::bail!("Unsupported plan row"),
         }
     }
@@ -525,12 +524,13 @@ fn render(
     // Address the original indices, descending, so deletion cannot shift later changes.
     let mut indexed = BTreeMap::new();
     let mut append = vec![];
-    for (old, new) in blocks {
+    for (number, old, new) in blocks {
         if let Some(span) = old {
-            let i = block_index(id, &doc.data.time_blocks, span)?;
+            let i = block_index(id, &doc.data.time_blocks, span)
+                .context(PlanIssueReason::IntervalChanged.at(number))?;
             ensure!(
                 indexed.insert(i, new).is_none(),
-                PlanIssueReason::DuplicateInterval
+                PlanIssueReason::DuplicateInterval.at(number)
             );
         } else if let Some(next) = new {
             append.push(next);
