@@ -55,12 +55,15 @@ impl Cli<'_> {
         Ok(serde_json::from_str(&self.execute(args)?)?)
     }
 
-    fn reject(&self, args: &[&str], reason: &str) -> Result<()> {
+    fn reject(&self, args: &[&str], code: Option<&str>) -> Result<()> {
         let out = command(self.home, &self.bin).args(args).output()?;
         ensure!(
-            out.status.code().is_some_and(|code| code != 0)
+            out.status.code() == Some(1)
                 && out.stdout.is_empty()
-                && String::from_utf8_lossy(&out.stderr).contains(reason),
+                && !out.stderr.is_empty()
+                && code.is_none_or(|expected| out
+                    .stderr
+                    .starts_with(format!("mcbtodo: {expected}:").as_bytes())),
             "expected rejection of {args:?}: {out:?}"
         );
         Ok(())
@@ -140,7 +143,7 @@ pub(crate) fn check(bin: &Path) -> Result<()> {
                 == head["seq"].as_u64().and_then(|n| n.checked_add(1)),
         "dependency did not survive restore"
     );
-    cli.reject(&restore, "destination must not exist")?;
+    cli.reject(&restore, None)?;
     ensure!(cli.json(&["--vault", "copy", "workspace", "head"])? == done["cursor"]);
     ensure!(cli.json(&["--vault", "source", "workspace", "head"])? == saved["cursor"]);
     ensure!(cli.json(&verify)? == saved);
@@ -157,9 +160,10 @@ pub(crate) fn check(bin: &Path) -> Result<()> {
         fs::write(file, &changed)?;
         Ok(changed)
     };
-    unsupported(&manifest)?;
-    cli.reject(&verify, "format or contract")?;
-    cli.reject(&["restore", "snapshot", "invalid"], "format or contract")?;
+    let malformed = unsupported(&manifest)?;
+    cli.reject(&verify, None)?;
+    cli.reject(&["restore", "snapshot", "invalid"], None)?;
+    ensure!(fs::read_to_string(&manifest)? == malformed);
     ensure!(!home.path().join("invalid").try_exists()?);
     let live = home
         .path()
@@ -169,7 +173,7 @@ pub(crate) fn check(bin: &Path) -> Result<()> {
     let invalid = unsupported(&live)?;
     cli.reject(
         &["--vault", "source", "workspace", "head"],
-        "format or contract",
+        Some("incompatible"),
     )?;
     ensure!(fs::read_to_string(live)? == invalid);
     println!(

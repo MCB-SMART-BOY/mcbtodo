@@ -6,7 +6,14 @@ use mcbtodo_client::workspace::terminal::Execute;
 use std::path::Path;
 
 pub(super) fn open(root: &Path) -> Result<Execute> {
-    let mut owner = Resident::new(Workspace::open(root)?, 1)?;
+    let workspace = Workspace::open(root).map_err(|error| {
+        if error.is::<mcbtodo_platform::workspace::manifest::UnknownContract>() {
+            error.context(mcbtodo_client::ClientError::Incompatible)
+        } else {
+            error
+        }
+    })?;
+    let mut owner = Resident::new(workspace, 1)?;
     Ok(Box::new(move |operation| {
         let reply = owner.handle(operation);
         (!owner.uncertain()).then_some(reply)

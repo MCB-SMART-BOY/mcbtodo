@@ -93,6 +93,11 @@ pub fn manifest_text(control: &Path) -> Result<(Id, String)> {
 )]
 pub struct UpgradeRequired;
 
+/// This manifest is neither current nor a supported upgrade source.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("unknown workspace format or contract")]
+pub struct UnknownContract;
+
 pub fn read_manifest(control: &Path) -> Result<Id> {
     let (id, text) = manifest_text(control)?;
     if text != manifest_for(id, CURRENT_CONTRACT) {
@@ -100,7 +105,7 @@ pub fn read_manifest(control: &Path) -> Result<Id> {
             UPGRADE_SOURCES
                 .iter()
                 .any(|source| text == manifest_for(id, source)),
-            "unknown workspace format or contract"
+            UnknownContract
         );
         anyhow::bail!(UpgradeRequired);
     }
@@ -125,7 +130,7 @@ pub fn requires_upgrade(root: &Path) -> Result<bool> {
         UPGRADE_SOURCES
             .iter()
             .any(|source| text == manifest_for(id, source)),
-        "unknown workspace format or contract"
+        UnknownContract
     );
     Ok(true)
 }
