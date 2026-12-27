@@ -506,6 +506,7 @@ pub fn main() -> ExitCode {
         Some(Command::Serve(_)) => true,
         _ => false,
     };
+    let explicit_vault = cli.vault.is_some();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -513,7 +514,7 @@ pub fn main() -> ExitCode {
                 && let Some(failure) =
                     error.downcast_ref::<mcbtodo_client::workspace::WorkspaceError>()
             {
-                return daily::report_workspace(failure);
+                return daily::report_workspace(failure, explicit_vault);
             }
             eprintln!("mcbtodo: {error:#}");
             if setup && let Some(failure) = error.downcast_ref::<SetupFailure>() {

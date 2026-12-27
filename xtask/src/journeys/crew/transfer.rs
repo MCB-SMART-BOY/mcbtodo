@@ -157,12 +157,12 @@ pub(super) fn retire_founder(ws: &Workspace, service: &mut Daemon, m: &Value) ->
     })?;
     ws.cli(&["revoke", text(&m["interim"])?])?;
     ws.cli(&["revoke", text(&m["initial"])?])?;
-    denied(ws, &["whoami"], "no local manager binding")?;
+    denied(ws, &["whoami"], "authentication")?;
     let ordinary = target(ws, A);
     for task in ["Cutover", "Resume"] {
         ready(&ordinary, task)?;
         restart(ws, &ordinary, service)?;
-        denied(ws, &["whoami"], "no local manager binding")?;
+        denied(ws, &["whoami"], "authentication")?;
         denied(&ordinary, &["audit"], "permission_denied")?;
         complete(&ordinary, task)?;
     }
@@ -172,7 +172,7 @@ pub(super) fn retire_founder(ws: &Workspace, service: &mut Daemon, m: &Value) ->
     // The new administrator grants the service operator access to the
     // handover notes only after reconciling the entire audit.
     rights(&ordinary, json!(["read", "notes", "write"]))?;
-    denied(ws, &["whoami"], "no local manager binding")?;
+    denied(ws, &["whoami"], "authentication")?;
     ensure!(service.0.try_wait()?.is_none());
     Ok(())
 }

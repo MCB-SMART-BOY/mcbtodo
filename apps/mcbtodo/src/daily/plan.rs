@@ -107,9 +107,25 @@ pub(super) fn invocation(
         let path = root.to_str().filter(|s| !s.chars().any(char::is_control));
         match path {
             Some(path) => command.push_str(&format!(" --vault '{}'", path.replace('\'', "'\\''"))),
-            None => command.push_str(" --vault \"$VAULT_PATH\""),
+            None => command.push_str(ORIGINAL_VAULT),
         }
     }
+    options(command, zone, scope)
+}
+
+// An unset variable must stop a pasted recovery command before it can
+// accidentally query a different default workspace.
+const ORIGINAL_VAULT: &str = r#" --vault "${VAULT_PATH:?use the original --vault value}""#;
+
+pub(super) fn recovery(explicit: bool, zone: Option<chrono_tz::Tz>, scope: Option<Id>) -> String {
+    let mut command = String::from("mcbtodo");
+    if explicit {
+        command.push_str(ORIGINAL_VAULT);
+    }
+    options(command, zone, scope)
+}
+
+fn options(mut command: String, zone: Option<chrono_tz::Tz>, scope: Option<Id>) -> String {
     if let Some(zone) = zone {
         command.push_str(&format!(" --timezone {zone}"));
     }
@@ -153,7 +169,9 @@ pub(super) fn bind_notes(
     }
     let mut saved: mcbtodo_client::workspace::ScopeNotes = serde_json::from_slice(&data)
         .map_err(|_| invalid("expected the complete JSON response from mcbtodo notes"))?;
-    let current = client.notes().map_err(super::workspace_failure)?;
+    let current = client
+        .notes()
+        .map_err(|e| super::workspace_failure(e, false))?;
     saved.cursor.seq = current.cursor.seq;
     saved.cursor.digest.clone_from(&current.cursor.digest);
     if saved != *current {
@@ -230,7 +248,7 @@ pub(super) fn execute(
     format: Format,
     out: &mut impl Write,
 ) -> Result<(), Failure> {
-    run(command, format, out, "mcbtodo", |request| {
+    run(command, format, out, "mcbtodo", "mcbtodo", |request| {
         let write = !matches!(request, PlanRequest::List | PlanRequest::Show { .. });
         match request {
             PlanRequest::List => daemon_client::plans(paths).map(PlanResponse::Plans),
@@ -245,6 +263,7 @@ pub(super) fn run(
     format: Format,
     out: &mut impl Write,
     invocation: &str,
+    check: &str,
     mut call: impl FnMut(PlanRequest) -> Result<PlanResponse, Failure>,
 ) -> Result<(), Failure> {
     if [format.json, format.ids, format.plain]
@@ -313,7 +332,7 @@ pub(super) fn run(
                     return Err(invalid("expected plan"));
                 };
                 if plan.proof != proof {
-                    return Err(stale(id, invocation));
+                    return Err(stale(id, check));
                 }
                 plan.choices()
             };
@@ -338,16 +357,16 @@ pub(super) fn run(
             )
         {
             err.message.push_str(&format!(
-                ". Review the differences with {invocation} plan show {id}."
+                ". With the original identity review the differences with {check} plan show {id}."
             ));
         }
         if err.code == Some(ErrorCode::OutcomeUnknown) {
             let command = reviewed.map_or_else(
-                || format!("{invocation} plan list"),
-                |id| format!("{invocation} plan show {id}"),
+                || format!("{check} plan list"),
+                |id| format!("{check} plan show {id}"),
             );
             err.message = format!(
-                "outcome_unknown: write outcome unknown. Check {command} before any new write."
+                "outcome_unknown: write outcome unknown. Check {command} with the original identity before any new write."
             );
         }
         err

@@ -198,7 +198,12 @@ fn same_draft_needs_a_fresh_preview_after_recovery() -> Result<()> {
     };
     let stale = mcb(home).args(apply(proof)).output()?;
     assert_eq!(stale.status.code(), Some(4), "{stale:?}");
-    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale_version"));
+    let error = String::from_utf8_lossy(&stale.stderr);
+    assert!(stale.stdout.is_empty() && error.starts_with("mcbtodo: stale_plan_proof:"));
+    assert!(
+        error.contains(" --vault \"${VAULT_PATH:?") && error.contains(&format!("plan show {key}"))
+    );
+    assert!(!error.contains("copy") && !error.contains(proof));
     assert_eq!(
         json(home, &["--vault", "copy", "workspace", "head"])?,
         restored["head"]

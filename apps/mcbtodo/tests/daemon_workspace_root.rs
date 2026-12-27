@@ -16,7 +16,7 @@ use mcbtodo_domain::{
     Id,
     workspace::{
         Action, Request, TimeBlock,
-        service::{Command, FailureCode, Query, Reply},
+        service::{Command, FailureCode, FailureReason, Query, Reply},
     },
 };
 use mcbtodo_platform::WorkspacePaths;
@@ -112,7 +112,7 @@ fn single_owner_serializes_writers_and_never_opens_another_root() -> Result<()> 
             .count(),
         1
     );
-    assert!(results.iter().any(|r| matches!(r, Err(ProtocolError::Workspace(msg)) if msg.contains("stale workspace cursor"))));
+    assert!(results.iter().any(|r| matches!(r, Err(ProtocolError::WorkspaceFailure(failure)) if failure.code==FailureCode::Conflict && failure.reason==Some(FailureReason::StaleVersion))));
     drop(daemon);
     assert_eq!(Workspace::open(&root)?.snapshot()?.items.len(), 1);
     assert_eq!(Workspace::open(&other)?.head(), &other_head);
@@ -890,7 +890,7 @@ fn cli_plan_approval_and_undo_follow_the_current_team_member() -> Result<()> {
             let out = invoke(Some(from), &decide)?;
             assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
             assert!(
-                String::from_utf8_lossy(&out.stderr).contains("permission denied"),
+                String::from_utf8_lossy(&out.stderr).starts_with("mcbtodo: permission_denied:"),
                 "{out:?}"
             );
             Ok(())
