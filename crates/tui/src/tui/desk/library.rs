@@ -224,15 +224,8 @@ impl Request {
             desk.set_day(None)?;
             self.target = Target::Journal(Period::new(scale, desk.view.date)?, sheet);
         }
-        self.snapshot = Some(Snapshot::read(desk, self.target, self.chosen).with_context(
-            || {
-                if self.saved {
-                    "已保存，按 r 重新读取"
-                } else {
-                    "载入失败，按 r 重读"
-                }
-            },
-        )?);
+        self.snapshot =
+            Some(Snapshot::read(desk, self.target, self.chosen).context("载入失败，按 r 重读")?);
         Ok(())
     }
 }
@@ -568,6 +561,9 @@ pub(super) fn receive(ui: &mut Ui, reply: Option<Request>) {
     if let Some(reply) = reply {
         ui.feedback = None;
         if reply.saved {
+            if let Some(error) = ui.error.take() {
+                ui.error = Some(format!("已保存，按 r 重新读取 · {error}"));
+            }
             book.close();
             if let Some(edit) = &reply.edit {
                 book.directory.after(edit);

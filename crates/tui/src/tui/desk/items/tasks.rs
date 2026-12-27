@@ -547,6 +547,8 @@ pub(in crate::tui::desk) fn receive(ui: &mut Ui, request: Option<Request>) {
             ui.tasks.form = None;
             ui.feedback = Some(if ui.desk.write_status() == WriteStatus::Ready {
                 message.into()
+            } else if matches!(request.op, Operation::Foreground(..)) {
+                format!("{message}\n{}", crate::tui::desk::notice::write(&ui.desk))
             } else {
                 crate::tui::desk::notice::write(&ui.desk)
             });

@@ -154,6 +154,51 @@ fn failed_edit_keeps_input_for_copy_without_overwriting_a_changed_shared_plan() 
 }
 
 #[test]
+fn contract_unresolved_edit_locks_its_own_plan_until_reread() {
+    let mut ui = board();
+    let id = ui.desk.plan.as_ref().unwrap().id;
+    ctrl(&mut ui, Char('p'));
+    key(&mut ui, Char('e'));
+    ui.handle(Event::Paste("2026-12-21".into()));
+    let Action::Send(change) = key(&mut ui, Enter) else {
+        panic!()
+    };
+    ui.receive(Update {
+        version: 1,
+        desk: ui.desk.clone(),
+        feedback: None,
+        reply: Some(change),
+        error: Some(mcbtodo_client::desk::UnconfirmedPlan { id: Some(id) }.into()),
+    });
+    for _ in 0..2 {
+        assert_eq!(key(&mut ui, Enter), Action::Draw);
+    }
+    assert_eq!(ui.composer.as_ref().unwrap().text, "2026-12-21");
+    key(&mut ui, Esc);
+    assert_eq!(key(&mut ui, Char(' ')), Action::Draw);
+    assert_eq!(key(&mut ui, Char('1')), Action::Draw);
+    let mut other = board();
+    other.plan_warning = ui.plan_warning;
+    open_confirmation(&mut other);
+    assert_eq!(
+        key(&mut other, Char('y')),
+        Action::control(DeskAction::Confirm)
+    );
+    ui.receive(Update {
+        version: 2,
+        desk: ui.desk.clone(),
+        feedback: None,
+        reply: Some(Submission::Control(DeskAction::Plan(id))),
+        error: None,
+    });
+    assert!(ui.plan_warning.is_none());
+    assert_eq!(
+        key(&mut ui, Char(' ')),
+        Action::control(DeskAction::Toggle(0))
+    );
+}
+
+#[test]
 fn contract_issue_location_survives_rewording() {
     let mut ui = board();
     ctrl(&mut ui, Char('p'));

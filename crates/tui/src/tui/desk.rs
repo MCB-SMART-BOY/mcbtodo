@@ -715,9 +715,7 @@ impl Ui {
             } else if self.error.is_none()
                 && (matches!(control, Some(DeskAction::Plan(_) | DeskAction::PlanAt(_)))
                     || text.is_some_and(|s| s.split_whitespace().next() == Some("/plan")))
-                && self.plan_warning.is_some_and(|warning| {
-                    warning.id.is_none() || self.desk.plan.as_ref().map(|p| p.id) == warning.id
-                })
+                && self.plan_unresolved()
             {
                 self.plan_warning = None;
             }
@@ -1458,9 +1456,15 @@ impl Ui {
         self.route(key)
     }
 
+    fn plan_unresolved(&self) -> bool {
+        self.plan_warning.is_some_and(|warning| {
+            warning.id.is_none() || self.desk.plan.as_ref().map(|p| p.id) == warning.id
+        })
+    }
+
     fn can_confirm_plan(&self) -> bool {
         self.desk.confirm
-            && self.plan_warning.is_none()
+            && !self.plan_unresolved()
             && self.offline.is_none()
             && self
                 .desk
@@ -1555,12 +1559,25 @@ impl Ui {
         {
             return action;
         }
+        let plan_unresolved = self.plan_unresolved();
         if let Some(input) = &mut self.composer {
             let contextual = input.contextual();
             match key.code {
                 Esc => self.composer = None,
                 Enter if key.kind != KeyEventKind::Press => {}
                 Enter if input.text.trim().is_empty() && self.chat => {}
+                Enter
+                    if plan_unresolved
+                        && (matches!(input.field, Some(Field::Plan(_)))
+                            || input.field.is_none()
+                                && matches!(
+                                    input.text.split_whitespace().next(),
+                                    Some("/set" | "/toggle" | "/confirm")
+                                )) =>
+                {
+                    self.error =
+                        Some("计划回执待核对，勿重发。请保留输入，按 Esc 后用 /plan 重读".into());
+                }
                 Enter
                     if matches!(input.field, Some(Field::File(_) | Field::FileAt(_)))
                         && !self.inbox.current(&self.desk) =>

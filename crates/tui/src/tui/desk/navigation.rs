@@ -757,6 +757,10 @@ impl Ui {
                 self.feedback = Some("此项尚未创建或不在当前范围".into());
                 return Action::Draw;
             }
+            Char('1'..='9' | ' ' | 'e') if plan && self.plan_unresolved() => {
+                self.error = Some("计划回执待核对，请先用 /plan 重读".into());
+                return Action::Draw;
+            }
             Char(n @ '1'..='9')
                 if plan
                     && key.kind == KeyEventKind::Press

@@ -3,6 +3,7 @@
 use super::*;
 #[cfg(test)]
 use mcbtodo_client::desk::UnconfirmedPlan;
+use mcbtodo_client::workspace::{Phase, WorkspaceError};
 
 pub(super) fn dispatch(
     desk: &mut Desk,
@@ -32,16 +33,11 @@ pub(super) fn dispatch(
         (true, Err(_)) if desk.write_needs_refresh() => {
             "已收到回复，执行结束已保存，请刷新并核对计划，勿重复发送"
         }
-        (true, Err(end))
-            if end
-                .downcast_ref::<mcbtodo_client::workspace::WorkspaceError>()
-                .is_some_and(|e| e.phase == mcbtodo_client::workspace::Phase::Rejected) =>
-        {
-            "已收到回复，执行结束被拒绝，请重读执行并核对计划，勿重复发送"
-        }
-        (true, Err(_)) => {
-            "已收到回复，计划回执待核对。执行结束未确认，请查看执行记录和回执，勿重复发送"
-        }
+        (true, Err(end)) => match end.downcast_ref::<WorkspaceError>().map(|e| e.phase) {
+            Some(Phase::Rejected) => "已收到回复，执行结束被拒绝，请重读执行并核对计划，勿重复发送",
+            Some(Phase::NotSent) => "已收到回复，执行结束未发送，请重读执行并核对计划，勿重复发送",
+            _ => "已收到回复，计划回执待核对。执行结束未确认，请查看执行记录和回执，勿重复发送",
+        },
     };
     *receipt = Some(Reply::Saved(message));
     if let Some(plan) = plan_error {
@@ -181,6 +177,45 @@ mod tests {
         .unwrap_err();
         assert!(e.to_string().contains("已开始"));
         assert!(request.reply.is_none());
+    }
+
+    #[test]
+    fn contract_missing_plan_does_not_turn_an_unsent_finish_into_an_unknown_write() {
+        use mcbtodo_client::{
+            ClientError,
+            workspace::{OperationEffect, Phase, WorkspaceError},
+        };
+        let mut ui = board();
+        let mut receipt = None;
+        let id = Id::new_v4();
+        let error = dispatch(
+            &mut ui.desk,
+            &AtomicBool::new(false),
+            &mut receipt,
+            |_| Err(UnconfirmedPlan { id: Some(id) }.into()),
+            |_| {
+                Err(WorkspaceError {
+                    phase: Phase::NotSent,
+                    effect: OperationEffect::Receipt(id),
+                    cause: ClientError::Unavailable,
+                    scope: None,
+                    request_id: Some(id),
+                    plan_id: None,
+                    code: None,
+                    reason: None,
+                }
+                .into())
+            },
+        )
+        .unwrap_err();
+        assert!(error.is::<UnconfirmedPlan>());
+        let Some(Reply::Saved(message)) = receipt else {
+            panic!()
+        };
+        assert!(
+            message.contains("已收到回复") && message.contains("结束未发送"),
+            "{message}"
+        );
     }
 
     #[test]

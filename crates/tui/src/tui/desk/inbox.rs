@@ -213,13 +213,7 @@ impl Request {
                 return Ok(());
             }
         }
-        let env = desk.environment().with_context(|| {
-            if self.outcome == Some(Outcome::Saved) {
-                "已保存，按 r 重读收件箱"
-            } else {
-                "无法读取收件箱，按 r 重试"
-            }
-        })?;
+        let env = desk.environment().context("无法读取收件箱，按 r 重试")?;
         let mut loaded = Inbox::from_inventory(env, self.scope);
         loaded.read_sources(desk);
         self.loaded = Some(loaded);
@@ -338,6 +332,9 @@ impl Ui {
         if let (Some(edit), Some(outcome)) = (request.edit, request.outcome) {
             match outcome {
                 Outcome::Saved => {
+                    if let Some(error) = self.error.take() {
+                        self.error = Some(format!("已保存，按 r 重读收件箱 · {error}"));
+                    }
                     self.inbox.cursor = None;
                     self.composer = None;
                     self.feedback = Some(edit.success().into());
