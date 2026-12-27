@@ -272,7 +272,7 @@ fn readback(xml: &str) -> Result<String> {
 fn imported_rows(tsv: &str, with_new: bool) -> Result<()> {
     let mut seen = Vec::new();
     for title in [FIRST, SECOND, NEW_ITEM] {
-        let rows = title_rows(tsv, title, 170..275, PORTRAIT_ROWS);
+        let rows = portrait_list_rows(tsv, title);
         if title == NEW_ITEM && !with_new {
             ensure!(rows.is_empty(), "unexpected work before offline addition");
         } else {
@@ -529,6 +529,13 @@ mod tests {
         let final_list = format!("{initial}{}", ocr(NEW_ITEM, 387));
         imported_rows(&initial, false)?;
         imported_rows(&final_list, true)?;
+        let joined = final_list
+            .replace("223", "150")
+            .replace(FIRST, &format!("#ac54_{FIRST}"))
+            .replace(SECOND, &format!("#01ab_{SECOND}"))
+            .replace(NEW_ITEM, &format!("#5ac3_{NEW_ITEM}"));
+        imported_rows(&joined, true)?;
+        assert!(imported_rows(&joined, false).is_err());
         assert!(imported_rows(&initial, true).is_err());
         assert!(imported_rows(&final_list, false).is_err());
         assert!(imported_rows(&final_list.replace("387", "235"), true).is_err());

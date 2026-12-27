@@ -2012,9 +2012,25 @@ fn title_rows(
         .collect()
 }
 
+fn portrait_list_rows(tsv: &str, title: &str) -> Vec<usize> {
+    let mut rows = title_rows(tsv, title, 170..275, PORTRAIT_ROWS);
+    // On the 720px AVD a short ID begins at x=150, before the title
+    // column. Tesseract can merge the two as "#34ba_Meros-020-Offline".
+    // Only accept this exact cell shape. Count it alongside any separate
+    // hits so duplicate rows still fail the uniqueness check.
+    rows.extend(words(tsv).filter_map(|(x, y, word)| {
+        if x != 150 || !PORTRAIT_ROWS.contains(&y) {
+            return None;
+        }
+        let (id, text) = word.trim().strip_prefix('#')?.split_once('_')?;
+        (id.len() == 4 && id.bytes().all(|b| b.is_ascii_hexdigit()) && text == title).then_some(y)
+    }));
+    rows
+}
+
 fn check_list(tsv: &str, marker: &str, both: bool, display: Display) -> Result<()> {
     let rows = |text| match display {
-        Display::Portrait => title_rows(tsv, text, 170..275, PORTRAIT_ROWS),
+        Display::Portrait => portrait_list_rows(tsv, text),
         // The right-hand details pane can repeat the same title. Only count the list.
         Display::Landscape => title_rows(tsv, text, 150..500, 155..470),
     };
@@ -2694,6 +2710,31 @@ mod tests {
         );
         assert!(locate_button(&raw, Button::Create).is_err());
         assert!(locate_button(&raw[..16], Button::Create).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn merged_id_and_title_are_confined_to_the_list_and_counted_once() -> Result<()> {
+        let marker = "Meros-020-Offline";
+        let new = "5\t1\t1\t1\t5\t4\t222\t318\t181\t19\t91.038666\tGPUI-Offline-After\n";
+        let old = "5\t1\t1\t1\t6\t3\t150\t394\t250\t18\t0.000000\t#34ba_Meros-020-Offline\n";
+        let pair = format!("{new}{old}");
+        check_list(&pair, marker, true, Display::Portrait)?;
+        assert!(check_list(&pair, marker, true, Display::Landscape).is_err());
+        for bad in [
+            pair.replace("150", "34"),
+            pair.replace("394", "720"),
+            pair.replace("34ba", "34bg"),
+            pair.replace("34ba", "34b"),
+            pair.replace("34ba", "34ba0"),
+            pair.replace('#', ""),
+            pair.replace('_', "-"),
+            pair.replace("020", "021"),
+            pair.replace(marker, &format!("{marker}Extra")),
+            format!("{pair}{}", old.replace("150", "223").replace("#34ba_", "")),
+        ] {
+            assert!(check_list(&bad, marker, true, Display::Portrait).is_err());
+        }
         Ok(())
     }
 
