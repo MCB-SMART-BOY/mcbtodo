@@ -6,7 +6,7 @@ use std::{cell::Cell, collections::HashMap, sync::mpsc, time::Duration};
 use anyhow::{Context, Result, bail};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use mcbtodo_client::desk::{
-    AgentApproval, AgentProgram, AgentSelection, Desk, DeskAction, Message,
+    AgentApproval, AgentProgram, AgentSelection, Desk, DeskAction, Message, QuestionProgress,
 };
 use mcbtodo_domain::{Edit, Id, planning::PlanStatus, workspace::service::Row};
 #[cfg(test)]
@@ -163,6 +163,11 @@ fn serve_window(
         let mut feedback = None;
         let (reply, result) = match input.recv_timeout(Duration::from_millis(750)) {
             Ok(mut request) => {
+                // Even a cancelled or stale request must have its own evidence.
+                // The serial worker returns this Desk with exactly this request.
+                if request.body.turn() {
+                    desk.reset_turn_progress();
+                }
                 let result = if request.body == Submission::Reconnect {
                     #[cfg(target_os = "linux")]
                     let result = desk.reconnect();
@@ -416,6 +421,7 @@ struct Ui {
     offline: Option<String>,
     composer: Option<Composer>,
     sent: Option<Composer>,
+    recovery: Option<attachments::Recovery>,
     approval_pages: ReviewViewport,
     chat: bool,
     drafts: HashMap<(Id, Id, Id), Composer>,
@@ -496,6 +502,7 @@ impl Ui {
             offline: None,
             composer: None,
             sent: None,
+            recovery: None,
             approval_pages: Default::default(),
             chat: false,
             drafts: HashMap::new(),
@@ -595,8 +602,26 @@ impl Ui {
         let old_plan = self.desk.plan.as_ref().map(|p| p.id);
         let finished = update.reply.is_some();
         let uncertain_plan = update.error.as_ref().and_then(notice::uncertain_plan);
-        let error = update.error.as_ref().map(notice::message);
+        let progress = if update.reply.as_ref().is_some_and(Submission::turn) {
+            update.desk.question_progress()
+        } else {
+            QuestionProgress::NotSent
+        };
+        let error = update.error.as_ref().map(|e| notice::question(e, progress));
         let sent = if finished { self.sent.take() } else { None };
+        if progress != QuestionProgress::NotSent {
+            self.recovery = match (&sent, &update.reply) {
+                (Some(old), _) if progress == QuestionProgress::Unknown => {
+                    attachments::Recovery::from_input(&self.desk, &old.text)
+                }
+                (_, Some(Submission::Tasks(request))) if progress == QuestionProgress::Unknown => {
+                    request
+                        .question()
+                        .and_then(|s| attachments::Recovery::from_input(&self.desk, s))
+                }
+                _ => None,
+            };
+        }
         let (control, text) = match &update.reply {
             Some(Submission::Control(action)) => (Some(action), None),
             Some(Submission::Text(text)) => (None, Some(text.as_str())),
@@ -652,6 +677,9 @@ impl Ui {
             && !switching
         {
             self.feedback = update.feedback.or_else(|| {
+                if progress != QuestionProgress::NotSent {
+                    return update.desk.question_reply().map(|reply| reply.text.clone());
+                }
                 if finished
                     && !update
                         .reply
@@ -692,6 +720,7 @@ impl Ui {
         }
         if switching || thread_changed {
             self.attachments = Default::default();
+            self.recovery = None;
             preferences::reload(self);
         }
         if board_changed {
@@ -776,14 +805,17 @@ impl Ui {
             self.detail = false;
         }
         if let Some(old) = sent {
-            // Only plan publication is unknown. The adapter already replied,
-            // so restoring the sent question would invite a duplicate turn.
-            if uncertain_plan.is_none()
-                && self.error.is_some()
-                && self.composer.as_ref().is_none_or(|d| d.text.is_empty())
-            {
+            let unsent = progress == QuestionProgress::NotSent
+                && uncertain_plan.is_none()
+                && !switching
+                && !thread_changed
+                && self.error.is_some();
+            if unsent && self.composer.as_ref().is_none_or(|d| d.text.is_empty()) {
                 self.composer = Some(old);
             } else {
+                if unsent {
+                    self.recovery = attachments::Recovery::from_input(&self.desk, &old.text);
+                }
                 // The next draft has never been sent and may not inherit attachments.
                 self.attachments = Default::default();
             }
@@ -982,6 +1014,7 @@ impl Ui {
             .map(|r| super::daily::escaped(&r.item.title));
         self.composer = Some(Composer {
             cursor: text.len(),
+            recalled_for: None,
             text,
             version: self.version,
             focus,
@@ -1309,6 +1342,17 @@ impl Ui {
         }
         if self.chat {
             let control = key.modifiers.contains(KeyModifiers::CONTROL);
+            if (code == Enter || control && matches!(code, Char('t' | 'g')))
+                && self
+                    .composer
+                    .as_ref()
+                    .and_then(|c| c.recalled_for.as_deref())
+                    .is_some_and(|to| *to != attachments::Recipient::of(&self.desk))
+            {
+                self.error =
+                    Some("接收方已变化，未发送。请切回原会话和程序，或按 Ctrl+U 清空".into());
+                return Action::Draw;
+            }
             match code {
                 Tab => {
                     if let Some(input) = &mut self.composer
@@ -1384,9 +1428,7 @@ impl Ui {
                 Char('r')
                     if control && self.composer.as_ref().is_some_and(|c| c.text.is_empty()) =>
                 {
-                    if let Some(prompt) = self.desk.retry_prompt() {
-                        return self.compose(prompt);
-                    }
+                    return attachments::recover(self);
                 }
                 Char('s') if control => self.picker = Some(self.desk.scope),
                 PageUp | Up => {
@@ -1459,11 +1501,15 @@ impl Ui {
     fn plan_unresolved(&self) -> bool {
         self.plan_warning.is_some_and(|warning| {
             warning.id.is_none() || self.desk.plan.as_ref().map(|p| p.id) == warning.id
-        })
+        }) || self
+            .desk
+            .plan
+            .as_ref()
+            .is_some_and(|p| self.desk.plan_needs_recheck(p.id))
     }
 
     fn can_confirm_plan(&self) -> bool {
-        self.desk.confirm
+        self.desk.can_confirm()
             && !self.plan_unresolved()
             && self.offline.is_none()
             && self
@@ -1471,7 +1517,6 @@ impl Ui {
                 .plan
                 .as_ref()
                 .is_some_and(|plan| self.reviewed.permits(plan))
-            && self.desk.write_status() == mcbtodo_client::desk::WriteStatus::Ready
     }
 
     fn scope_index(&self, scope: Id) -> usize {
@@ -1483,13 +1528,14 @@ impl Ui {
     }
 
     fn start_turn(&mut self, body: &Submission) {
-        if self.chat
-            && (matches!(body, Submission::Attach(r) if r.sending())
-                || matches!(body,Submission::Text(s) if s.split_whitespace().next()==Some("/ask"))
-                || matches!(body, Submission::Control(DeskAction::Ask { .. })))
+        if matches!(body, Submission::Attach(r) if r.sending())
+            || matches!(body,Submission::Text(s) if s.split_whitespace().next()==Some("/ask"))
+            || matches!(body, Submission::Control(DeskAction::Ask { .. }))
         {
             self.sent = self.composer.take();
-            self.compose("");
+            if self.chat {
+                self.compose("");
+            }
         }
     }
 
@@ -1809,6 +1855,7 @@ enum Field {
 
 struct Composer {
     text: String,
+    recalled_for: Option<Box<attachments::Recipient>>,
     cursor: usize,
     version: u64,
     focus: Option<Id>,
@@ -1860,6 +1907,9 @@ impl Composer {
     }
 
     fn contextual(&self) -> bool {
+        if self.recalled_for.is_some() {
+            return true;
+        }
         if let Some(field) = self.field {
             return field != Field::Add;
         }

@@ -21,7 +21,18 @@ pub(super) fn dispatch(
     let plan_error = match ask(desk) {
         Ok(()) => None,
         Err(e) if crate::tui::desk::notice::uncertain_plan(&e).is_some() => Some(e),
-        Err(e) => return Err(e.context("前台回复未确认，请先核对会话与执行，勿重复发送")),
+        Err(e) => {
+            use mcbtodo_client::desk::QuestionProgress;
+            let message = match desk.question_progress() {
+                QuestionProgress::NotSent => {
+                    return Err(e.context("问题未发送，共享计时已开始，请按 T 核对执行"));
+                }
+                QuestionProgress::Unknown => "提问已发出，结果未知。请按 T 核对执行，勿重发",
+                QuestionProgress::Received => "已收到回复，后续操作失败。请按 T 核对执行，勿重发",
+            };
+            *receipt = Some(Reply::Dispatched(message));
+            return Err(e.context(message));
+        }
     };
     // Keep this receipt even when the independent finish or publication
     // returns an error. A matching sent draft must not become unsent again.
@@ -231,7 +242,7 @@ mod tests {
             |_| panic!("missing reply"),
         )
         .unwrap_err();
-        assert!(e.to_string().contains("回复未确认"));
+        assert!(e.to_string().contains("问题未发送"));
         assert!(receipt.is_none());
         for plan_pending in [false, true] {
             for finish_pending in [false, true] {

@@ -535,7 +535,7 @@ pub(in crate::tui::desk) fn receive(ui: &mut Ui, request: Option<Request>) {
         Reply::Jump(item, run) => {
             locate(ui, item, run);
         }
-        Reply::Saved(message) => {
+        Reply::Saved(message) | Reply::Dispatched(message) => {
             if let Operation::Foreground(_, chat, text, _) = &request.op
                 && ui.tasks.form.as_ref().is_some_and(|form| form.from_chat)
             {

@@ -64,6 +64,8 @@ struct Inspected {
 
 fn setup_notice(err: &anyhow::Error) -> String {
     match SetupIssue::classify(err) {
+        Some(SetupIssue::MissingCore) => "未找到 mcbtodo 核心程序，请检查安装位置",
+        Some(SetupIssue::CorePermission) => "无法启动 mcbtodo 核心程序，请核对执行权限",
         Some(SetupIssue::OwnerBusy) => "工作区正在使用，请先关闭其他写入者和原服务",
         Some(SetupIssue::RootChanged) => "工作区或世代已经改变，请重新选择目录",
         Some(SetupIssue::DestinationExists) => "目标已存在，保留原文件，请重新核对位置",
@@ -423,6 +425,14 @@ mod tests {
         assert!(read.contains("读取权限") && !read.contains("doctor"));
         assert!(mismatch.contains("doctor") && !mismatch.contains("读取权限"));
         assert!(!read.contains("PRIVATE") && !mismatch.contains("PRIVATE"));
+        for (issue, expected) in [
+            (SetupIssue::MissingCore, "安装位置"),
+            (SetupIssue::CorePermission, "执行权限"),
+            (SetupIssue::Incompatible, "版本"),
+        ] {
+            let label = setup_notice(&anyhow::Error::new(issue).context("PRIVATE_PATH"));
+            assert!(label.contains(expected) && !label.contains("PRIVATE"));
+        }
     }
     #[test]
     fn editing_path_and_invalid_zone_cannot_authorize_creation() -> Result<()> {

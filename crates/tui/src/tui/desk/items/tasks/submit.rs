@@ -35,6 +35,7 @@ pub(super) enum Reply {
     Jump(Id, Id),
     Members(HashMap<Id, String>),
     Saved(&'static str),
+    Dispatched(&'static str),
 }
 
 // Job snapshots carry private instruction text and must never appear in Debug.
@@ -70,6 +71,12 @@ impl Request {
     }
     pub(in crate::tui::desk) fn foreground(&self) -> bool {
         matches!(self.op, Operation::Foreground(..))
+    }
+    pub(in crate::tui::desk) fn question(&self) -> Option<&str> {
+        match &self.op {
+            Operation::Foreground(_, _, text, _) => Some(text),
+            _ => None,
+        }
     }
     pub(in crate::tui::desk) fn changes_scope(&self) -> bool {
         matches!(self.op, Operation::Locate(home, ..) if home != self.seen.scope)

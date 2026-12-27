@@ -990,8 +990,10 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
                     "/time" | "/due" | "/edit" | "/clear" | "/unschedule" | "/add" | "/done"
                     | "/quick" | "/undo",
                 ) => "Enter 立即写入 · 可并行安排 · Esc 返回",
-                None if ui.chat && ui.desk.retry_prompt().is_some() => {
-                    "Ctrl+R 取回问题 · F2 选择 Agent"
+                None if ui.chat
+                    && (ui.recovery.is_some() || ui.desk.interrupted_prompt().is_some()) =>
+                {
+                    "Ctrl+R 核对提问 · F2 选择 Agent"
                 }
                 Some("/ask") if ui.chat && ui.desk.agent_name() == "local" => {
                     "F2 选择 Agent 后再发送"

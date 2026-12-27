@@ -17,6 +17,8 @@ use ratatui::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Recipient {
+    root: Id,
+    epoch: Id,
     user: Id,
     session: Option<Id>,
     scope: Id,
@@ -29,6 +31,8 @@ pub(super) struct Recipient {
 impl Recipient {
     pub(super) fn of(d: &Desk) -> Self {
         Self {
+            root: d.view.cursor.root,
+            epoch: d.view.cursor.epoch,
             user: d.user_id(),
             session: d.session_id(),
             scope: d.scope,
@@ -39,6 +43,62 @@ impl Recipient {
             service: d.active_service_id(),
         }
     }
+}
+
+// Only the original editor owns reusable text. A transcript can include a
+// resolved work item, skill or excerpt and is never an input source.
+pub(super) struct Recovery {
+    to: Recipient,
+    text: String,
+}
+impl Recovery {
+    pub(super) fn from_input(desk: &Desk, text: &str) -> Option<Self> {
+        let text = if Desk::shares_focus(text) {
+            let args = text.trim_start().strip_prefix("/ask")?.trim_start();
+            let prompt = args.strip_prefix("--focus")?.trim_start();
+            let command = format!("/ask {prompt}");
+            if Desk::shares_focus(&command) {
+                return None;
+            }
+            command
+        } else {
+            text.to_owned()
+        };
+        Some(Self {
+            to: Recipient::of(desk),
+            text,
+        })
+    }
+}
+
+pub(super) fn recover(ui: &mut Ui) -> Action {
+    if let Some(saved) = &ui.recovery
+        && saved.to == Recipient::of(&ui.desk)
+    {
+        if !ui.attachments.selection.empty() {
+            ui.error = Some("请先用 Ctrl+X 移除当前附件，再取回问题".into());
+            return Action::Draw;
+        }
+        let to = Box::new(saved.to.clone());
+        ui.compose(saved.text.clone());
+        if let Some(input) = &mut ui.composer {
+            input.recalled_for = Some(to);
+        }
+        ui.error = Some("已取回原文，未重发。请核对上次结果，重新选择工作和材料".into());
+        return Action::Draw;
+    }
+    if ui.recovery.is_some() || ui.desk.interrupted_prompt().is_some() {
+        return chats::interrupted(ui);
+    }
+    ui.error = Some("没有可取回的问题，请按 F4 核对历史".into());
+    Action::Draw
+}
+
+pub(super) fn interrupted_text(ui: &Ui) -> &str {
+    if let Some(saved) = &ui.recovery {
+        return &saved.text;
+    }
+    ui.desk.interrupted_prompt().unwrap_or("请按 F4 核对历史")
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
@@ -233,7 +293,7 @@ pub(super) enum Request {
     Load(Reference),
     Skills(Vec<VaultSkill>),
     Vault(usize, bool, String),
-    Send(Selection, String),
+    Send(Box<Selection>, String),
 }
 impl Request {
     pub(super) fn sending(&self) -> bool {
@@ -720,7 +780,7 @@ pub(super) fn submit(ui: &mut Ui) -> Option<Action> {
         ui.error = Some(e.to_string());
         return Some(Action::Draw);
     }
-    Some(Request::Send(selected, draft.text.clone()).action())
+    Some(Request::Send(Box::new(selected), draft.text.clone()).action())
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
@@ -844,6 +904,11 @@ pub(super) fn timed(ui: &mut Ui) -> Action {
     action
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod delivery;
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use delivery::exercise_delivery;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -899,6 +964,33 @@ mod tests {
         ui.handle(Event::Key(KeyEvent::new(Char('x'), KeyModifiers::CONTROL)));
         assert!(ui.attachments.selection.empty());
         assert_eq!(key(&mut ui, Enter), Action::text("/done"));
+    }
+    #[test]
+    fn cancelled_send_preserves_both_inputs_without_carrying_over_materials() {
+        let mut ui = board();
+        ui.open_chat();
+        ui.compose("上次输入");
+        ui.attachments.selection.docs.push(work());
+        ui.attachments.selection.recipient = Some(Recipient::of(&ui.desk));
+        let Action::Send(body) = key(&mut ui, Enter) else {
+            panic!()
+        };
+        ui.start_turn(&body);
+        ui.busy = true;
+        ui.handle(Event::Paste("下一条".into()));
+        ui.receive(Update {
+            version: 1,
+            desk: ui.desk.clone(),
+            feedback: None,
+            reply: Some(body),
+            error: Some(anyhow::anyhow!("取消")),
+        });
+        assert_eq!(ui.composer.as_ref().unwrap().text, "下一条");
+        assert!(ui.attachments.selection.empty());
+        ui.compose("");
+        ui.handle(Event::Key(KeyEvent::new(Char('r'), KeyModifiers::CONTROL)));
+        assert_eq!(ui.composer.as_ref().unwrap().text, "上次输入");
+        assert!(ui.attachments.selection.empty());
     }
     #[test]
     fn next_draft_is_never_sent_automatically_or_lost_on_success() {
