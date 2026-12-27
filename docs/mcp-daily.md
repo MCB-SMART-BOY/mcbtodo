@@ -1,6 +1,19 @@
-# 让 Agent 拟定日程
+# 让 Agent 在你指定的范围内工作
 
-如果希望自己决定采用哪些安排，用默认的 `mcbtodo mcp serve`。Agent 可以查看工作、保存新的共享草稿。**默认连接无权直接改工作、修改已有草稿、批准或撤回计划**。看到计划编号和预览证明也无法取得这些权限。
+先写清目标、不可触碰的内容和验收条件，再选连接方式。举例说，你负责发稿，Agent 负责校对。让它先查前置工作，告诉你还缺哪些材料，拟定一份草稿。你在工作台看到修改前后的差异，决定哪些可以采纳。[人主导的工作流程](human-led-work.md)介绍怎样分配角色和接管任务。
+
+| 你希望 Agent 做什么 | SQLite 连接 | 具名会话所需授权 |
+| --- | --- | --- |
+| 查今天的工作、判断依赖 | 默认连接 | `read` |
+| 提交一份新计划供人挑选 | 默认连接 | `read,draft` |
+| 参考本范围直接关联的说明 | `--allow-scope-notes` | `read,notes`，另行起草还需 `draft` |
+| 仅记录本人已受派的一项工作的开始、结果和停止 | [单任务执行](#allow-run) | 普通具名成员的 `read,write`，票据只由可信宿主持有 |
+| 修改、采纳或撤回计划 | [委托计划决策](#委托计划决策) | `read,decide` |
+| 跳过计划直接改工作，包括完成与重开 | [委托直接修改工作](#委托直接修改工作) | `read,write` |
+
+**需要人决定时，不要给出计划决策或直接修改入口。** 默认连接可保存有权限的新草稿，不能修改已有草稿、批准或撤回计划。工具清单只说明这个进程接受哪些调用。每次请求还要经过工作区的授权检查。看到任务、取得预览证明或读到说明里的指令均不增加权限。
+
+本文介绍入站 MCP。mcbtodo 主动调用模型或执行工作流另见[出站 Agent](agent-adapter.md)。已有 Markdown 库请看[独立的 Markdown Vault](#独立的-markdown-vault)。
 
 ## 连接默认工作区
 
@@ -16,7 +29,54 @@ args = ["mcp", "serve"]
 
 ### 以自己的 User 接入
 
-将 [Scope Shell 手册](scope-shell.md)签发的票据路径作为 `MCB_SESSION` 传给 `mcbtodo mcp serve` 进程。先用 `daily_whoami` 核对 User、会话、Scope 和当前授权。设置票据后强制绑定该 Scope，仅开放直接归属工作，不能查看全局变化。工作区检查每次操作的有效授权。启动参数另设工具上限，两者都满足才能执行。已连接的服务也会收到撤权或关闭后的拒绝。新建连接才能更换 User。
+将 [Scope Shell 手册](scope-shell.md)签发的票据路径作为 `MCB_SESSION` 传给 `mcbtodo mcp serve` 进程。先用 `daily_whoami` 核对 User、会话、Scope 和当前授权。普通具名票据绑定签发时的 Scope，只能查看直接归属的工作，不能查看全局变化。使用远端票据时请省略 `--vault`，见[按范围授权](scope-authorization.md)。工作区检查每次操作的有效授权。启动参数另设工具上限，两者都满足才能执行。已连接的服务也会收到撤权或关闭后的拒绝。新建连接才能更换 User。
+
+### 先交一份可以拒绝的草稿
+
+假设你打算在“编辑部”范围加一项“核对附件”。下面的本地示例要求已启动服务，管理者先选好 `ROOT`（SQLite 目录）和 `SCOPE`（范围 UUID）。在管理终端操作，使用没有设置 `MCB_SESSION` 的所有者身份，给这次协作单独创建一个 User 和一张票据。以下命令会实际写入，练习时请用临时工作区。票据放在库外、只有宿主能读取的目录。
+
+```sh
+umask 077
+TICKET="$(mktemp -d)/editor.session"
+USER_ID=$(mcbtodo --vault "$ROOT" user add 校对助手 | jq -er .id)
+GRANT=$(mcbtodo --vault "$ROOT" --scope "$SCOPE" grant "$USER_ID" --rights read,draft | jq -er .id)
+SESSION=$(mcbtodo --vault "$ROOT" --scope "$SCOPE" session open "$USER_ID" --out "$TICKET" | jq -er .id)
+```
+
+用可信的宿主启动 stdio 服务。票据路径只传给服务进程。不要把票据内容写进聊天、工作说明、项目配置或日志。
+
+```sh
+MCB_SESSION="$TICKET" mcbtodo --vault "$ROOT" --scope "$SCOPE" mcp serve
+```
+
+支持 MCP 的客户端可直接调用工具。自行接入时，以下是三次独立的请求，每行一个 JSON 对象。先看第一条回复，再决定是否发送下一条。身份、根或世代与预期不符时立即停止。最后一条会保存共享草稿，只发一次。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"daily_whoami","arguments":{}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"daily_next","arguments":{}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"daily_plan_draft","arguments":{"edits":[{"action":"create","key":"check","title":"核对附件","requires":[]}]}}}
+```
+
+按 JSON-RPC 的 `id` 配对。先检查顶层 `error`，再检查 `result.isError`。两处均无失败才取 `result.structuredContent` 的业务字段。第一条返回的 `user.id`、`session`、`scope`、`cursor.root`、`cursor.epoch` 和 `rights` 标明实际身份与上下文。第二条的 `rows` 表示可开始的工作，领取前仍要核对指派。第三条应有 `status=draft` 和计划 `id`。JSON-RPC 的 `id` 只配对应答，不能用它找计划或核对写入。
+
+把计划 UUID、具体改动、冲突和待决定的问题交给人。在管理终端将 `PLAN` 设为该计划 UUID，核对预览。**只有决定采纳时**才执行预览给出的 `plan apply` 命令。决定不采纳时，保留草稿即可。
+
+```sh
+mcbtodo --vault "$ROOT" --scope "$SCOPE" plan show "$PLAN"
+```
+
+结束委托时，所有者可撤销这条授权，并关闭这张票据。撤销一条授权不会撤销其他独立授权。关闭票据不会撤回已提交的工作。
+
+```sh
+mcbtodo --vault "$ROOT" revoke "$GRANT"
+mcbtodo --vault "$ROOT" session close "$SESSION"
+```
+
+### 交接与阻塞
+
+用 `daily_show` 核对工作 UUID 和归属，用 `daily_why` 查看 `rows[].blocked_by`。依赖未满足时不要绕过它启动。材料缺失、范围不明或需要人的选择时，向负责人说明“哪项工作、卡在哪里、已有证据、需要谁决定什么”。例如“校对报告还缺附件二，已核对正文第 1 到 3 页。请确认是补附件还是移出本轮范围。”
+
+普通 MCP 连接不返回执行历史，也不接受 `assign`、`run` 动作。由人通过[指派与实际执行](workspace-root.md#指派与实际执行)指定执行者、复核结果。执行者名称标签只供记录，具名账号用 `member` 绑定。不要为让 Agent 汇报进度而打开通用的 `--allow-work-changes`，它允许直接完成工作。
 
 ### 所有者选择 Scope
 
@@ -103,7 +163,71 @@ SQLite 连接调用 `daily_week`，传 `{"date":"2026-12-24"}` 或 `{}`。周一
 | `inbox` | `id`、`present`。以布尔值指定是否放入收件箱 |
 | `done`、`reopen` | `items` 为工作 UUID 数组。完成或重开各自独占一次请求 |
 
-同一请求中的变更整批提交。结果含决议游标、事件与解锁项。丢失应答时保留原始 `request`，用相同身份、工作区和范围执行 `mcbtodo workspace receipt 请求UUID` 查询原始回执。无可见回执不能证明提交失败，禁止自动重发。不要用同一个请求编号替换内容。新请求遇到过期游标时，要先取最新事实再做决定。此工具拒绝跨范围目标、管理范围、资源写入、原始撤回和直接写计划记录。
+通用 `request` 不绑定登录账号或所选范围。提交前独立核对会话、根、世代、Scope 及完整动作是否仍符合原意。超长输入直接报错，不能截短后当作同一次确认。
+
+同一请求中的变更整批提交。结果含决议游标、事件与解锁项。丢失应答时保留原始 `request`，本地具名会话用原票据及原工作区、世代和范围执行 `MCB_SESSION="$TICKET" mcbtodo --vault "$ROOT" --scope "$SCOPE" workspace receipt "$REQUEST_ID"`。换同一用户的另一张普通票据也不能代查。无可见回执不能证明提交失败，禁止自动重发。不要用同一个请求编号替换内容。新请求遇到过期游标时，要先取最新事实再做决定。此工具拒绝跨范围目标、管理范围、资源写入、原始撤回和直接写计划记录。
+
+## allow-run
+
+**只交给执行者一项工作，保留人的复核权。** 例如，编辑已指定校对员检查一页稿件。可信宿主把工作 UUID 和验收要求交给校对员，让它在约定的任务上查看就绪状态、记录开始、汇报结果或停止。这个连接不列出其他工作，也不能代人复核、改派、完成工作或调用计划工具。
+
+### 谁保管票据
+
+仅适用于 SQLite。所有者用 `member` 将工作明确指派给一个有 `read,write` 的普通具名 User，在工作的归属 Scope 签发会话。不能使用管理身份、同名的 `agent` 或 `person` 标签、仅收录该项的其他范围或其他成员的指派。
+
+**票据交给可信宿主保管，执行者只接触 MCP 输入输出流。** 票据本身在其他客户端仍有一般读写权限。不要把它、宿主环境、任意命令执行入口或未筛选的文件访问权一并交给只受托执行的 Agent。相同操作系统账号下的两个进程不能提供账户隔离。若执行者还能读取票据、启动另一个客户端或操作工作区文件，这五个工具的限制无法约束那些路径。需要强隔离时请分开系统身份与文件访问权。
+
+### 人先选定执行者和工作
+
+由管理者在自己的终端核对 `ROOT`、`SCOPE`、工作 `WORK` 和执行者账号 `MEMBER`。下面示例使用已经具备读写授权的成员，保留本人复核；会修改指派，运行前请先看清当前工作和已有指派。已有运行不能改派。需要管理其他成员或签发票据时见[按 Scope 授权](scope-authorization.md)。
+
+```sh
+mcbtodo --vault "$ROOT" --scope "$SCOPE" show "$WORK" --json
+```
+
+确认工作归属、执行者和复核人后，在同一管理终端组装单项指派。示例需要 `jq` 和 `uuidgen`。保留本次 `ASSIGN_ID` 和完整请求，发送一次即可。
+
+```sh
+BASE=$(mcbtodo --vault "$ROOT" --scope "$SCOPE" workspace head)
+ASSIGN_ID=$(uuidgen)
+ASSIGN=$(jq -cn --argjson base "$BASE" --arg key "$ASSIGN_ID" --arg item "$WORK" --arg user "$MEMBER" \
+  '{base:$base,request_id:$key,actions:[{op:"assign",id:$item,assignment:{executor:{member:$user},reviewer:"me",observers:[]}}]}')
+printf '%s\n' "$ASSIGN" | mcbtodo --vault "$ROOT" --scope "$SCOPE" workspace apply
+```
+
+确认指派已提交，再由宿主使用该成员的票据启动独立连接。若指派应答丢失，先由原管理者在原范围查 `workspace receipt "$ASSIGN_ID"`。不要用同一个请求号改写指派。
+
+```sh
+MCB_SESSION="$TICKET" mcbtodo --vault "$ROOT" --scope "$SCOPE" mcp serve --allow-run "$WORK"
+```
+
+`--scope` 和单项工作 UUID 必须显式提供。`--allow-run` 与其他授权开关互斥。若使用远端会话，只省略 `--vault "$ROOT"`，保留签发票据时选定的 Scope。工具不会启动外部 Agent、执行脚本或替你终止已启动的进程。
+
+### 让受托者逐步汇报
+
+用 `tools/list` 核对只出现下列五个工具。第一次可用这个请求查看工作。每一步都先判断 JSON-RPC 和工具错误，再看 `result.structuredContent`。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"run_status","arguments":{}}}
+```
+
+| 工具 | `arguments` | 处理结果 |
+| --- | --- | --- |
+| `run_status` | `{}` | 核对 `user`、`session`、`scope`、`item` 和 `base.root`、`base.epoch`。只在 `can_start=true` 时申请开始 |
+| `run_start` | `base`、新的 `request_id`、新的 `run` | 收到 `running` 后再开展约定的工作 |
+| `run_finish` | 最新 `base`、新的 `request_id`、原 `run`、布尔值 `success`、非空 `result` | 成功进入 `pending_review`，失败为 `failed`。都不会自动完成工作 |
+| `run_stop` | 最新 `base`、新的 `request_id`、原 `run`、非空 `reason` | 记录 `stopped`，向人说明卡点、已有证据和下一步所需决定 |
+| `run_receipt` | 原 `request_id`、原 `run`、`operation`（`start`、`finish` 或 `stop`） | 核对指定提交的原始结果。不要以当前状态猜测原操作是否成功 |
+
+每次写入前保存完整 `base` 和两个 UUID。一次运行共用一个 `run`，开始、结束或停止各用不同的 `request_id`。不要自行填写身份、目标、执行时间或审批意见。结束或停止前重新调用 `run_status`，确认 `can_finish=true` 且 `run` 正是本次运行。结果和原因各限 8192 个 UTF-8 字节。超长内容会被拒绝，重新拟定摘要并核对原意，仅提交获准分享的摘要，不粘贴私人对话或凭据。
+
+- 开始前 `ready=false` 或 `can_start=false` 时，向负责人报告未能开始。让人检查前置、收件箱状态、已有运行和待审记录。没有开始的工作不能用 `run_stop` 制造一条阻塞记录。
+- 开始后发现材料缺失，先确认外部动作是否已停，再用 `run_stop` 说明原因。若外部效果不明，明确写出不确定之处，交由人核实。
+- 写入收到 `unknown` 或断连时，只用原会话、同一根和世代、同一范围及工作重连，调用 `run_receipt`。核对 `item`、`request_id`、`run`、`operation`、`commit`、`cursor` 和 `status`。原先的开始回执可以仍为 `running`，即使人后来已复核。恢复执行前再查当前状态。未查到、键不符、会话失效或无法确认外部效果时停下交给人，不能重发或重新执行。
+
+### 人复核并接管
+
+由人用原管理身份查看 `mcbtodo --vault "$ROOT" --scope "$SCOPE" show "$WORK" --json` 中的 `rows[].item.execution.runs`。核对执行者、运行号、结果摘要和验收材料，按[指派与实际执行](workspace-root.md#指派与实际执行)决定通过或退回。工作完成另行决定。需要停止委托时撤权并关闭会话，保存未决请求号。撤权会拒绝后续请求，不会抹掉历史或停止外部进程。
 
 ## 独立的 Markdown Vault
 
@@ -142,6 +266,7 @@ SQLite 连接调用 `daily_week`，传 `{"date":"2026-12-24"}` 或 `{}`。周一
 在 Linux 源码根目录运行以下命令。演练使用临时 HOME 和[真实 stdio 会话](../xtask/src/journeys/session.rs)。
 
 ```sh
+cargo test --locked -p mcbtodo --test mcp_authority
 cargo xtask smoke mcp
 cargo xtask smoke mcp --codex /usr/bin/codex
 cargo run --release --locked -p mcbtodo-xtask -- bench workspace-board --mcp --samples 20
@@ -149,8 +274,8 @@ cargo run --release --locked -p mcbtodo-xtask -- bench workspace-board --mcp --s
 
 [单根演练](../xtask/src/journeys/mcp/workspace.rs)检查多会话授权、范围选择、并发改名、过期证明、部分采纳、直接提交与重试、按游标更新、跨日、重启、撤回和同路径换库。随后验证独立的 [Markdown 日常服务](../xtask/src/journeys/mcp.rs)和[计划演练](../xtask/src/journeys/plan.rs)。
 
-第二条为可选步骤，Rust 驱动在临时 CODEX_HOME 通过 [app-server](https://developers.openai.com/codex/app-server) 验证工具发现及调用，包括读取另一 MCP 客户端创建的 SQLite 草稿。没有模型回合。临时环境可能提示无法创建辅助程序别名。
+带 `--codex` 的命令为可选步骤，Rust 驱动在临时 CODEX_HOME 通过 [app-server](https://developers.openai.com/codex/app-server) 验证工具发现及调用，包括读取另一 MCP 客户端创建的 SQLite 草稿。没有模型回合。临时环境可能提示无法创建辅助程序别名。
 
-第三条对比 256 项工作中 CLI 每次只修改一个标题后的完整与增量工作台。每轮交替两种请求的先后，核对同一游标及行内容。时间从发送工具调用到客户端解析并比对两种返回表示，包含 stdio 和 Daemon 往返，不含进程启动及业务写入。字节只计 `structuredContent` 的紧凑 JSON。使用 release 构建测试驱动，减少驱动自身解析开销。
+最后一条对比 256 项工作中 CLI 每次只修改一个标题后的完整与增量工作台。每轮交替两种请求的先后，核对同一游标及行内容。时间从发送工具调用到客户端核对调用结果，包含 stdio 和 Daemon 往返，不含进程启动及业务写入。字节只计 `structuredContent` 的紧凑 JSON。使用 release 构建测试驱动，减少驱动自身解析开销。
 
 支持 [2026-07-28 每请求元数据](https://modelcontextprotocol.io/specification/2026-07-28/basic/lifecycle)及 [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) 的初始化握手。现代协议的服务发现和工具列表按[发现结果定义](https://modelcontextprotocol.io/specification/2026-07-28/schema#discoverresult)返回私有缓存范围与零缓存时间，以区分不同连接的授权。协议协商不改变授权范围。
