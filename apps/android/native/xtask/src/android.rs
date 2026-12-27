@@ -1,18 +1,26 @@
-//! Gradle supplies its NDK, minimum API and generated JNI directory. Keep
-//! target linkers and flags out of the host build and discover artifacts via Cargo.
+//! Build the export-only APK from the workspace, SDK resources and a restricted
+//! native callback class. The release signer is managed separately.
 use super::{artifact, cargo, run};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    io::Read,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Command,
 };
 
 const ABIS: [(&str, &str); 2] = [("arm64-v8a", "aarch64"), ("x86_64", "x86_64")];
-const JNI: &str = "libmcbtodo_mobile.so";
+const JNI: &str = "libmcbtodo_preview.so";
+const ID: &str = "io.github.mcbsmartboy.mcbtodo.preview";
+const CLASS: &str = "io.github.mcbsmartboy.mcbtodo.MainActivity";
+const OUTPUT: &str = "app-preview-unsigned.apk";
+
+fn callbacks() -> Result<Vec<u8>> {
+    use platform_dex::Callback::{ActivityResult, Click, Run};
+    platform_dex::generate(CLASS, &[ActivityResult, Click, Run])
+}
 
 fn compile(ndk: &Path, api: u16, arch: &str) -> Result<PathBuf> {
     let host = match env::consts::OS {
@@ -35,7 +43,7 @@ fn compile(ndk: &Path, api: u16, arch: &str) -> Result<PathBuf> {
         "--locked",
         "--release",
         "-p",
-        "mcbtodo-mobile",
+        "mcbtodo-preview",
         "--lib",
         "--target",
         &triple,
@@ -64,10 +72,10 @@ fn compile(ndk: &Path, api: u16, arch: &str) -> Result<PathBuf> {
         .unwrap_or_default();
         cmd.env("RUSTFLAGS", format!("{flags} -C {PAGE}"));
     }
-    artifact(&mut cmd, "mcbtodo_mobile", "cdylib", Some(JNI))
+    artifact(&mut cmd, "mcbtodo_preview", "cdylib", Some(JNI))
 }
 
-pub fn build(ndk: &Path, api: u16, output: &Path) -> Result<()> {
+fn build(ndk: &Path, api: u16, output: &Path) -> Result<()> {
     ensure!(
         ndk.is_dir() && api >= 26,
         "expected Android NDK directory and minimum API >= 26"
@@ -80,6 +88,81 @@ pub fn build(ndk: &Path, api: u16, output: &Path) -> Result<()> {
         let destination = output.join(abi);
         fs::create_dir_all(&destination)?;
         fs::copy(lib, destination.join(JNI))?;
+    }
+    Ok(())
+}
+
+/// All intermediates stay on the same filesystem as the eventual artifacts.
+pub fn package(sdk: &Path, output: &Path) -> Result<()> {
+    use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+    let tools = env::var_os("MCBTODO_BUILD_TOOLS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| sdk.join("build-tools/37.0.0"));
+    let ndk = env::var_os("ANDROID_NDK_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| sdk.join("ndk/30.0.16248370"));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .context("workspace")?;
+    let app = root.join("../app/src");
+    fs::create_dir_all(output)?;
+    let tmp = tempfile::tempdir_in(output)?;
+    let dir = tmp.path();
+    let assets = dir.join("assets");
+    fs::create_dir(&assets)?;
+    for source in ["LICENSE", "docs/third-party-notices.md"] {
+        let file = root.join("../../..").join(source);
+        fs::copy(
+            &file,
+            assets.join(file.file_name().context("notice filename")?),
+        )?;
+    }
+    let aapt2 = tools.join("aapt2");
+    run(Command::new(&aapt2)
+        .args(["compile", "--dir"])
+        .arg(app.join("main/res"))
+        .arg("-o")
+        .arg(dir.join("main.zip")))?;
+    let base = dir.join("base.apk");
+    run(Command::new(&aapt2)
+        .args(["link", "-I"])
+        .arg(sdk.join("platforms/android-37.0/android.jar"))
+        .arg("--manifest")
+        .arg(app.join("main/AndroidManifest.xml"))
+        .arg("-A")
+        .arg(assets)
+        .arg("-o")
+        .arg(&base)
+        .arg(dir.join("main.zip")))?;
+    build(&ndk, 26, dir)?;
+    let mut resources = ZipArchive::new(fs::File::open(base)?)?;
+    let unaligned = dir.join("unaligned.apk");
+    let mut writer = ZipWriter::new(fs::File::create(&unaligned)?);
+    for i in 0..resources.len() {
+        writer.raw_copy_file(resources.by_index_raw(i)?)?;
+    }
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    writer.start_file("classes.dex", stored)?;
+    writer.write_all(&callbacks()?)?;
+    for (abi, _) in ABIS {
+        writer.start_file(format!("lib/{abi}/{JNI}"), stored)?;
+        io::copy(&mut fs::File::open(dir.join(abi).join(JNI))?, &mut writer)?;
+    }
+    writer.finish()?.sync_all()?;
+    let apk = dir.join(OUTPUT);
+    run(Command::new(tools.join("zipalign"))
+        .args(["-P", "16", "4"])
+        .arg(unaligned)
+        .arg(&apk))?;
+    let metadata = serde_json::json!({"applicationId":ID,"variantName":"preview",
+        "elements":[{"versionCode":5, "versionName":"0.3.0-migration.1","outputFile":OUTPUT}]});
+    fs::write(
+        dir.join("output-metadata.json"),
+        serde_json::to_vec_pretty(&metadata)?,
+    )?;
+    check(&tools, &apk)?;
+    for file in [OUTPUT, "output-metadata.json", "unsigned.sha256"] {
+        fs::rename(dir.join(file), output.join(file))?;
     }
     Ok(())
 }
@@ -112,11 +195,8 @@ fn aligned(headers: &str) -> bool {
 }
 
 fn verify_package(name: &str, metadata: &Value, badging: &str) -> Result<()> {
-    let id = match name {
-        "app-preview-unsigned.apk" => "io.github.mcbsmartboy.mcbtodo.preview",
-        "app-release-unsigned.apk" => "io.github.mcbsmartboy.mcbtodo",
-        _ => anyhow::bail!("unexpected Android output name: {name}"),
-    };
+    ensure!(name == OUTPUT, "unexpected APK filename");
+    let id = ID;
     let package = badging
         .lines()
         .find(|s| s.starts_with("package: "))
@@ -131,8 +211,8 @@ fn verify_package(name: &str, metadata: &Value, badging: &str) -> Result<()> {
     ensure!(
         metadata["applicationId"] == id
             && entry["outputFile"] == name
-            && code > 4
-            && !version.is_empty(),
+            && code == 5
+            && version == "0.3.0-migration.1",
         "unexpected APK metadata for {name}"
     );
     for (field, value) in [
@@ -146,7 +226,7 @@ fn verify_package(name: &str, metadata: &Value, badging: &str) -> Result<()> {
             "APK lacks {expected}"
         );
     }
-    if id.ends_with(".preview") {
+    {
         ensure!(
             badging
                 .lines()
@@ -175,6 +255,39 @@ fn verify_machine(so: &Path, arch: &str) -> Result<()> {
     Ok(())
 }
 
+// Keep old board resources, additional DEX files, fixtures and extra ABIs
+// out of the transfer tool. Reject duplicate ZIP entries too.
+const MEMBERS: &[&str] = &[
+    "AndroidManifest.xml",
+    "resources.arsc",
+    "classes.dex",
+    "assets/LICENSE",
+    "assets/third-party-notices.md",
+    "lib/arm64-v8a/libmcbtodo_preview.so",
+    "lib/x86_64/libmcbtodo_preview.so",
+    "res/drawable/brand.xml",
+    "res/drawable/brand_mono.xml",
+    "res/drawable/card.xml",
+    "res/drawable/send.xml",
+    "res/drawable/summary.xml",
+    "res/drawable/warning.xml",
+    "res/layout/handoff.xml",
+    "res/mipmap-anydpi-v21/ic_launcher.xml",
+    "res/xml/data_extraction_rules.xml",
+];
+
+fn verify_members(entries: &str) -> Result<()> {
+    let mut expected = MEMBERS.to_vec();
+    let mut actual = entries.lines().collect::<Vec<_>>();
+    expected.sort_unstable();
+    actual.sort_unstable();
+    ensure!(
+        actual == expected,
+        "unexpected preview APK contents: {actual:?}"
+    );
+    Ok(())
+}
+
 pub fn check(tools: &Path, apk: &Path) -> Result<()> {
     let dir = apk.parent().context("missing APK directory")?;
     let metadata = dir.join("output-metadata.json");
@@ -193,7 +306,31 @@ pub fn check(tools: &Path, apk: &Path) -> Result<()> {
     run(Command::new(tools.join("zipalign"))
         .args(["-c", "-P", "16", "4"])
         .arg(apk))?;
+    let entries = text(Command::new("unzip").arg("-Z1").arg(apk))?;
+    verify_members(&entries)?;
+    let bytecode = Command::new("unzip")
+        .arg("-p")
+        .arg(apk)
+        .arg("classes.dex")
+        .output()?;
+    ensure!(
+        bytecode.status.success() && bytecode.stdout == callbacks()?,
+        "unexpected callback DEX"
+    );
+    ensure!(
+        badging
+            .lines()
+            .any(|l| l.starts_with(&format!("launchable-activity: name='{CLASS}'")))
+            && badging.contains("targetSdkVersion:'37'")
+            && badging
+                .lines()
+                .any(|line| matches!(line, "minSdkVersion:'26'" | "sdkVersion:'26'")),
+        "unexpected launcher or SDK"
+    );
     let scratch = tempfile::tempdir()?;
+    let dex = scratch.path().join("classes.dex");
+    fs::write(&dex, &bytecode.stdout)?;
+    run(Command::new(tools.join("dexdump")).arg("-c").arg(dex))?;
     for (abi, arch) in ABIS {
         let so = scratch.path().join(format!("{abi}.so"));
         run(Command::new("unzip")
@@ -210,8 +347,18 @@ pub fn check(tools: &Path, apk: &Path) -> Result<()> {
         ensure!(
             exports
                 .split_whitespace()
-                .any(|word| word == "Java_io_github_mcbsmartboy_mcbtodo_NativeBridge_dispatch"),
+                .any(|word| word == "ANativeActivity_onCreate")
+                && !exports.contains("Java_"),
             "missing {abi} JNI entry"
+        );
+        let binary = fs::read(&so)?;
+        ensure!(
+            !binary
+                .windows(8)
+                .any(|v| matches!(&v[..4], b"dex\n" | b"cdex")
+                    && v[4..7].iter().all(u8::is_ascii_digit)
+                    && v[7] == 0),
+            "embedded DEX in {abi}"
         );
         let headers = text(Command::new("readelf").arg("-lW").arg(&so))?;
         ensure!(aligned(&headers), "bad ELF load alignment for {abi}");
@@ -232,6 +379,25 @@ pub fn check(tools: &Path, apk: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reject_legacy_layouts_and_extra_executables() {
+        let expected = MEMBERS.join("\n");
+        verify_members(&expected).unwrap();
+        for extra in [
+            "res/layout/board.xml",
+            "res/layout/item.xml",
+            "classes2.dex",
+            "classes.dex",
+            "lib/x86_64/libmcbtodo_ime_fixture.so",
+        ] {
+            assert!(verify_members(&format!("{expected}\n{extra}")).is_err());
+        }
+        assert!(
+            verify_members(&expected.replace("res/layout/handoff.xml", "res/layout/board.xml"))
+                .is_err()
+        );
+    }
+
     #[test]
     fn package_and_metadata_must_identify_the_same_upgrade() {
         let file = "app-preview-unsigned.apk";

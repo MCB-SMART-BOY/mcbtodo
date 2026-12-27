@@ -15,14 +15,92 @@ const APP: &str = "io.github.mcbsmartboy.mcbtodo";
 const PREVIEW: &str = "io.github.mcbsmartboy.mcbtodo.preview";
 const TITLE: &str = "io.github.mcbsmartboy.mcbtodo:id/item_title";
 
-pub fn check(out: &Path) -> Result<()> {
+pub fn check(out: &Path, legacy: bool) -> Result<()> {
     let serial = env::var("ANDROID_SERIAL").ok();
-    for app in [APP, PREVIEW] {
-        verify(out, serial.as_deref(), app, adb, || {
-            thread::sleep(Duration::from_secs(1))
-        })?;
+    let app = if legacy { APP } else { PREVIEW };
+    verify(out, serial.as_deref(), app, adb, || {
+        thread::sleep(Duration::from_secs(1))
+    })?;
+    if legacy {
+        return Ok(());
     }
+    cancel_export(out)
+}
+
+fn cancel_export(out: &Path) -> Result<()> {
+    let initial = fs::read_to_string(out.join("workspace-preview.xml"))?;
+    let document = Document::parse(&initial)?;
+    let bounds = document
+        .descendants()
+        .find(|n| {
+            n.attribute("package") == Some(PREVIEW)
+                && n.attribute("resource-id")
+                    .is_some_and(|id| id.ends_with(":id/handoff_export"))
+                && n.attribute("clickable") == Some("true")
+                && n.attribute("enabled") == Some("true")
+        })
+        .and_then(|node| node.attribute("bounds"))
+        .context("missing export bounds")?;
+    let Screen::Wait(x, y) = wait_button(bounds)? else {
+        anyhow::bail!("invalid button")
+    };
+    let query = ["shell", "pidof", PREVIEW];
+    let pid_before = pid(&adb(&query)?)?;
+    adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()])?;
+    for (stage, picker) in [("picker", true), ("cancel", false)] {
+        let mut ready = false;
+        for attempt in 0..6 {
+            thread::sleep(Duration::from_secs(1));
+            let remote = "/data/local/tmp/mcb-preview-picker.xml";
+            adb(&["shell", "uiautomator", "dump", remote])?;
+            let xml = String::from_utf8(adb(&["exec-out", "cat", remote])?)?;
+            let tree = Document::parse(&xml)?;
+            inspect(&tree)?;
+            let in_picker = system_picker(&tree);
+            ready = if picker { in_picker } else { cancelled(&tree) };
+            // On some system images the first Back only closes the IME.
+            // Retry once and only while the system picker is still visible.
+            if !picker && !ready && in_picker && attempt == 1 {
+                adb(&["shell", "input", "keyevent", "KEYCODE_BACK"])?;
+            }
+            if ready {
+                fs::write(out.join(format!("workspace-preview-{stage}.xml")), xml)?;
+                break;
+            }
+        }
+        ensure!(ready, "missing {stage} screen");
+        if picker {
+            adb(&["shell", "input", "keyevent", "KEYCODE_BACK"])?;
+        }
+    }
+    ensure!(
+        pid(&adb(&query)?)? == pid_before,
+        "process restarted during SAF"
+    );
     Ok(())
+}
+
+fn system_picker(tree: &Document<'_>) -> bool {
+    tree.descendants().any(|n| {
+        matches!(
+            n.attribute("package"),
+            Some("com.android.documentsui" | "com.google.android.documentsui")
+        )
+    })
+}
+
+fn cancelled(tree: &Document<'_>) -> bool {
+    let has = |id: &str, expected: &str| {
+        tree.descendants().any(|node| {
+            node.attribute("package") == Some(PREVIEW)
+                && node
+                    .attribute("resource-id")
+                    .is_some_and(|s| s.rsplit('/').next() == Some(id))
+                && node.attribute("text") == Some(expected)
+        })
+    };
+    has("handoff_status", "已取消迁出，原数据仍保留在本机。")
+        && has("handoff_export", "重新选择位置并迁出")
 }
 
 fn adb(args: &[&str]) -> Result<Vec<u8>> {
@@ -245,6 +323,34 @@ mod tests {
 
     fn row(title: &str) -> String {
         format!(r#"<node package="{APP}" resource-id="{TITLE}" text="{title}"/>"#)
+    }
+
+    #[test]
+    fn cancellation_requires_the_preview_receipt_and_retry_control() {
+        for package in ["com.android.documentsui", "com.google.android.documentsui"] {
+            let xml = hierarchy(&format!(r#"<node package="{package}"/>"#));
+            let picker = Document::parse(&xml).unwrap();
+            assert!(system_picker(&picker));
+            assert!(!cancelled(&picker));
+        }
+        let xml = hierarchy(&format!(
+            r#"<node package="{PREVIEW}" resource-id="{PREVIEW}:id/handoff_status" text="已取消迁出，原数据仍保留在本机。"/>
+            <node package="{PREVIEW}" resource-id="{PREVIEW}:id/handoff_export" text="重新选择位置并迁出"/>"#
+        ));
+        let tree = Document::parse(&xml).unwrap();
+        assert!(cancelled(&tree));
+        assert!(!system_picker(&tree));
+        for missing in [
+            PREVIEW,
+            "已取消",
+            "重新选择",
+            "handoff_export",
+            "handoff_status",
+        ] {
+            assert!(!cancelled(
+                &Document::parse(&xml.replace(missing, "")).unwrap()
+            ));
+        }
     }
 
     #[test]

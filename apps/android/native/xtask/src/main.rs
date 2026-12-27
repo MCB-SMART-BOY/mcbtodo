@@ -1,4 +1,4 @@
-//! Host-side engineering tasks for the standalone Android JNI workspace.
+//! Engineering tasks for the standalone Android workspace.
 mod android;
 mod emulator;
 mod history;
@@ -15,9 +15,10 @@ const USAGE: &str = "Run from apps/android/native:
   cargo xtask verify
   cargo xtask history [--samples NEW_DIRECTORY]
   cargo xtask low-space
-  cargo xtask build-jni NDK_ROOT MIN_SDK JNI_LIBS
+  cargo xtask apk SDK_ROOT OUTPUT_DIRECTORY
   cargo xtask check-apk BUILD_TOOLS APK
-  cargo xtask emulator OUTPUT_DIRECTORY";
+  cargo xtask emulator OUTPUT_DIRECTORY
+  cargo xtask emulator-legacy OUTPUT_DIRECTORY";
 
 fn cargo() -> Command {
     Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
@@ -84,12 +85,8 @@ fn verify() -> Result<()> {
         "test",
         "--locked",
         "-p",
-        "mcbtodo-mobile",
-        "--no-default-features",
-        "--test",
-        "handoff",
-        "--test",
-        "gpui_backup",
+        "mcbtodo-android-platform-dex",
+        "--all-features",
     ]))
 }
 
@@ -103,13 +100,10 @@ fn main() -> Result<()> {
             history::check(Some(Path::new(dir)))
         }
         (Some("low-space"), []) => history::low_space(),
-        (Some("build-jni"), [ndk, api, out]) => android::build(
-            Path::new(ndk),
-            api.to_str().context("invalid API")?.parse()?,
-            Path::new(out),
-        ),
+        (Some("apk"), [sdk, out]) => android::package(Path::new(sdk), Path::new(out)),
         (Some("check-apk"), [tools, apk]) => android::check(Path::new(tools), Path::new(apk)),
-        (Some("emulator"), [out]) => emulator::check(Path::new(out)),
+        (Some("emulator"), [out]) => emulator::check(Path::new(out), false),
+        (Some("emulator-legacy"), [out]) => emulator::check(Path::new(out), true),
         (Some("--help" | "-h"), []) => {
             println!("{USAGE}");
             Ok(())

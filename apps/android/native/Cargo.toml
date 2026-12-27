@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["xtask", "platform-dex"]
+members = ["xtask", "platform-dex", "preview"]
 default-members = ["."]
 
 [workspace.package]
@@ -26,17 +26,11 @@ publish.workspace = true
 
 [lib]
 name = "mcbtodo_mobile"
-crate-type = ["cdylib", "rlib"]
-
-[features]
-default = ["native-ui"]
-native-ui = ["dep:jni"]
 
 [dependencies]
 anyhow.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10.4", features = ["serde"] }
-jni = { version = "0.22.5", optional = true }
 rustix = { version = "1", features = ["fs"] }
 mcbtodo-application = { path = "../../../crates/application", version = "=0.11.0", default-features = false }
 mcbtodo-domain = { path = "../../../crates/domain", version = "=0.11.0" }

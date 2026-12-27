@@ -1,6 +1,6 @@
 # Android 原生预览版迁移
 
-正式工作台由 [mcbtodo Desktop 的 Android 宿主](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/android)启动。本目录保留离线原生界面、独立测试版的迁出工具和两种安装方式共用的[迁移器](native/src/handoff.rs)。最低 Android 8.0，支持 ARM64 与 x86_64。迁移在本机进行，无需联网。
+正式工作台由 [mcbtodo Desktop 的 Android 宿主](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/android)启动。本目录包含独立预览版的迁出工具和两种安装方式共用的[迁移器](native/src/handoff.rs)。最低 Android 8.0，支持 ARM64 与 x86_64。迁移在本机进行，无需联网。
 
 **请保留原应用和数据。** 卸载或清除应用数据会同时删除私有工作区、保留副本与未决请求。请预留原库、临时备份和校验副本所需空间。只安装与当前应用签名兼容、版本号更高的更新。若安装程序要求先卸载，请停止操作并核对来源。
 
@@ -33,13 +33,11 @@
 3. 在尚未创建工作区的正式版选择“导入工作区”。核对“正式版备份”、摘要、工作区编号、原世代和工作数量，确认使用副本。恢复保留工作区编号，产生新世代并使原会话凭据失效。恢复后检查任务和资源，再重新启动确认。请保留原设备的数据，已有工作区不能直接覆盖。
 4. 首次迁移的旧请求与核对结果只供查阅。每次恢复都用副本中的账本复核旧回执，既不会提交请求，也不会把旧请求列为本次待处理项。连续备份与恢复会追加一条迁移记录，旧确认令牌不会带入新记录。
 
-## 原生界面与普通备份
+## 旧原生应用与普通备份
 
-版本号 5 的 `.preview` 只提供迁出。以下操作供原生 debug 和历史回归包使用。
+已安装的 0.1.0、0.2.0、0.2.1 及旧测试应用由原发行物提供日常操作。新 `.preview` 版本号 5 只负责迁出。请在更新前完成需要在原界面进行的操作。旧版“导出完整备份”生成普通核心备份，里面不含设备偏好、未决请求、其他副本或待确认预览。若要从这种普通备份迁入正式工作台，请先在支持恢复的旧原生应用内恢复到新副本，核对并选中副本，再升级到迁出工具。跨包迁出文件还含有 `android-handoff.json`，请勿混用或改写两种归档。
 
-原生界面仍支持新增、改名、完成、重开和筛选。写入结果不确定时点“核对回执”。即使原游标仍有效，也只读查询。可取消并继续保留未决状态，或明确选择“已核对并保留原请求”。归档前会再次核对，未查到回执的请求不会记作成功。历史原文可从“查看已核对的请求”打开。
-
-“导出完整备份”生成普通核心备份，不包含设备偏好、未决请求、其他副本或待确认预览。可用“从备份恢复到新副本”试恢复、“继续上次核对”或“切回上一个工作区”。每次切换都需核对。要从普通备份迁到正式工作台，请先在原生预览版中恢复并选中，再使用专门的迁出入口。迁出文件多了独立的 `android-handoff.json`，两种文件不能混用。压缩或改写文件会导致校验失败。
+旧版离线操作在 [Rust 核心回归](native/tests/offline.rs) 和 [冲突、核对与恢复回归](native/tests/legacy_ui.rs) 中验收。旧界面使用原版本的实际 APK 做覆盖测试。正式工作台和迁出工具分别负责日常操作和导出，迁出程序不会调用列表逻辑创建空工作区，也不会写入或确认一条旧请求。
 
 两种 tar 均为未压缩的受限布局，最大 256 MiB、8192 个条目、24 层路径。跨包元数据最多 4 MiB，私有迁移记录最多 8 MiB。超限时保留原库和偏好，避免创建无法重新打开的记录。摘要可用于核对传输完整性，请只接受自己在可信设备上导出的文件。
 
@@ -61,7 +59,7 @@ mcbtodo --vault "$trial/restored" audit
 
 ## 接入与构建
 
-宿主依赖 `mcbtodo-mobile = { path = "../android/native", default-features = false }`，通过 `mcbtodo_mobile::handoff::dispatch(files, request)` 调用。关闭 `native-ui` 可避免引入旧 Java JNI 入口。宿主提供应用私有的 `getFilesDir()` 和经 Android 读取的原始偏好，禁止记录原文或令牌到日志。
+宿主依赖 `mcbtodo-mobile = { path = "../android/native", default-features = false }`，通过 `mcbtodo_mobile::handoff::dispatch(files, request)` 调用。引擎本身是 Rust 库。宿主提供应用私有的 `getFilesDir()` 和经 Android 读取的原始偏好，禁止记录原文或令牌到日志。
 
 | 操作 | 输入和结果 |
 | --- | --- |
@@ -70,29 +68,32 @@ mcbtodo --vault "$trial/restored" audit
 | `import` | 先由系统文件选择器将完整文档放在 `files/workspace.in.tar`，传偏好并核对 `sha256`。已持久化的预览不再依赖这份临时输入 |
 | `cancel` | 仅传 `token`，只允许取消未确认的跨包预览 |
 | `review` | 读取留存的工作区选择、请求原文和核对结果 |
-| `export_lab` | 由 Lab 宿主拦截未决 SDK 请求后调用，输出 `files/workspace.out.tar`。原生 `.preview` 使用自己的 `NativeBridge.dispatch` 与 `export_preview` |
+| `export_lab` | 由 Lab 宿主拦截未决 SDK 请求后调用，输出 `files/workspace.out.tar`。原生 `.preview` 使用 Rust 库的 `dispatch` 与 `export_preview` |
 
 正式版的本机持有者在排除未决写入后创建私有冷快照，释放打开锁及设置锁，再调用 `mcbtodo_mobile::handoff::export_gpui(files, backup)`。持有者全程持有备份锁。迁移器只接受 `files/.mcbtodo/<临时目录>/backup`，重新取得打开锁，检查根、迁移记录和快照，在私有目录试恢复打包后的字节并核对回执，最后原子发布 `files/workspace.out.tar`。宿主负责写入系统文档、回读核对和清理。此调用不接受界面指定的本机路径，也不重新打开正在使用的数据库。
 
 应用升级检查与切换都不应调用 `Daily` 重放请求。确认记录和候选工作区先整体发布到 `files/.mcbtodo/android-handoff`，正式库一旦出现就不再创建替代目录。只在首次安装经用户明确选择后，由共用工作台负责空库初始化。
 
-[Android 工作流](../../.github/workflows/android.yml) 使用 JDK 21、Gradle 9.9.4、SDK 37、Build Tools 37.0.0、NDK r30 和最新 stable Rust。原生桥与宿主任务组成独立 Cargo workspace，共用一份 `Cargo.lock`，继承仓库根目录的 `rust-toolchain.toml`。应用不单独指定 Rust 版本下限。默认成员是原生桥，宿主工具的 XML 解析库不进入 APK。发行暂存须保留 `native/xtask` 和 `native/.cargo/config.toml`。
+## 工程与平台边界
 
-从本目录 `apps/android` 进入 `native` 使用本工作区的命令。配置 `ANDROID_HOME` 及 stable 的 `aarch64-linux-android`、`x86_64-linux-android` 两个目标后，可按以下步骤检查并打包。
+[Android 工作流](../../.github/workflows/android.yml) 使用最新 stable Rust、SDK 37、Build Tools 37.0.0 和 NDK r30。进入 `apps/android/native`，由同一个 Cargo workspace 管理引擎、[预览版迁出](native/preview)、[平台回调生成器](native/platform-dex)和 [xtask](native/xtask)。继承仓库根目录的 `rust-toolchain.toml`。构建保留 `Cargo.lock`、`.cargo/config.toml`、完整的成员目录、`app/src` 资源与清单、根目录许可证和第三方声明。
+
+`cargo xtask apk` 在主机编译期构造一个最小的 `classes.dex`。预览版仅包含 `io.github.mcbsmartboy.mcbtodo.MainActivity` 的父类构造调用和 `onActivityResult`、`onClick`、`run` 三个原生方法。系统 `NativeActivity` 装入 Rust 共享库，Rust 在初始化时显式注册回调。系统控件使用现有 Android XML 资源。文件选择、权限校验、状态、迁出、归档回读和摘要核对都在 Rust 里处理。进程重建不会重放写入。源码树没有预制 DEX 文件、运行期代码生成或私有平台接口。
+
+正式 GPUI 宿主可另外选取输入法和无障碍平台方法。试验键盘由独立的 `ime-fixture` 功能生成，正式宿主与迁出工具均不包含它。Android SDK 安装和发行证书签名属于独立步骤，官方工具可能需要 JDK。应用构建无需 Gradle、Java 或 Kotlin 源码编译器、d8 或 smali。
+
+配置 `ANDROID_HOME`，安装 Rust 的 `aarch64-linux-android` 和 `x86_64-linux-android` 目标。在 Linux 上还需要 readelf、unzip。默认 NDK 路径为 SDK 下的 `ndk/30.0.16248370`，可用 `ANDROID_NDK_HOME` 指向相同版本。
 
 ```sh
 cd native
 cargo xtask verify
-cd ..
-gradle :app:assemblePreview :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lint
-cd native
+cargo xtask apk "$ANDROID_HOME" ../app/build/outputs/apk/preview
 cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/preview/app-preview-unsigned.apk
-cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-`verify` 运行格式、Clippy、工作区测试并关闭旧 JNI 重测迁移。Gradle 负责 Android 打包，调用 `cargo xtask build-jni` 传入 NDK 目录、最低 API 和输出目录。两种架构均按 16 KiB 页面对齐。`check-apk` 使用 aapt 对照包名、版本、迁出应用名称和元数据，使用 zipalign、unzip 和 readelf 校验对齐、JNI 和 ELF 架构，再把 APK 与 AGP 元数据的 SHA-256 写入同目录的 `unsigned.sha256`。CI 在隔离的 `mcbtest` 模拟器执行仪器测试后，用 `cargo xtask emulator` 核验重启后的任务与进程，再检查独立 `.preview` 的迁出按钮、待处理请求和保留原应用提示。
+`verify` 包括格式、Clippy、工作区测试与仅用于验收的输入法 DEX 检查。`apk` 调用 Cargo 编译两个 ABI，使用 aapt2 打包资源并用 zipalign 对齐。`check-apk` 核对包身份、版本、应用名称、启动类、SDK、唯一的回调 DEX 字节、SDK dexdump 校验、许可文件、仅含迁出资源的文件清单、两个原生库的架构与 16 KiB 对齐，并在同目录写出 APK 与元数据的 SHA-256。输出只有未签名迁出包，使用原测试包对应证书单独签名。升级前后分别用 `apksigner verify --verbose --print-certs` 比较证书。
 
-`assemblePreview` 生成待签名的独立迁出更新。原生 `assembleRelease` 只保留用于旧界面回归。正式同包更新由 Desktop 的 Android 工程构建。使用 `apksigner verify --verbose --print-certs` 分别核对原包和签名后更新，再在专用设备验证覆盖安装。仅在两种架构上完成升级、回执、离线操作和恢复验收之后，才可退役原生界面。
+CI 在专用 `mcbtest` 模拟器运行 `cargo xtask emulator`，检查首屏、系统新建文档、取消后重试及进程不重启。若已在该专用模拟器预置原历史界面的离线两条样本，可另用 `cargo xtask emulator-legacy` 核对冷启后的历史行。真实历史 APK 同证书覆盖、不同包导入、GPUI 编辑、恢复及两次重启仍需执行[设备验收](../../docs/android-device.md)。
 
 ## 复现三代历史和中断
 

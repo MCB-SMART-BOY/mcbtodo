@@ -1,6 +1,6 @@
 //! Android's local owner uses the same daily decisions and SQLite receipts as
-//! the desktop's private workspace owner. Only the app's own Java bridge calls
-//! this API. It never accepts a caller identity or an arbitrary core command.
+//! the desktop's private workspace owner. It does not accept a caller identity
+//! or an arbitrary core command.
 
 pub mod handoff;
 mod transfer;
@@ -9,12 +9,6 @@ use std::{fs, path::Path, sync::Mutex};
 
 use chrono::NaiveDate;
 use chrono_tz::Tz;
-#[cfg(feature = "native-ui")]
-use jni::{
-    EnvUnowned,
-    errors::LogErrorAndDefault,
-    objects::{JClass, JString},
-};
 use mcbtodo_application::workspace::{Resident, Workspace};
 use mcbtodo_domain::{
     Id, WorkItemStatus,
@@ -253,24 +247,4 @@ pub fn dispatch(root: &Path, request: &str) -> String {
     std::panic::catch_unwind(|| run(root, request))
         .unwrap_or(Err(Failure::Unknown))
         .unwrap_or_else(Failure::response)
-}
-
-// SAFETY: This is the only export with the name and signature declared by
-// NativeBridge.dispatch(String, String). with_env also catches JNI panics.
-#[cfg(feature = "native-ui")]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_mcbsmartboy_mcbtodo_NativeBridge_dispatch<'local>(
-    mut env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    root: JString<'local>,
-    request: JString<'local>,
-) -> JString<'local> {
-    env.with_env(|env| {
-        let result = match (root.try_to_string(env), request.try_to_string(env)) {
-            (Ok(root), Ok(request)) => dispatch(Path::new(&root), &request),
-            _ => Failure::Invalid.response(),
-        };
-        JString::from_str(env, result)
-    })
-    .resolve::<LogErrorAndDefault>()
 }
