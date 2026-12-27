@@ -1,4 +1,10 @@
-# Android 原生预览版迁移
+# Android GPUI 工作台与旧版迁移
+
+**[下载正式工作台 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/android-v0.12.0/mcbtodo-android-0.12.0.apk)** · [签名、校验值和独立迁出工具](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0)
+
+已在用同包 GPUI 的设备直接更新即可。请勿先装旧版、卸载或清除数据。下表列出已有安装，供选择升级路径。
+
+**不要为了查回执或解锁菜单点击旧原生版和旧 `.preview` 的「确认结果」。** 该操作会尝试重新提交原请求。保留原文，公开版直接升级后在 GPUI 核对。独立 `.preview` 可连同未决请求迁出。若没有查到回执，请先核实实际结果。
 
 正式工作台由 [mcbtodo Desktop 的 Android 宿主](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/android)启动。本目录包含独立预览版的迁出工具和两种安装方式共用的[迁移器](native/src/handoff.rs)。最低 Android 8.0，支持 ARM64 与 x86_64。迁移在本机进行，无需联网。
 
@@ -6,7 +12,8 @@
 
 | 当前安装 | 应用 ID | 迁移方式 |
 | --- | --- | --- |
-| [0.1.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.1.0)、[0.2.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.2.0)、[0.2.1](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.2.1) | `io.github.mcbsmartboy.mcbtodo`，版本号 1、2、3 | 使用同包名的正式工作台覆盖安装，首次启动核对升级副本。无需先导出 |
+| 已在用 GPUI 工作台 | `io.github.mcbsmartboy.mcbtodo` | 检查应用身份与签名，保留现有工作区。无需迁出 |
+| 旧原生版 0.1.0、0.2.0、0.2.1 | `io.github.mcbsmartboy.mcbtodo`，版本号 1、2、3 | 使用同包名的正式工作台覆盖安装，首次启动核对升级副本。无需先导出 |
 | 原生测试包 | `io.github.mcbsmartboy.mcbtodo.preview`，历史版本号 3、4 | 同测试证书更新至迁出工具 0.3.0-migration.1，版本号 5，使用系统文件选择器迁出 |
 | Desktop Lab | `io.github.mcbsmartboy.mcbtodo.desktop.lab` | 在原 Lab 完成待查请求核对，使用对应的 Lab 迁出更新。未处理完的 SDK 请求会阻止导出 |
 
@@ -18,6 +25,8 @@
 4. 工作区、偏好或迁移记录异常时，保留原文件，检查存储空间后重试。选择索引损坏或目标缺失时不会新建空库。迁移中断后重启会继续核对，已确认的副本可以完成切换。
 
 ## 从独立测试包迁入
+
+**先选好要带走的副本，再更新 `.preview`。** 迁出工具只读取当前选中的工作区。更新后无法切换副本或使用旧版恢复入口。请提前保存草稿和其他需要的副本。如需迁入旧版「导出完整备份」生成的 `mcbtodo-android.tar`，先看[普通备份的恢复步骤](#旧原生应用与普通备份)。
 
 **请在正式版新建工作区之前导入。** 各包的私有目录相互隔离。已有正式工作区时不能覆盖或合并。若设备上还有公开旧版，先保留它的同包升级路径。请分别保管不同工作区的导出文件。
 
@@ -35,7 +44,9 @@
 
 ## 旧原生应用与普通备份
 
-已安装的 0.1.0、0.2.0、0.2.1 及旧测试应用由原发行物提供日常操作。新 `.preview` 版本号 5 只负责迁出。请在更新前完成需要在原界面进行的操作。旧版“导出完整备份”生成普通核心备份，里面不含设备偏好、未决请求、其他副本或待确认预览。若要从这种普通备份迁入正式工作台，请先在支持恢复的旧原生应用内恢复到新副本，核对并选中副本，再升级到迁出工具。跨包迁出文件还含有 `android-handoff.json`，请勿混用或改写两种归档。
+旧版「导出完整备份」生成的普通核心备份不含设备偏好、未决请求、其他副本或待确认预览。**GPUI 导入页不能直接导入这种普通 TAR。** 从旧 `.preview` 迁入时，如果原应用允许操作，请在「本机数据」中选「从备份恢复到新副本」，比对 SHA-256、根和工作数量，核对后「确认切换」。再用原测试证书对应的迁出工具更新。迁出文件还含有 `android-handoff.json`。请勿自行改写归档。
+
+旧菜单不可用时保留现状，不要为解锁菜单重发请求。若只剩普通备份，可在电脑上用新目录恢复。已安装 GPUI 的设备请保持原样。
 
 旧版离线操作在 [Rust 核心回归](native/tests/offline.rs) 和 [冲突、核对与恢复回归](native/tests/legacy_ui.rs) 中验收。这些 Rust 测试检查请求、回执和存储结果。原界面的触控、系统偏好和安装升级需要使用历史 APK 在隔离设备上另行验收。正式工作台和迁出工具分别负责日常操作和导出，迁出程序不会调用列表逻辑创建空工作区，也不会写入或确认一条旧请求。
 

@@ -10,7 +10,7 @@
 
 [文档目录](docs/README.md) · [安装与升级](distro/README.md) · [日常操作](docs/daily-loop.md) · [数据恢复](docs/recovery-daily.md) · [设计书](docs/design.md)
 
-**[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [0.11.0 的变化与升级](docs/release-0.11.md) · [English quick start](#english-quick-start)
+**[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.11.0)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.12.0) · [Android GPUI 工作台](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0) · [版本配对与升级](docs/release-0.11.md) · [English quick start](#english-quick-start)
 
 **核心 0.11.0、SDK 0.12.0 和 Desktop 0.12.0 使用工作区 IPC 12。** 核对两端 `--build-info` 中的 `workspace_contract` 均为 `segments-v2.plan-set-v1.vault-v1`。从 0.10 系列或任一 IPC 11 预览升级前，请停写、备份并[将旧 SQLite 工作区转换到新目录](docs/release-0.11.md)。保留原目录和配套旧程序。
 
@@ -20,7 +20,7 @@
 
 **Windows** 可从[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)选择对应架构的 Desktop MSI。默认安装私有核心，已有核心时可以在安装界面取消该组件。[安装选项与 WinGet](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/windows)
 
-**Android**　旧版工作区和未决请求保存在应用私有目录。升级前请阅读[原生应用与数据迁移说明](apps/android/README.md)。不要卸载旧应用。不同应用编号的测试包不能直接读取彼此的数据。
+**Android**　日常使用 [GPUI 工作台 0.12.0（签名 APK）](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/android-v0.12.0/mcbtodo-android-0.12.0.apk)，内含本机核心。[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0)提供校验值。已经使用同包 GPUI 时，保留原应用和数据，直接覆盖更新。旧原生版也可直接升级，请勿为查看回执点击旧版「确认结果」。只有独立的 `.preview` 和 `.desktop.lab` 需要[按包名迁出数据](apps/android/README.md)。
 
 ## 试用单根工作区
 

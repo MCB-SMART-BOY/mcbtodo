@@ -1,6 +1,21 @@
 # mcbtodo 0.11.0 升级指南
 
-核心 0.11.0、SDK 0.12.0 和 Desktop 0.12.0 配套使用。已有 SQLite 工作区要先停写，保留完整旧根和旧程序，再把副本转换到新目录。请先核对发行渠道提供的版本。安装软件包不会转换数据。
+**手机用户**请下载 [Android GPUI 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0)。同包 GPUI 直接更新，旧原生版按[应用迁移说明](../apps/android/README.md)覆盖升级。请保留原应用及数据。手机内含本机核心，无需在手机上执行下面的电脑端命令。
+
+**电脑用户**请配套升级核心和 Desktop。已有 SQLite 工作区要先停写，保留完整旧根和旧程序，再把副本转换到新目录。安装软件包不会转换数据。
+
+## 版本与下载
+
+| 用途 | 本次发行 | 选择与限制 |
+| --- | --- | --- |
+| 电脑工作台 | [核心 0.11.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.11.0) 与 [Desktop 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.12.0) | Linux、macOS、Windows 均有 x86_64 与 ARM64 包。[按平台安装](../distro/README.md#按平台安装)。Arch Linux 已装两者时在同一笔事务中升级 |
+| Android 工作台 | [正式 APK](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/android-v0.12.0/mcbtodo-android-0.12.0.apk) | ARM64 和 x86_64 共用一个安装包。构建请在两个仓库选 `android-v0.12.0` 标签，电脑端标签仍含早期 Android 实现 |
+| 自建客户端 | [mcbtodo-client 0.12.0](https://crates.io/crates/mcbtodo-client/0.12.0) | 按[SDK 手册](client-sdk.md)选择特性，核对 IPC 与工作区契约 |
+| 可选邮件来源 | [mcbmail 0.1.1](https://github.com/MCB-SMART-BOY/mcbmail/releases/tag/v0.1.1) | 通过[资源协议](vault-sources.md)接入。预编译包适用于 Linux ARM64，要求 glibc 2.38 或更新版本 |
+
+Windows 桌面 MSI 默认附带私有核心，安装需要管理员权限，程序和安装包均未附发布者签名。macOS 应用采用临时签名，未经 Apple 公证。[两种架构的升级实测](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/actions/runs/52048584551)中均可重开，但 Gatekeeper 均拒绝通过评估。请遵循设备的系统信任策略。
+
+开发时，本次主锁使用 [Meros 0.4.6](https://github.com/MCB-SMART-BOY/meros/releases/tag/v0.4.6)、[libmeros 0.1.3](https://github.com/MCB-SMART-BOY/libmeros/releases/tag/v0.1.3) 和 [meros-dag 0.1.2](https://github.com/MCB-SMART-BOY/meros/releases/tag/meros-dag-v0.1.2)。这些库由 Cargo 解析，安装工作台无需单独下载。
 
 ## 先核对程序
 
