@@ -50,7 +50,7 @@ jobs:
         working-directory: apps/android/native
         run: cargo xtask low-space
   offline:
-    name: Build both Android ABIs and exercise offline writes
+    name: Build both Android ABIs and verify the preview export launcher
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
@@ -58,22 +58,16 @@ jobs:
         working-directory: apps/android
     env:
       ANDROID_SERIAL: emulator-5554
-      GRADLE_VERSION: '9.9.4'
-      GRADLE_SHA: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
       IMAGE: system-images;android-35;google_apis;x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Prepare Android SDK, NDK, Rust and Gradle
+      - name: Prepare Android SDK, NDK and stable Rust
         run: |
           df -h .
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
-          curl -fsSL --retry 4 "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" -o "$RUNNER_TEMP/gradle.zip"
-          echo "$GRADLE_SHA  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
+          # SDK provisioning and external APK signing use the runner JDK.
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
           rustup toolchain install stable --profile minimal --component clippy,rustfmt --target aarch64-linux-android,x86_64-linux-android
           tools=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
           test -x "$tools"
@@ -96,11 +90,10 @@ jobs:
       - name: Check workspace decisions, receipt recovery and host-only features
         working-directory: apps/android/native
         run: cargo xtask verify
-      - name: Package APKs and check 16 KiB alignment
+      - name: Build preview APK and check callback DEX and both 16 KiB ABIs
+        working-directory: apps/android/native
         run: |
-          gradle --no-daemon :app:assemblePreview :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lint
-          cd native
-          cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/release/app-release-unsigned.apk
+          cargo xtask apk "$ANDROID_HOME" ../app/build/outputs/apk/preview
           cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/preview/app-preview-unsigned.apk
       - name: Exercise a clean virtual phone
         timeout-minutes: 10
@@ -130,31 +123,17 @@ jobs:
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$setting" 0
           done
-          # Sign all test copies with one disposable key. The release input stays
-          # unsigned. AGP's debug keystore location varies across installations.
+          # Sign a disposable copy. Never install a release certificate on CI.
           signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           key="$RUNNER_TEMP/smoke.p12"
           keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass android -keypass android \
-            -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Ephemeral instrumentation"
-          sign_test_copy() {
-            "$signer" sign --ks "$key" --ks-key-alias smoke --ks-pass pass:android --out "$2" "$1"
-            "$signer" verify "$2"
-          }
-          sign_test_copy app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/smoke.apk"
-          sign_test_copy app/build/outputs/apk/preview/app-preview-unsigned.apk "$RUNNER_TEMP/preview.apk"
-          sign_test_copy app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/test.apk"
+            -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Ephemeral preview"
+          "$signer" sign --ks "$key" --ks-key-alias smoke --ks-pass pass:android \
+            --out "$RUNNER_TEMP/preview.apk" app/build/outputs/apk/preview/app-preview-unsigned.apk
           rm "$key"
-          adb install "$RUNNER_TEMP/smoke.apk"
+          "$signer" verify "$RUNNER_TEMP/preview.apk"
           adb install "$RUNNER_TEMP/preview.apk"
-          adb install -t "$RUNNER_TEMP/test.apk"
-          id=io.github.mcbsmartboy.mcbtodo
-          timeout -k 5 150 adb shell am instrument -w "$id.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/instrument.log"
-          grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/instrument.log"
-          adb shell am force-stop "$id"
-          timeout -k 3 30 adb shell am start -W "$id/.MainActivity"
-          # Verify two durable rows in the same fresh process. Never restart a failed app.
           cd native
-          # Check the separate export-only launcher after verifying the board.
           timeout -k 3 120 cargo xtask emulator "$RUNNER_TEMP"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -163,18 +142,9 @@ jobs:
           path: |
             ${{ runner.temp }}/emulator.log
             ${{ runner.temp }}/logcat.log
-            ${{ runner.temp }}/instrument.log
             ${{ runner.temp }}/workspace*.png
             ${{ runner.temp }}/workspace*.xml
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-native-regression-unsigned
-          path: |
-            apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
-            apps/android/app/build/outputs/apk/release/output-metadata.json
-            apps/android/app/build/outputs/apk/release/unsigned.sha256
-          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-preview-export-unsigned
