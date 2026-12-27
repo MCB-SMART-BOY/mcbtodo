@@ -510,7 +510,7 @@ fn missing_receipt_requires_manual_review_and_the_other_window_observes_retireme
             let reply = if let Some(code) = failure {
                 let request_id = pending.id().0;
                 assert_eq!(*operation, Command::Receipt { request_id });
-                Err(Failure::rejected(code, Some(request_id), "private details"))
+                Err(Failure::rejected(code, Some(request_id)))
             } else {
                 assert!(matches!(*operation, Command::Board { .. }));
                 Ok(Reply::Board(Box::new(BoardUpdate {

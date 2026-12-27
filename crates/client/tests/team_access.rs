@@ -1,4 +1,4 @@
-//! Exercise a full calendar week, roster replacement and replay on a private IPC 12 resident.
+//! Exercise a full calendar week, roster replacement and replay on a private IPC 13 resident.
 #![cfg(all(feature = "host", feature = "interactive", target_os = "linux"))]
 
 use anyhow::{Context, Result, ensure};
@@ -10,7 +10,7 @@ use mcbtodo_client::{
 };
 
 #[test]
-#[ignore = "requires MCB_RUNTIME_DIR pointing at a core implementing IPC 12"]
+#[ignore = "requires MCB_RUNTIME_DIR pointing at a core implementing IPC 13"]
 fn reviewed_rosters_never_downgrade_and_management_needs_its_own_ticket() -> Result<()> {
     ensure!(std::env::var_os("MCB_RUNTIME_DIR").is_some());
     ensure!(std::env::var_os("MCB_SESSION").is_none() && std::env::var_os("MCB_VAULT").is_none());

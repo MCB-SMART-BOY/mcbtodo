@@ -1,7 +1,10 @@
 //! Direct edits and resource changes share a submission path across keyboard,
 //! buttons, history and chat. Receipt recovery can only issue reads.
 use super::*;
-use crate::{ClientError, Pending, Receipt, RequestId, SubmitOutcome};
+use crate::{
+    ClientError, Pending, Receipt, RequestId, SubmitOutcome,
+    workspace::{Phase, WorkspaceError},
+};
 use mcbtodo_domain::workspace::{Cursor, Request};
 use std::collections::VecDeque;
 
@@ -14,6 +17,7 @@ struct Intent {
     pending: Pending,
     direct: Option<(Action, Option<Direction>)>,
     history: Vec<HistoryEntry>,
+    reason: Option<ClientError>,
 }
 
 /// A successful control dispatch may leave an outstanding read. No state
@@ -41,6 +45,7 @@ pub(super) struct Writes {
     saved: Option<Saved>,
     last_ack: Option<RequestId>,
     notice: Option<String>,
+    cleanup_failed: bool,
 }
 
 impl Writes {
@@ -133,6 +138,23 @@ impl Desk {
     /// The only safe next step for an uncertain delivery is a receipt lookup.
     pub fn pending_write(&self) -> Option<Pending> {
         self.writes.pending.front().copied()
+    }
+
+    /// Only the submitting window knows why its response was uncertain.
+    /// Neither a restart nor a rotation through other markers invents a reason.
+    pub fn pending_reason(&self) -> Option<ClientError> {
+        let pending = self.pending_write()?;
+        self.writes
+            .intent
+            .as_ref()
+            .filter(|i| i.pending == pending)?
+            .reason
+    }
+
+    /// A stale local marker may need another lookup. This never changes the
+    /// service's acknowledgement or turns a rejection into an uncertain write.
+    pub fn write_cleanup_failed(&self) -> bool {
+        self.writes.cleanup_failed
     }
 
     /// The service has acknowledged the edit. Only the view needs to be read.
@@ -370,6 +392,10 @@ impl Desk {
         if let Some(paths) = &self.paths {
             self.frontend
                 .remember(paths, &pending)
+                .map_err(|_| {
+                    WorkspaceError::submission(pending, Phase::NotSent, ClientError::Unavailable)
+                        .report()
+                })
                 .context("无法记录待核对请求，尚未提交。请检查本机状态目录")?;
         }
         self.cancel();
@@ -378,17 +404,19 @@ impl Desk {
             pending,
             direct: original,
             history: vec![],
+            reason: None,
         };
-        let cleanup = matches!(result, SubmitOutcome::OutcomeUnknown { .. })
-            || self.forget_write(&pending).is_ok();
+        self.writes.cleanup_failed = !matches!(result, SubmitOutcome::OutcomeUnknown { .. })
+            && self.forget_write(&pending).is_err();
         match result {
             SubmitOutcome::Acknowledged(receipt) => {
                 self.accept_write(receipt, Some(intent));
                 // A failed read never downgrades an acknowledged write.
                 let _ = self.refresh();
             }
-            SubmitOutcome::OutcomeUnknown { .. } => {
+            SubmitOutcome::OutcomeUnknown { reason, .. } => {
                 self.writes.intent = Some(Intent {
+                    reason: Some(reason),
                     history: self.history(),
                     ..intent
                 });
@@ -403,18 +431,15 @@ impl Desk {
                 }
                 bail!("当前服务要求复核，本次未提交。请核对服务版本。");
             }
-            SubmitOutcome::Rejected(ClientError::PermissionDenied)
-                if self.frontend != Frontend::Desktop =>
-            {
-                return Err(anyhow::Error::new(ClientError::PermissionDenied)
-                    .context("permission denied · 当前范围没有写入权限"));
+            SubmitOutcome::NotSent(cause) => {
+                return Err(WorkspaceError::submission(pending, Phase::NotSent, cause).report());
             }
-            SubmitOutcome::NotSent(reason) | SubmitOutcome::Rejected(reason) => {
-                return Err(reason.into());
+            SubmitOutcome::Rejected(cause) => {
+                return Err(WorkspaceError::submission(pending, Phase::Rejected, cause).report());
             }
         }
         let notice = self.writes.notice.get_or_insert_default();
-        if !cleanup {
+        if self.writes.cleanup_failed && self.frontend != Frontend::Desktop {
             notice.push_str(" 本机待核对记录清理失败，下次打开时将再次核对回执。");
         }
         if original_is_daily {
@@ -488,7 +513,7 @@ impl Desk {
             .filter(|intent| intent.history == self.history());
         self.accept_write(receipt, intent);
         // A stale lookup record can only cause a future read.
-        let _ = self.forget_write(&pending);
+        self.writes.cleanup_failed = self.forget_write(&pending).is_err();
     }
 
     fn accept_write(&mut self, receipt: Receipt, intent: Option<Intent>) {

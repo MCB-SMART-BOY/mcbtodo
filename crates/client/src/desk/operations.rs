@@ -397,7 +397,13 @@ impl Desk {
             Op::Review => {
                 let p = self.current()?;
                 ensure!(p.status != PlanStatus::Undone, "这份计划已撤回");
-                ensure!(p.issues.is_empty(), "{}", p.issues.join(" · "));
+                if let Some(issue) = p.issues.first() {
+                    return Err(anyhow::Error::new(crate::ClientError::Reason(
+                        FailureReason::PlanBlocked,
+                    ))
+                    .context(*issue));
+                }
+                ensure!(!p.proof.is_empty(), crate::ClientError::InvalidResponse);
                 if !can_decide {
                     self.say(format!("只读预览 · 已选 {} 项，{} 条同时段提示。当前缺少 decide 权限，请由有权的 User 复核。",p.summary().selected,p.conflicts.len()));
                     return Ok(());

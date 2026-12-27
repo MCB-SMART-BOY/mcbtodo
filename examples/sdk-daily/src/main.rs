@@ -47,10 +47,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         SubmitOutcome::Review(_) => return Err("review required, no automatic confirmation".into()),
         SubmitOutcome::NotSent(e) => return Err(format!("not sent: {e}").into()),
         SubmitOutcome::Rejected(e) => return Err(format!("rejected: {e}").into()),
-        SubmitOutcome::OutcomeUnknown { pending, .. } => match session.reconcile(&pending) {
+        SubmitOutcome::OutcomeUnknown { pending, reason } => match session.reconcile(&pending) {
             Ok(receipt) => println!("verified saved request {}", receipt.id()),
-            Err(_) => {
-                return Err(format!("pending request {}, check its receipt", pending.id()).into());
+            Err(lookup) => {
+                return Err(format!(
+                    "request {} remains pending ({reason}), receipt lookup failed ({lookup})",
+                    pending.id()
+                )
+                .into());
             }
         },
         _ => return Err("preserve pending request for review".into()),

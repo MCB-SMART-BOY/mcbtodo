@@ -140,11 +140,9 @@ done
             Ok((caller, command)) if caller.input == "cli" && caller.session.is_none() => {
                 return Ok(Some((socket, command)));
             }
-            Ok((_, command)) => Failure::rejected(
-                FailureCode::Authentication,
-                workspace::request_id(&command),
-                "expected the session's local CLI",
-            ),
+            Ok((_, command)) => {
+                Failure::rejected(FailureCode::Authentication, workspace::request_id(&command))
+            }
             Err(error) => Failure::admission(error),
         };
         let _ = workspace::write_result(&mut socket, Err(failure));

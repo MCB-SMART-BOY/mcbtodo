@@ -164,12 +164,11 @@ impl Desk {
         remove: Option<Id>,
         add: Option<Id>,
     ) -> Result<()> {
-        use crate::ClientError;
+        use crate::workspace::WorkspaceError;
         use mcbtodo_domain::workspace::{
             access::{Admin, Effect, RosterEdit},
             service::{Command, Reply},
         };
-        use mcbtodo_protocol::workspace::ExchangeError;
         let session = self.team_session(observed, team)?;
         session.decode_scope_access(observed.clone())?;
         ensure!(
@@ -187,10 +186,12 @@ impl Desk {
             session: None,
         };
         let base = &observed.cursor;
-        match session.exchange(Command::AdminAt {
+        let command = Command::AdminAt {
             base: base.clone(),
             operation: Admin::EditRoster(edit),
-        }) {
+        };
+        let failure = WorkspaceError::invalid(&command, Some(self.scope));
+        match session.exchange(command) {
             Ok(Reply::Receipt(r))
                 if r.effect == Some(Effect::Roster(edit))
                     && r.actor.as_ref().is_some_and(|a| {
@@ -204,15 +205,8 @@ impl Desk {
             {
                 Ok(())
             }
-            Err(ExchangeError::NotSent(e)) => Err(ClientError::protocol(e).into()),
-            Err(ExchangeError::Rejected(failure)) => match ClientError::code(failure.code) {
-                ClientError::InvalidRequest => anyhow::bail!(
-                    "核心拒绝名册变更。核心 0.10.0 不支持核对版本后变更名册，请升级核心或核对名单后使用 mcbtodo team 命令"
-                ),
-                ClientError::Conflict => anyhow::bail!("工作区已更新，请重新核对团队授权"),
-                e => Err(e.into()),
-            },
-            _ => anyhow::bail!("名册变更结果未知，未重新提交，请核对名册和审计记录"),
+            Err(error) => Err(failure.exchange(error).report()),
+            _ => Err(failure.report()),
         }
     }
 }

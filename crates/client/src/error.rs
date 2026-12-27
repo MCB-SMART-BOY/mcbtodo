@@ -1,6 +1,6 @@
 use mcbtodo_protocol::{
     ProtocolError,
-    workspace::{ExchangeError, FailureCode},
+    workspace::{ExchangeError, Failure, FailureCode, FailureReason},
 };
 
 /// Safe to display without disclosing a path, credential, title or raw frame.
@@ -34,9 +34,72 @@ pub enum ClientError {
     InvalidResponse,
     #[error("the service declined the request")]
     Rejected,
+    /// A more specific, safe business reason supplied by the decision maker.
+    #[error("{0}")]
+    Reason(#[source] FailureReason),
 }
 
 impl ClientError {
+    pub fn reason(self) -> Option<FailureReason> {
+        match self {
+            Self::Reason(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    /// A category for presentation. Only a definite rejection establishes
+    /// that a write did not happen.
+    pub fn is_conflict(self) -> bool {
+        matches!(self, Self::Conflict)
+            || self
+                .reason()
+                .is_some_and(|r| r.code() == FailureCode::Conflict)
+    }
+
+    /// Stable category for adapters. Use reason() for more precise dispatch.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reason(reason) => Self::code(reason.code()).as_str(),
+            Self::Unavailable => "unavailable",
+            Self::Timeout => "timeout",
+            Self::Incompatible => "incompatible",
+            Self::Authentication => "authentication",
+            Self::PermissionDenied => "permission_denied",
+            Self::RootChanged => "root_changed",
+            Self::ContextMismatch => "context_mismatch",
+            Self::Conflict => "conflict",
+            Self::InvalidRequest => "invalid_request",
+            Self::ReceiptUnavailable => "receipt_unavailable",
+            Self::ReplyTooLarge => "reply_too_large",
+            Self::InvalidResponse => "invalid_response",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    #[cfg(all(any(unix, windows), feature = "interactive"))]
+    pub(crate) fn failure_code(self) -> Option<FailureCode> {
+        Some(match self {
+            Self::Reason(reason) => reason.code(),
+            Self::Unavailable => FailureCode::Unavailable,
+            Self::Incompatible => FailureCode::UnsupportedVersion,
+            Self::Authentication => FailureCode::Authentication,
+            Self::PermissionDenied => FailureCode::PermissionDenied,
+            Self::RootChanged => FailureCode::RootChanged,
+            Self::Conflict => FailureCode::Conflict,
+            Self::InvalidRequest => FailureCode::InvalidRequest,
+            Self::ReceiptUnavailable => FailureCode::ReceiptUnavailable,
+            Self::ReplyTooLarge => FailureCode::ReplyTooLarge,
+            Self::Rejected => FailureCode::Rejected,
+            Self::ContextMismatch | Self::Timeout | Self::InvalidResponse => return None,
+        })
+    }
+
+    pub(crate) fn failure(failure: &Failure) -> Self {
+        failure
+            .reason
+            .map_or_else(|| Self::code(failure.code), Self::Reason)
+    }
+
     pub(crate) fn code(code: FailureCode) -> Self {
         match code {
             FailureCode::Authentication => Self::Authentication,
@@ -51,10 +114,12 @@ impl ClientError {
             FailureCode::ReceiptUnavailable => Self::ReceiptUnavailable,
         }
     }
-}
 
-impl ClientError {
     pub(crate) fn protocol(error: ProtocolError) -> Self {
+        Self::from_protocol(&error)
+    }
+
+    pub(crate) fn from_protocol(error: &ProtocolError) -> Self {
         use std::io::ErrorKind;
         match error {
             ProtocolError::Io(e)
@@ -62,22 +127,24 @@ impl ClientError {
             {
                 Self::Timeout
             }
+            ProtocolError::Io(e) if e.kind() == ErrorKind::PermissionDenied => {
+                Self::PermissionDenied
+            }
             ProtocolError::Io(_) => Self::Unavailable,
             ProtocolError::UnsupportedVersion(_) | ProtocolError::UnsupportedContract => {
                 Self::Incompatible
             }
             ProtocolError::MissingDaemonCredential => Self::Authentication,
-            ProtocolError::WorkspaceFailure(failure) => Self::code(failure.code),
+            ProtocolError::WorkspaceFailure(failure) => Self::failure(failure),
             ProtocolError::FrameSize(_) => Self::ReplyTooLarge,
             _ => Self::InvalidResponse,
         }
     }
-}
-impl ClientError {
+
     pub(crate) fn exchange(error: ExchangeError) -> Self {
         match error {
             ExchangeError::NotSent(e) | ExchangeError::Unknown(e) => Self::protocol(e),
-            ExchangeError::Rejected(failure) => Self::code(failure.code),
+            ExchangeError::Rejected(failure) => Self::failure(&failure),
         }
     }
 }

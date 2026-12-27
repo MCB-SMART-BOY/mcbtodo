@@ -15,8 +15,12 @@ mod outcome;
 mod plans;
 mod session;
 mod view;
-pub use mcbtodo_domain::planning::{NoteRevision, PlanBasis};
+pub use mcbtodo_domain::ProjectionWarning;
+pub use mcbtodo_domain::planning::{
+    NoteRevision, PlanBasis, PlanConflict, PlanIssue, PlanIssueReason,
+};
 pub use mcbtodo_domain::workspace::access::ScopeMember;
+pub use mcbtodo_domain::workspace::service::FailureReason;
 pub use mcbtodo_domain::workspace::{
     AgentDelivery, Assignment, Execution, Performer, Run, RunStatus, RunUpdate,
 };

@@ -397,7 +397,7 @@ impl Session {
         }
         match self.exchange(review.command()) {
             Err(ExchangeError::NotSent(e)) => NotSent(ClientError::protocol(e)),
-            Err(ExchangeError::Rejected(failure)) => Rejected(ClientError::code(failure.code)),
+            Err(ExchangeError::Rejected(failure)) => Rejected(ClientError::failure(&failure)),
             Err(ExchangeError::Unknown(e)) => OutcomeUnknown(ClientError::protocol(e)),
             Ok(Reply::Grant(g)) => {
                 let grant = Grant::from_reply(g);
