@@ -65,7 +65,7 @@ struct Options<C: Subcommand> {
     /// Do not prompt (daily commands only).
     #[arg(long, global = true)]
     no_input: bool,
-    /// Print input for workspace apply. Repeat --scope when applying or retrying.
+    /// Print input for workspace apply. Use the same --scope for apply and receipt lookup.
     #[arg(long, global = true)]
     prepare: bool,
     #[command(subcommand)]
@@ -393,6 +393,9 @@ enum CalendarExport {
 enum McpCommand {
     /// Serve Vault queries and proposal tools over stdio.
     Serve {
+        /// Expose only the assigned member's run tools. Requires --scope and a named SQLite session.
+        #[arg(long, value_name="WORK_UUID", conflicts_with_all = ["allow_plan_decisions", "allow_work_changes", "allow_scope_notes", "allow_daily_writes"])]
+        allow_run: Option<Id>,
         /// Allow this connection to revise, apply and undo SQLite plans.
         #[arg(long, conflicts_with = "allow_daily_writes")]
         allow_plan_decisions: bool,
@@ -748,6 +751,7 @@ fn run(cli: Cli) -> Result<()> {
             if let Command::Mcp {
                 command:
                     McpCommand::Serve {
+                        allow_run,
                         allow_daily_writes,
                         allow_plan_decisions,
                         allow_work_changes,
@@ -759,6 +763,16 @@ fn run(cli: Cli) -> Result<()> {
                     !allow_daily_writes,
                     "--allow-daily-writes is unavailable for SQLite. Plan decisions require a separate explicit grant"
                 );
+                if let Some(item) = allow_run {
+                    return mcp::serve_run(
+                        target,
+                        workspace_cli::timezone(&paths, cli.timezone)?,
+                        &paths,
+                        cli.work_scope
+                            .context("--allow-run requires an explicit --scope UUID")?,
+                        item,
+                    );
+                }
                 return mcp::serve_workspace(
                     target,
                     workspace_cli::timezone(&paths, cli.timezone)?,
@@ -989,12 +1003,17 @@ fn run(cli: Cli) -> Result<()> {
         Command::Mcp {
             command:
                 McpCommand::Serve {
+                    allow_run,
                     allow_daily_writes,
                     allow_plan_decisions,
                     allow_work_changes,
                     allow_scope_notes,
                 },
         } => {
+            ensure!(
+                allow_run.is_none(),
+                "--allow-run requires a SQLite workspace and --scope"
+            );
             let (root, timezone) = location.resolve(&paths)?;
             ensure!(
                 !allow_plan_decisions && !allow_work_changes && !allow_scope_notes,
