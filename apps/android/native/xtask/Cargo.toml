@@ -16,3 +16,7 @@ tempfile.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dependencies.platform_dex]
+package = "mcbtodo-android-platform-dex"
+path = "../platform-dex"

@@ -1,0 +1,22 @@
+[package]
+name = "mcbtodo-android-platform-dex"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Build-time Android framework callbacks for mcbtodo"
+
+[lib]
+name = "platform_dex"
+
+[features]
+default = []
+ime-fixture = []
+
+[dependencies]
+adler2 = "2"
+anyhow = "1"
+sha1 = "0.11"
+
+[lints.rust]
+unsafe_code = "forbid"
