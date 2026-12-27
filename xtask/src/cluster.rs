@@ -309,6 +309,19 @@ fn certificates(tmp: &Path, account: u8, home: &Path) -> Result<PathBuf> {
     Ok(ca)
 }
 
+// newc preserves directory modes, including "." and the loader's ancestors.
+// Only the shared tree is root-owned in the guest. Leave private homes alone.
+fn shared_directory_modes(dir: &Path) -> Result<()> {
+    fs::set_permissions(dir, Permissions::from_mode(0o755))?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            shared_directory_modes(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 fn images(tmp: &Path, bin: &Path) -> Result<Vec<PathBuf>> {
     let root = tmp.join("rd");
     for d in ["bin", "proc", "sys", "tmp", "dev"] {
@@ -318,6 +331,7 @@ fn images(tmp: &Path, bin: &Path) -> Result<Vec<PathBuf>> {
     fs::hard_link(root.join("init"), root.join("bin/crew-test"))?;
     install(&root, Path::new("/usr/bin/ip"), "bin/ip")?;
     install(&root, &bin.join("mcbtodo"), "bin/mcbtodo")?;
+    shared_directory_modes(&root)?;
     let base = tmp.join("base.cpio");
     archive(&root, ".", 0, File::create(&base)?)?;
     // Linux unpacks concatenated initramfs members. Compress the shared
@@ -562,4 +576,30 @@ fn wait_for_crew(fleet: &mut Fleet, serial: impl Fn(usize) -> PathBuf) -> Result
         ensure!(Instant::now() < deadline, "guest timeout after 360 seconds");
         thread::sleep(Duration::from_millis(200));
     }
+}
+
+#[test]
+fn restrictive_staging_modes_do_not_block_guest_accounts() -> Result<()> {
+    let tmp = crate::journeys::private_dir(&env::temp_dir())?;
+    let root = tmp.path().join("rd");
+    let private = tmp.path().join("accounts").join(home(0));
+    fs::create_dir_all(&private)?;
+    fs::set_permissions(&private, Permissions::from_mode(0o700))?;
+    let key = private.join("tls.key");
+    File::create(&key)?.set_permissions(Permissions::from_mode(0o600))?;
+
+    // Model umask 077 without changing the process-wide mask in a test.
+    let dirs = ["", "bin", "usr", "usr/lib", "usr/lib/aarch64-linux-gnu"];
+    for dir in dirs {
+        fs::create_dir(root.join(dir))?;
+        fs::set_permissions(root.join(dir), Permissions::from_mode(0o700))?;
+    }
+    shared_directory_modes(&root)?;
+    for dir in dirs {
+        assert_eq!(fs::metadata(root.join(dir))?.mode() & 0o777, 0o755);
+    }
+    assert_eq!(tmp.path().metadata()?.mode() & 0o777, 0o700);
+    assert_eq!(private.metadata()?.mode() & 0o777, 0o700);
+    assert_eq!(key.metadata()?.mode() & 0o777, 0o600);
+    Ok(())
 }
