@@ -127,7 +127,7 @@ const TOOLS: &[Tool] = &[
     ),
 ];
 
-fn field(key: &str) -> Value {
+pub(super) fn field(key: &str) -> Value {
     match key {
         "request" => work_schema(),
         "edits" => {
@@ -508,7 +508,7 @@ fn preflight(cause: ClientError, scope: Option<Id>, id: Id) -> Failure {
     })
 }
 
-fn workspace_error(
+pub(super) fn workspace_error(
     error: anyhow::Error,
     effect: OperationEffect,
     scope: Option<Id>,
@@ -580,9 +580,10 @@ fn describe(error: WorkspaceError) -> Failure {
                 "check_plan",
                 "Use daily_plan_show to review the current status, selection and proof.",
             ),
-            _ if error.cause.is_conflict() => {
-                ("refresh", "Refresh daily_workbench and review the changes.")
-            }
+            _ if error.cause.is_conflict() => (
+                "refresh",
+                "Refresh the current view and review the changes.",
+            ),
             _ => (
                 "review_request",
                 "Check the requested operation, scope and arguments.",
