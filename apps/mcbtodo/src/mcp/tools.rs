@@ -1,6 +1,8 @@
+use super::Failure;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
+use mcbtodo_client::workspace::Phase;
 use mcbtodo_domain::{
     Id,
     time::{DateSpan, parse_date},
@@ -88,7 +90,9 @@ fn graph_diff_units_schema() -> Value {
 
 impl Tool {
     pub(super) fn named(name: &str) -> Option<Self> {
-        TOOLS.into_iter().find(|tool| tool.name() == name)
+        TOOLS
+            .into_iter()
+            .find(|tool| tool.available() && tool.name() == name)
     }
 
     fn available(self) -> bool {
@@ -233,7 +237,7 @@ impl Tool {
                 "target_id" => json!({"type": "string", "format": "uuid", "description": "Project, task, or work unit ID."}),
                 "title" => json!({"type": "string", "minLength": 1, "maxLength": MAX_TITLE_CHARS}),
                 "body" => json!({"type": "string", "maxLength": MAX_BODY_BYTES, "description": "Optional task Markdown body, limited to 16 KiB in UTF-8."}),
-                "request_id" => json!({"type": "string", "format": "uuid", "description": "Optional unique request UUID. Reuse it with identical input to retry submission."}),
+                "request_id" => json!({"type": "string", "format": "uuid", "description": "Optional unique request UUID. If the result is unknown, inspect the proposal queue with this UUID. Do not resubmit automatically."}),
                 "expected_revision" => json!({"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Revision digest from the corresponding list_projects, list_tasks, or list_work_units row."}),
                 "start" => json!({"type": "string", "format": "date-time", "description": "Inclusive RFC 3339 start."}),
                 "end" => json!({"type": "string", "format": "date-time", "description": "Exclusive RFC 3339 end."}),
@@ -295,11 +299,8 @@ impl Tool {
         self,
         server: &super::Server<'_>,
         arguments: &Map<String, Value>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, Failure> {
         let (root, timezone, paths) = (server.root, server.timezone, server.paths);
-        if !self.available() {
-            return Err("The private proposal queue is unavailable on this platform.".into());
-        }
         if arguments
             .keys()
             .any(|key| !self.argument_names().contains(&key.as_str()))
@@ -341,10 +342,7 @@ impl Tool {
                 Operation::PublishWorkflow { draft },
                 Some(request_id),
             )
-            .map_err(|error| {
-                eprintln!("mcbtodo MCP workflow proposal submission: {error:#}");
-                "Could not queue the workflow proposal."
-            })?;
+            .map_err(submission_error)?;
             return Ok(json!({
                 "proposal_id": submission.proposal_id,
                 "status": "queued",
@@ -370,10 +368,7 @@ impl Tool {
             let operation: Operation = serde_json::from_value(Value::Object(operation))
                 .map_err(|_| "Invalid proposal arguments. See the tool's input schema.")?;
             let submission = proposal::submit(root, timezone, paths, operation, request_id)
-                .map_err(|error| {
-                    eprintln!("mcbtodo MCP proposal submission: {error:#}");
-                    "Could not queue the proposal. Check the target, arguments, and request ID."
-                })?;
+                .map_err(submission_error)?;
             return Ok(json!(submission));
         }
         if matches!(self, Self::Calendar) {
@@ -388,11 +383,10 @@ impl Tool {
             } else {
                 CalendarSource::Local(root)
             };
-            let window = DateSpan::new(day, day).map_err(|error| error.to_string())?;
-            let entries = source.read(window, timezone).map_err(|error| {
-                eprintln!("mcbtodo MCP calendar query: {error:#}");
-                "Could not project the configured calendar. Check the server's diagnostics."
-            })?;
+            let window = DateSpan::new(day, day).map_err(|_| Failure::invalid("date"))?;
+            let entries = source
+                .read(window, timezone)
+                .map_err(|_| Failure::read_failed())?;
             return Ok(json!({"date": day, "timezone": timezone.name(), "entries": entries}));
         }
         let project = optional_id(arguments, "project_id").ok_or("project_id must be a UUID")?;
@@ -404,32 +398,31 @@ impl Tool {
             return queries
                 .preview_work_unit_graph_diff(&draft)
                 .map(|diff| json!(diff))
-                .map_err(|error| error.to_string());
+                .map_err(|error| {
+                    graph_error(&error, Some(&draft)).unwrap_or_else(Failure::read_failed)
+                });
         }
         if matches!(self, Self::Inbox) {
-            let inbox = queries.list_inbox().map_err(|error| {
-                eprintln!("mcbtodo MCP Vault query: {error:#}");
-                "Could not query the configured Vault. Check the server's diagnostics."
-            })?;
+            let inbox = queries.list_inbox().map_err(|_| Failure::read_failed())?;
             return Ok(json!({"inbox": inbox}));
         }
         match self {
             Self::Projects => queries
                 .list_projects()
                 .map(|projects| json!({"projects": projects}))
-                .map_err(|_| "Could not query the configured Vault.".into()),
+                .map_err(|_| Failure::read_failed()),
             Self::Tasks => queries
                 .list_tasks(project)
                 .map(|tasks| json!({"tasks": tasks}))
-                .map_err(|_| "Could not query the configured Vault.".into()),
+                .map_err(|_| Failure::read_failed()),
             Self::WorkUnits => queries
                 .list_work_units(project, task)
                 .map(|work_units| json!({"work_units": work_units}))
-                .map_err(|_| "Could not query the configured Vault.".into()),
+                .map_err(|_| Failure::read_failed()),
             Self::WorkItems => queries
                 .list_work_items()
                 .map(|items| json!({"work_items": items}))
-                .map_err(|_| "Could not query the configured Vault.".into()),
+                .map_err(|_| Failure::read_failed()),
             Self::WorkItemQuery => query_work_items(&queries, arguments, timezone),
             Self::WorkItem => {
                 let id = optional_id(arguments, "id")
@@ -437,8 +430,15 @@ impl Tool {
                     .ok_or("id must be a WorkItem UUID")?;
                 let item = queries
                     .get_work_item(id)
-                    .map_err(|_| "Could not query the configured Vault.")?
-                    .ok_or_else(|| format!("WorkItem {id} was not found"))?;
+                    .map_err(|_| Failure::read_failed())?
+                    .ok_or_else(|| {
+                        Failure::new(
+                            Phase::ReadFailed,
+                            "not_found",
+                            "refresh",
+                            "Refresh the list of visible work items.",
+                        )
+                    })?;
                 Ok(json!({"work_item": item}))
             }
             _ => unreachable!("query tool was handled above"),
@@ -450,33 +450,95 @@ fn query_work_items(
     queries: &LocalMarkdown<'_>,
     arguments: &Map<String, Value>,
     timezone: Tz,
-) -> Result<Value, String> {
-    let string = |key| {
+) -> Result<Value, Failure> {
+    let string = |key: &'static str| {
         arguments
             .get(key)
-            .map(|value| {
-                value
-                    .as_str()
-                    .ok_or_else(|| format!("{key} must be a string"))
-            })
+            .map(|value| value.as_str().ok_or_else(|| Failure::invalid(key)))
             .transpose()
     };
     let query = work_query::parse(string("preset")?, string("query_json")?)
-        .map_err(|error| error.to_string())?;
+        .map_err(|_| Failure::from("Supply one valid preset or a bounded version 1 query_json."))?;
     let as_of = string("as_of")?
         .map(DateTime::parse_from_rfc3339)
         .transpose()
         .map_err(|_| "as_of must be an RFC 3339 instant")?
         .map_or_else(Utc::now, |value| value.to_utc());
-    let context = QueryContext::new(timezone, as_of).map_err(|error| error.to_string())?;
+    let context = QueryContext::new(timezone, as_of).map_err(|_| Failure::invalid("as_of"))?;
     let page = queries.query_work_items(&query, context).map_err(|error| {
-        if error.is::<ResultTooLarge>() || error.is::<work_query::InvalidDateRange>() {
-            return error.to_string();
+        if error.is::<ResultTooLarge>() {
+            Failure::new(
+                Phase::ReadFailed,
+                "result_too_large",
+                "reduce_size",
+                "Narrow the query or select fewer fields.",
+            )
+        } else if error.is::<work_query::InvalidDateRange>() {
+            Failure::invalid("as_of")
+        } else {
+            Failure::read_failed()
         }
-        eprintln!("mcbtodo MCP WorkItem query: {error:#}");
-        "Could not query the configured Vault. Check the server's diagnostics.".to_owned()
     })?;
-    serde_json::from_slice(page.json()).map_err(|error| error.to_string())
+    serde_json::from_slice(page.json()).map_err(|_| Failure::read_failed())
+}
+
+fn submission_error(error: anyhow::Error) -> Failure {
+    if let Some(mcbtodo_application::proposal::SubmissionUnknown(id)) = error.downcast_ref() {
+        let mut failure = Failure::new(
+            Phase::Unknown,
+            "proposal_unconfirmed",
+            "check_proposal",
+            "Inspect the private proposal queue for this request UUID.",
+        );
+        failure.data["request_id"] = json!(id);
+        return failure;
+    }
+    graph_error(&error, None).unwrap_or_else(|| {
+        Failure::new(
+            Phase::Rejected,
+            "proposal_rejected",
+            "review_request",
+            "Check the Vault, proposal target, arguments and request UUID.",
+        )
+    })
+}
+
+fn graph_error(error: &anyhow::Error, draft: Option<&graph_diff::Draft>) -> Option<Failure> {
+    use mcbtodo_domain::GraphError::*;
+    // Expose only a row supplied in this request, never a Vault UUID. A
+    // downstream blocked row need not itself belong to the cycle.
+    let units = draft.map_or(&[][..], |d| d.units.as_slice());
+    let row = |unit: &Id| units.iter().rposition(|u| u.id == *unit);
+    let (code, advice, index) = match error.downcast_ref::<mcbtodo_domain::GraphError>()? {
+        Cycle { witness, .. } => (
+            "cycle",
+            "Remove the dependency cycle.",
+            units.iter().position(|u| witness.contains(&u.id)),
+        ),
+        Missing { unit, .. } => (
+            "missing_prerequisite",
+            "Check the prerequisite work UUIDs.",
+            row(unit),
+        ),
+        MissingOverride(unit) => ("missing_unit", "Check the work UUID.", row(unit)),
+        MissingEdge { unit, .. } => (
+            "missing_edge",
+            "Review the current prerequisites.",
+            row(unit),
+        ),
+        DuplicateUnit(unit) => (
+            "duplicate_unit",
+            "Use a distinct UUID for each new work unit.",
+            row(unit),
+        ),
+        DuplicateEdge { unit, .. } => ("duplicate_edge", "List each prerequisite once.", row(unit)),
+    };
+    let mut failure = Failure::new(Phase::Rejected, code, "review_graph", advice);
+    if let Some(i) = index {
+        failure.data["field"] = json!("units");
+        failure.data["row"] = json!(i + 1);
+    }
+    Some(failure)
 }
 
 fn optional_id(arguments: &Map<String, Value>, name: &str) -> Option<Option<Id>> {

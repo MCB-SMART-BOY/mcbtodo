@@ -399,7 +399,7 @@ fn calendar_does_not_switch_sources_when_the_daemon_stops_or_the_vault_moves() {
     let message = call(1, "calendar_day", json!({"date":"2026-11-25"}));
     let response = &exchange_in(&root, &paths, std::slice::from_ref(&message))[0]["result"];
     assert_eq!(response["isError"], true);
-    assert!(response.get("structuredContent").is_none());
+    assert_eq!(response["structuredContent"]["outcome"], "read_failed");
 
     let mut server = Server {
         session: Session::Fresh,
@@ -417,12 +417,10 @@ fn calendar_does_not_switch_sources_when_the_daemon_stops_or_the_vault_moves() {
         .handle(&serde_json::to_vec(&message).unwrap())
         .unwrap();
     assert_eq!(response["result"]["isError"], true);
-    assert!(
-        response["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Vault identity changed")
-    );
+    let error = &response["result"]["structuredContent"];
+    assert_eq!(error["code"], "root_changed");
+    assert_eq!(error["action"], "reconnect");
+    assert_eq!(error["outcome"], "not_sent");
 }
 
 #[cfg(target_os = "linux")]
@@ -523,11 +521,14 @@ fn daily_tools_require_explicit_local_write_authority_and_exact_inputs() {
     }
     for response in responses {
         assert_eq!(response["result"]["isError"], true);
-        let message = response["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(
-            !message.contains("daemon") && !message.contains("unknown."),
-            "{message}"
-        );
+        let error = &response["result"]["structuredContent"];
+        assert_eq!(error["code"], "invalid_arguments");
+        assert_eq!(error["outcome"], "not_sent");
+        assert_eq!(error["action"], "fix_arguments");
+        if response["id"] == 10 || response["id"] == 11 {
+            assert_eq!(error["row"], 1);
+            assert_eq!(error["field"], "edits");
+        }
     }
 }
 
@@ -650,7 +651,8 @@ fn graph_diff_previews_parallel_units_and_rejects_cycles_without_writes() {
         ]
     });
     let mut cycle = args.clone();
-    cycle["units"][1]["depends_on"] = json!([join]);
+    cycle["units"][1]["depends_on"] = json!([second]);
+    cycle["units"][2]["depends_on"] = json!([first]);
     let mut missing = args.clone();
     missing["units"][2]["depends_on"] = json!([PROJECT]);
     let mut duplicate = args.clone();
@@ -679,24 +681,19 @@ fn graph_diff_previews_parallel_units_and_rejects_cycles_without_writes() {
     );
     assert_eq!(graph["added_nodes"][0]["id"], first);
     assert_eq!(graph["added_nodes"][0]["estimated_minutes"], 30);
-    assert!(
-        responses[1]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("cycle")
-    );
-    assert!(
-        responses[2]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("missing work unit")
-    );
-    assert!(
-        responses[3]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("already exists")
-    );
+    for (r, (code, row)) in responses[1..].iter().zip([
+        ("cycle", 2),
+        ("missing_prerequisite", 3),
+        ("duplicate_unit", 3),
+    ]) {
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(
+            r["result"]["structuredContent"],
+            json!({"outcome":"rejected","code":code,"action":"review_graph","field":"units","row":row})
+        );
+        assert!(!r.to_string().contains(PROJECT));
+        assert!(!r.to_string().contains(first));
+    }
     assert!(!paths.state_dir().exists());
     let vault = Vault::load(fixture(), chrono_tz::Asia::Shanghai).unwrap();
     assert_eq!(vault.task_graph().order().len(), 3);

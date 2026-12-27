@@ -1,8 +1,9 @@
 //! The daemon is the only authority for daily queries and mutations.
 //! Granting write access is a local launch decision, never a tool parameter.
+use super::Failure;
 use crate::planning::{self, Caller};
-use anyhow::{Context, Result, ensure};
-use mcbtodo_client::daemon_client::{self, Edit, RemoteError};
+use mcbtodo_client::daemon_client::{self, Edit, ErrorCode, RemoteError, TransportFailure};
+use mcbtodo_client::workspace::Phase;
 use mcbtodo_domain::{
     DailyQuery, Id,
     planning::{MAX_PLAN_ROWS, PlanRequest},
@@ -106,7 +107,7 @@ const TOOLS: &[Tool] = &[
     ),
     read(
         "daily_plan_list",
-        "List recent shared plans and their status. Check for an existing draft before retrying after an interruption.",
+        "List recent shared plans and their status. Check for an existing draft after an interruption. Do not resubmit automatically.",
         &[],
         &[],
     ),
@@ -327,7 +328,7 @@ impl Tool {
             .collect();
         let description = if self.effect == Effect::Publish {
             format!(
-                "Direct local write. {} Inspect before retrying uncertain outcomes.",
+                "Direct local write. {} If the result is unknown, inspect it without resubmitting.",
                 self.description
             )
         } else {
@@ -340,81 +341,158 @@ impl Tool {
         })
     }
 
-    pub(super) fn run(
-        &self,
-        paths: &WorkspacePaths,
-        args: &Map<String, Value>,
-    ) -> Result<Value, String> {
-        self.call(paths, args).map_err(|e| {
-            if let Some(remote) = e.downcast_ref::<RemoteError>() {
-                if !remote.outcome_unknown() {
-                    return remote.to_string();
-                }
-            } else if daemon_client::transport_failure(&e).is_none() {
-                return format!("{e:#}");
-            }
-            match self.effect {
-                Effect::Draft => "Draft result unknown. Check daily_plan_list before retrying.",
-                Effect::Publish => {
-                    "Write result unknown. Inspect the work and Vault before retrying."
-                }
-                Effect::Read => "Query failed. Check mcbtodo serve and reload the current version.",
-            }
-            .to_owned()
-        })
-    }
-
-    pub(super) fn validate(&self, args: &Map<String, Value>) -> Result<()> {
+    pub(super) fn validate(&self, args: &Map<String, Value>) -> Result<(), Failure> {
         for key in self.required {
-            ensure!(
-                args.contains_key(*key),
-                "Missing {key}. See the tool's input schema."
-            );
+            if !args.contains_key(*key) {
+                return Err(Failure::invalid(key));
+            }
         }
         for (key, value) in args {
-            ensure!(
-                !value.is_null()
-                    && (self.required.contains(&key.as_str())
-                        || self.optional.contains(&key.as_str())),
-                "Unknown or null field. See the tool's input schema."
-            );
+            if value.is_null()
+                || !(self.required.contains(&key.as_str()) || self.optional.contains(&key.as_str()))
+            {
+                return Err("Unknown or null field. Check the tool's input schema.".into());
+            }
         }
         Ok(())
     }
 
-    fn call(&self, paths: &WorkspacePaths, args: &Map<String, Value>) -> Result<Value> {
+    // request_write marks all failures after the first possible write as
+    // OutcomeUnknown. A successful exchange with an unusable receipt is
+    // equally uncertain, even if the SDK reports only a validation error.
+    fn daemon_failure(&self, error: anyhow::Error) -> Failure {
+        let read = self.effect == Effect::Read;
+        let code = if let Some(remote) = error.downcast_ref::<RemoteError>() {
+            if !remote.outcome_unknown() {
+                let (action, advice) = match remote.code {
+                    ErrorCode::StaleRevision | ErrorCode::Conflict => {
+                        ("refresh", "Refresh the current work and review changes.")
+                    }
+                    ErrorCode::StalePlanProof => {
+                        ("check_plan", "Review the current plan and proof.")
+                    }
+                    ErrorCode::PermissionDenied => {
+                        ("check_access", "Check access to the selected Vault.")
+                    }
+                    ErrorCode::UnsupportedVersion | ErrorCode::ServiceUnavailable => {
+                        ("check_service", "Check the service and its version.")
+                    }
+                    _ => (
+                        "review_request",
+                        "Check the target, arguments and prerequisites.",
+                    ),
+                };
+                return Failure::new(Phase::Rejected, remote.code, action, advice);
+            }
+            json!(remote.code)
+        } else {
+            let phase = if read {
+                Phase::ReadFailed
+            } else {
+                Phase::NotSent
+            };
+            match daemon_client::transport_failure(&error) {
+                Some(TransportFailure::OutcomeUnknown(_)) => json!("outcome_unknown"),
+                Some(TransportFailure::PermissionDenied(_)) => {
+                    return Failure::new(
+                        phase,
+                        "permission_denied",
+                        "check_access",
+                        "Check service access.",
+                    );
+                }
+                Some(TransportFailure::TooLarge(_)) => {
+                    return Failure::new(
+                        phase,
+                        "frame_too_large",
+                        "reduce_size",
+                        "Use a smaller request or page.",
+                    );
+                }
+                Some(TransportFailure::Unavailable(_)) => {
+                    return Failure::new(
+                        phase,
+                        "unavailable",
+                        "check_service",
+                        "Check mcbtodo serve and its version.",
+                    );
+                }
+                None => json!("invalid_response"),
+            }
+        };
+        match self.effect {
+            Effect::Read => Failure::new(
+                Phase::ReadFailed,
+                code,
+                "check_service",
+                "Check the service and reload the view.",
+            ),
+            Effect::Draft => Failure::new(
+                Phase::Unknown,
+                code,
+                "check_plans",
+                "Inspect daily_plan_list in the same Vault.",
+            ),
+            Effect::Publish => Failure::new(
+                Phase::Unknown,
+                code,
+                "check_work",
+                "Inspect the work and Vault under the original identity.",
+            ),
+        }
+    }
+
+    pub(super) fn run(
+        &self,
+        paths: &WorkspacePaths,
+        args: &Map<String, Value>,
+    ) -> Result<Value, Failure> {
+        let failed = |error| self.daemon_failure(error);
+        let submit = |edit| {
+            let receipt = daemon_client::edit(paths, edit).map_err(failed)?;
+            Ok(if receipt.preview {
+                json!(receipt)
+            } else {
+                confirmed(&receipt, receipt.projection_warning)
+            })
+        };
         self.validate(args)?;
-        let text = |key: &str| {
+        let text = |key: &'static str| {
             args.get(key)
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                .with_context(|| format!("Expected a nonempty string for {key}"))
+                .ok_or_else(|| Failure::invalid(key))
         };
-        let uuid = |key: &str| {
-            Id::parse_str(text(key)?).with_context(|| format!("Expected a UUID for {key}"))
-        };
+        let uuid = |key: &'static str| Id::parse_str(text(key)?).map_err(|_| Failure::invalid(key));
         let date = args
             .get("date")
-            .map(|_| parse_date(text("date")?).context("Expected YYYY-MM-DD"))
+            .map(|_| parse_date(text("date")?).map_err(|_| Failure::invalid("date")))
             .transpose()?;
         let query = match self.name {
-            "daily_workbench" => return Ok(json!(planning::workbench(paths, date)?)),
-            "daily_plan_list" => return Ok(json!({"plans":daemon_client::plans(paths)?})),
+            "daily_workbench" => {
+                return Ok(json!(planning::workbench(paths, date).map_err(failed)?));
+            }
+            "daily_plan_list" => {
+                return Ok(json!({"plans":daemon_client::plans(paths).map_err(failed)?}));
+            }
             "daily_plan_show" => {
-                return Ok(json!(daemon_client::plan(
-                    paths,
-                    PlanRequest::Show { id: uuid("id")? }
-                )?));
+                return Ok(json!(
+                    daemon_client::plan(paths, PlanRequest::Show { id: uuid("id")? })
+                        .map_err(failed)?
+                ));
             }
             "daily_plan_draft" => {
-                let edits = planning::edits(&args["edits"], Caller::Mcp)?;
-                return Ok(json!(daemon_client::plan(
-                    paths,
-                    PlanRequest::Draft {
-                        source: "MCP".into(),
-                        edits
-                    }
-                )?));
+                let edits = planning::edits(&args["edits"], Caller::Mcp).map_err(Failure::edits)?;
+                return Ok(json!(
+                    daemon_client::plan(
+                        paths,
+                        PlanRequest::Draft {
+                            source: "MCP".into(),
+                            edits
+                        }
+                    )
+                    .map_err(failed)?
+                ));
             }
             "daily_today" => Some(DailyQuery::Today { date }),
             "daily_review" => Some(DailyQuery::Review { date }),
@@ -431,33 +509,28 @@ impl Tool {
             let limit = args
                 .get("limit")
                 .map(|v| serde_json::from_value::<u16>(v.clone()))
-                .transpose()?
+                .transpose()
+                .map_err(|_| Failure::invalid("limit"))?
                 .unwrap_or(25);
-            ensure!(
-                (1..=query.max_limit()).contains(&limit),
-                "Expected limit in 1..=100"
-            );
+            if !(1..=query.max_limit()).contains(&limit) {
+                return Err(Failure::invalid("limit"));
+            }
             let version = args.get("version").map(|_| uuid("version")).transpose()?;
             let offset = args
                 .get("offset")
                 .map(|v| serde_json::from_value::<u32>(v.clone()))
-                .transpose()?;
-            ensure!(
-                offset.is_none() || version.is_some(),
-                "Pagination requires version"
-            );
-            ensure!(
-                offset.is_none() || !self.optional.contains(&"date") || date.is_some(),
-                "Repeat the date for pagination"
-            );
+                .transpose()
+                .map_err(|_| Failure::invalid("offset"))?;
+            if offset.is_some() && version.is_none() {
+                return Err(Failure::invalid("version"));
+            }
+            if offset.is_some() && self.optional.contains(&"date") && date.is_none() {
+                return Err(Failure::invalid("date"));
+            }
             let offset = offset.unwrap_or_default();
-            let page = daemon_client::markdown::daily(
-                &paths.socket_path(),
-                query,
-                limit,
-                offset,
-                version,
-            )?;
+            let page =
+                daemon_client::markdown::daily(&paths.socket_path(), query, limit, offset, version)
+                    .map_err(failed)?;
             return Ok(json!(page));
         }
 
@@ -472,11 +545,12 @@ impl Tool {
         if let Some(action) = action {
             let mut row = args.clone();
             row.insert("action".into(), json!(action));
-            let mut edit = planning::edit(row, Caller::Mcp)?;
+            let mut edit = planning::edit(row, Caller::Mcp)
+                .map_err(|_| Failure::from("Check the edit fields and expected revision."))?;
             if let Edit::Schedule { preview: flag, .. } = &mut edit {
                 *flag = preview;
             }
-            return Ok(json!(daemon_client::edit(paths, edit)?));
+            return submit(edit);
         }
         let title = || text("title").map(str::to_owned);
         let edit = match self.name {
@@ -489,7 +563,8 @@ impl Tool {
                 after: args
                     .get("after")
                     .map(|v| serde_json::from_value::<Vec<Id>>(v.clone()))
-                    .transpose()?
+                    .transpose()
+                    .map_err(|_| Failure::invalid("after"))?
                     .unwrap_or_default()
                     .into_iter()
                     .map(|id| id.to_string())
@@ -500,16 +575,13 @@ impl Tool {
                 let id = uuid("id")?;
                 let target = id.to_string();
                 let digest = text("expected_revision")?;
-                ensure!(
-                    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
-                    "Expected the SHA-256 document revision"
-                );
+                if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(Failure::invalid("expected_revision"));
+                }
                 if self.name == "daily_done" {
-                    return Ok(json!(
-                        daemon_client::complete(paths, id, digest.to_owned()).context(
-                            "Completion result unknown. Inspect the work before retrying."
-                        )?
-                    ));
+                    let receipt =
+                        daemon_client::complete(paths, id, digest.to_owned()).map_err(failed)?;
+                    return Ok(confirmed(&receipt, receipt.projection_warning));
                 }
                 let revision = Some(digest.to_owned());
                 match self.name {
@@ -525,6 +597,16 @@ impl Tool {
                 }
             }
         };
-        Ok(json!(daemon_client::edit(paths, edit)?))
+        submit(edit)
     }
+}
+
+fn confirmed(
+    receipt: &impl serde::Serialize,
+    warning: Option<mcbtodo_domain::ProjectionWarning>,
+) -> Value {
+    let mut data = json!(receipt);
+    data["outcome"] = json!("confirmed");
+    data["action"] = json!(if warning.is_some() { "refresh" } else { "none" });
+    data
 }

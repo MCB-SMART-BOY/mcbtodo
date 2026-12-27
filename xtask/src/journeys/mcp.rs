@@ -76,13 +76,9 @@ fn writes(ws: &Workspace, mut daemon: Daemon, codex: Option<&Path>) -> Result<()
     s.rejected(
         "daily_depend",
         expected(&work, json!({"prerequisite":b})),
-        "cycle",
+        "invalid_request",
     )?;
-    s.rejected(
-        "daily_done",
-        expected(&follow, json!({})),
-        "incomplete prerequisite",
-    )?;
+    s.rejected("daily_done", expected(&follow, json!({})), "rejected")?;
     let independent = s.call(
         "daily_undepend",
         expected(&follow, json!({"prerequisite":a})),
@@ -131,7 +127,7 @@ fn writes(ws: &Workspace, mut daemon: Daemon, codex: Option<&Path>) -> Result<()
     let file = ws.unit(a)?;
     let note = "Handwritten note from an external editor.";
     append(&file, note)?;
-    s.rejected("daily_move", plan.clone(), "revision")?;
+    s.rejected("daily_move", plan.clone(), "stale_revision")?;
     let observed = s.call("daily_show", json!({"target":a}))?;
     ensure!(
         observed["data"]["blocks"][0]["when"] == row["previous"],
@@ -161,11 +157,11 @@ fn writes(ws: &Workspace, mut daemon: Daemon, codex: Option<&Path>) -> Result<()
         preview["preview"] == true && preview["undo"]["field"] == "block",
         "undo preview"
     );
-    s.rejected("daily_undo", target, "missing proof")?;
+    s.rejected("daily_undo", target, "invalid_arguments")?;
     s.rejected(
         "daily_undo",
         expected(&empty, json!({"proof":"0".repeat(64)})),
-        "",
+        "stale_revision",
     )?;
     ensure!(
         list(&ws.show(a)?["blocks"])?.is_empty(),
@@ -184,7 +180,7 @@ fn writes(ws: &Workspace, mut daemon: Daemon, codex: Option<&Path>) -> Result<()
     s.rejected(
         "daily_edit",
         expected(&undo, json!({"title":"Obsolete revision"})),
-        "revision",
+        "stale_revision",
     )?;
     let read = s.call("daily_show", json!({"target":a}))?;
     let renamed = s.call(
@@ -204,7 +200,12 @@ fn writes(ws: &Workspace, mut daemon: Daemon, codex: Option<&Path>) -> Result<()
     );
     let done = s.call("daily_done", expected(&cleared, json!({})))?;
     ensure!(
-        ids(&done["unlocked"])? == [b] && ws.show(b)?["item"]["blocked"] == false,
+        done["outcome"] == "confirmed"
+            && done["completed"] == true
+            && done["event_id"].is_string()
+            && done["projection_warning"].is_null()
+            && ids(&done["unlocked"])? == [b]
+            && ws.show(b)?["item"]["blocked"] == false,
         "first unlock"
     );
     let reopened = s.call("daily_reopen", expected(&done, json!({})))?;

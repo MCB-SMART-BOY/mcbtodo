@@ -202,16 +202,22 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn rejected(&mut self, name: &str, args: Value, reason: &str) -> Result<()> {
-        let r = self.rpc("tools/call", json!({"name":name,"arguments":args}))?;
+    pub(super) fn rejected(&mut self, name: &str, args: Value, reason: &str) -> Result<Value> {
+        let mut r = self.rpc("tools/call", json!({"name":name,"arguments":args}))?;
+        let error = r["structuredContent"].take();
         ensure!(
             r["isError"] == true
-                && text(&r["content"][0]["text"])?
-                    .to_lowercase()
-                    .contains(reason),
-            "{name} should be rejected: {r}"
+                && matches!(
+                    error["outcome"].as_str(),
+                    Some("rejected" | "not_sent" | "read_failed")
+                )
+                && error["code"].is_string()
+                && error["action"].is_string()
+                && error.get("reason").unwrap_or(&error["code"]) == reason
+                && !text(&r["content"][0]["text"])?.is_empty(),
+            "{name} expected {reason}, got {error}"
         );
-        Ok(())
+        Ok(error)
     }
 
     pub(super) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
@@ -233,12 +239,11 @@ impl Session {
             r["isError"] != true && r["structuredContent"].is_object(),
             "{name}: {r}"
         );
-        let data = r["structuredContent"].take();
         ensure!(
-            serde_json::from_str::<Value>(text(&r["content"][0]["text"])?)? == data,
-            "inconsistent {name} reply"
+            !text(&r["content"][0]["text"])?.is_empty(),
+            "missing {name} text"
         );
-        Ok(data)
+        Ok(r["structuredContent"].take())
     }
 
     // Explicit opt-in with an absolute app-server executable. Only tool calls,
