@@ -17,7 +17,9 @@ use chrono_tz::Tz;
 use mcbtodo_application::proposal::{
     Binding, ProposalCore, ProposalStore, ProposalWrite, ProposalWriter,
 };
-pub use mcbtodo_application::proposal::{Operation, Proposal, ReviewConflict, Status, Submission};
+pub use mcbtodo_application::proposal::{
+    Operation, Proposal, ReviewConflict, Status, Submission, SubmissionUnknown,
+};
 use mcbtodo_domain::Id;
 use mcbtodo_platform::WorkspacePaths;
 #[cfg(unix)]

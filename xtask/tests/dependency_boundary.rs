@@ -260,7 +260,10 @@ fn standalone_clients_must_share_the_same_local_dag() -> Result<()> {
     validate_client_lock(std::slice::from_ref(expected), expected)?;
     for field in ["version", "checksum"] {
         let mut changed = expected.clone();
-        changed[field] = "different".into();
+        changed
+            .as_table_mut()
+            .unwrap()
+            .insert(field.into(), "different".into());
         assert!(validate_client_lock(&[changed], expected).is_err());
     }
     Ok(())
@@ -358,7 +361,10 @@ fn lock_guard_rejects_registry_git_and_duplicate_meros_packages() -> Result<()> 
         packages.push(packages[idx].clone());
         assert!(validate_lock(&packages, &GRAPH_PACKAGES).is_err());
         packages.pop();
-        packages[idx]["source"] = format!("git+https://github.com/MCB-SMART-BOY/{name}").into();
+        packages[idx].as_table_mut().unwrap().insert(
+            "source".into(),
+            format!("git+https://github.com/MCB-SMART-BOY/{name}").into(),
+        );
         assert!(validate_lock(&packages, &GRAPH_PACKAGES).is_err());
     }
     Ok(())

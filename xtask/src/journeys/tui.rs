@@ -72,7 +72,7 @@ fn edits(ws: &Workspace) -> Result<()> {
     t.step(":due 2026-12-20\ry", "Due 2026-12-20")?;
     t.step(":move 11:00 12:00\r", "Conflicts  0")?;
     ws.cli(&["due", "设计草稿", "2026-12-21"])?;
-    t.step("y", "StaleRevision")?;
+    t.step("y", "Revision changed")?;
     t.step("\x1b", "09:00–10:00")?;
     t.step(":move 11:00 12:00\r", "Due  2026-12-21")?;
     t.step("y", "› 11:00–12:00")?;
@@ -140,7 +140,7 @@ fn resume(ws: &Workspace) -> Result<()> {
     t.step("", "Old  2026-12-18 09:00")?;
     let file = ws.unit(id)?;
     mcp::append(&file, "Extra details from another editor.")?;
-    t.step("y", "StaleRevision")?;
+    t.step("y", "Revision changed")?;
     t.step("r", "› 编写手册")?;
     t.step("m10:00 11:00\r", "New  2026-12-19 10:00")?;
     t.step("y", "10:00–11:00")?;
