@@ -49,7 +49,7 @@ pub(crate) fn daily(bin_dir: &Path) -> Result<()> {
             serde_json::from_str(&ws.input(&["done", "--stdin", "--json"], Some(&input))?)?;
         ensure!(
             reply["schema"] == "mcb.done_batch/v1"
-                && reply["projection_updated"] == true
+                && reply.get("projection_warning").is_some_and(|w| w.is_null())
                 && ids(&reply["items"])? == [&b, &a],
             "wrong receipt {reply}"
         );

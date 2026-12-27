@@ -39,7 +39,7 @@ pub(super) fn execute(
     out: &mut impl Write,
 ) -> Result<(), Failure> {
     if args.preview || args.confirm.is_some() {
-        return Err(Failure(
+        return Err(Failure::local(
             1,
             "--preview and --confirm require a SQLite workspace".into(),
         ));
@@ -49,12 +49,11 @@ pub(super) fn execute(
     };
     let receipt = markdown::complete(socket, target, args.revision)
         .map_err(|error| Failure::markdown(error, true))?;
-    if !receipt.projection_updated {
-        eprintln!(
-            "warning: {} is complete, but the daemon could not refresh its views. Check mcbtodo show {}.",
-            receipt.id, receipt.id
-        );
-    }
+    super::projection_warning(
+        receipt.projection_warning,
+        &format!("{} is complete", receipt.id),
+        &receipt.id.to_string(),
+    );
     render(
         out,
         &args.format,
@@ -67,7 +66,7 @@ pub(super) fn execute(
     )
     .and_then(|()| out.flush())
     .map_err(|error| {
-        Failure(
+        Failure::local(
             1,
             format!(
                 "{} is complete. Could not print the receipt: {error}",
@@ -83,7 +82,7 @@ pub(super) fn inputs() -> Result<(Vec<String>, usize), Failure> {
     let mut bytes = 0;
     batch::read_targets(|line, target, cost| {
         if targets.len() == MAX_DONE_TARGETS {
-            return Err(Failure(
+            return Err(Failure::local(
                 2,
                 format!(
                     "stdin line {line} exceeds the limit of {MAX_DONE_TARGETS} targets. Nothing submitted."
@@ -115,11 +114,7 @@ fn complete_batch(socket: &Path, format: &Format, out: &mut impl Write) -> Resul
             Failure::markdown(error, true)
         }
     })?;
-    if !batch.projection_updated {
-        eprintln!(
-            "warning: batch complete, but the daemon could not refresh its views. Check mcbtodo show --stdin."
-        );
-    }
+    super::projection_warning(batch.projection_warning, "batch complete", "--stdin");
     render(
         out,
         format,
@@ -135,7 +130,7 @@ fn complete_batch(socket: &Path, format: &Format, out: &mut impl Write) -> Resul
     )
     .and_then(|()| out.flush())
     .map_err(|error| {
-        Failure(
+        Failure::local(
             1,
             format!("Batch complete. Could not print the receipt: {error}"),
         )
@@ -143,7 +138,7 @@ fn complete_batch(socket: &Path, format: &Format, out: &mut impl Write) -> Resul
 }
 
 fn oversized() -> Failure {
-    Failure(
+    Failure::local(
         2,
         "The batch exceeds the 64 KiB encoded request limit. Nothing submitted.".into(),
     )

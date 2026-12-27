@@ -194,13 +194,10 @@ fn mcp_requires_the_bound_actor_even_on_a_durable_retry() -> Result<()> {
     for reply in &replies[1..8] {
         let result = &reply["result"];
         assert_eq!(result["isError"], true, "{reply}");
-        assert!(result.get("structuredContent").is_none());
-        let message = result["content"][0]["text"].as_str().unwrap();
-        assert!(
-            message.contains("outcome unknown")
-                && message.contains(&receipts[0].request_id.to_string()),
-            "{message}"
-        );
+        let failure = &result["structuredContent"];
+        assert_eq!(failure["outcome"], "unknown");
+        assert_eq!(failure["action"], "check_receipt");
+        assert_eq!(failure["request_id"], json!(receipts[0].request_id));
     }
     assert_eq!(
         replies[8]["result"]["structuredContent"],
@@ -245,7 +242,8 @@ fn cli_rejects_unrelated_daily_and_prepared_receipts_without_resubmitting() -> R
         )?;
         assert_eq!(exchanges, if prepared { 2 } else { 3 });
         assert_eq!(receipts.len(), 1);
-        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert_eq!(out.status.code(), Some(7));
+        assert!(out.stdout.is_empty());
         let message = String::from_utf8(out.stderr)?;
         assert!(
             message.contains("outcome unknown")

@@ -535,7 +535,9 @@ impl Smoke<'_> {
         );
         let mut reply: Value = serde_json::from_slice(&output.stdout)?;
         ensure!(
-            reply["id"] == 1 && reply["result"]["structuredContent"].is_object(),
+            reply["id"] == 1
+                && reply["result"]["isError"] != true
+                && reply["result"]["structuredContent"].is_object(),
             "MCP tool {name} failed: {reply}"
         );
         Ok(reply["result"]["structuredContent"].take())

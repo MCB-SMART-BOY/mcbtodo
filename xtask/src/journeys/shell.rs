@@ -307,7 +307,11 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
         list(&board["view"]["rows"])?.len() == 1
             && board["view"]["rows"][0]["item"]["id"] == t.item
     );
-    mcp.rejected("daily_show", json!({"target":outside.trim()}), "scope")?;
+    mcp.rejected(
+        "daily_show",
+        json!({"target":outside.trim()}),
+        "invalid_request",
+    )?;
     denied(&t.peer, &["audit"], "management credential")?;
     denied(&t.peer, &["--scope", root, "next", "--ids"], "scope")?;
     turn(&mut console, &format!("/scope {root}"), false)?;
@@ -355,7 +359,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
     planner.rejected(
         "daily_plan_apply",
         json!({"id":id,"proof":plan["proof"]}),
-        "permission denied",
+        "permission_denied",
     )?;
     planner.finish()?;
     let accepted = ws.json(&[&["--scope", &t.scope][..], &apply].concat())?;
@@ -365,7 +369,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
     let receipt = mcp.call(SUBMIT, request.clone())?;
     ensure!(receipt["actor"] == actor("mcp") && mcp.call(SUBMIT, request.clone())? == receipt);
     let mut other = Session::scoped(&t.lead, &t.scope, true)?;
-    other.rejected(SUBMIT, request.clone(), "different user")?;
+    other.rejected(SUBMIT, request.clone(), "permission_denied")?;
     other.finish()?;
     // A live named connection may retry its own commit across a restart.
     // The same retry must fail immediately once the parent grant is revoked.
@@ -374,11 +378,11 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
     revoke_live(&ws, &mut console, &t.parent)?;
     turn(&mut console, "/ask read", false)?;
     console.finish()?;
-    mcp.rejected(SUBMIT, request.clone(), "permission denied")?;
-    mcp.rejected("daily_show", target.clone(), "permission denied")?;
+    mcp.rejected(SUBMIT, request.clone(), "permission_denied")?;
+    mcp.rejected("daily_show", target.clone(), "permission_denied")?;
 
     let mut replacement = restart(&ws, daemon, &t.peer)?;
-    mcp.rejected(SUBMIT, request, "permission denied")?;
+    mcp.rejected(SUBMIT, request, "permission_denied")?;
     let revoked = cli(&t.peer, &["whoami"])?;
     ensure!(
         list(&revoked["rights"])?.is_empty() && mcp.call("daily_whoami", json!({}))? == revoked
@@ -410,7 +414,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
     )?;
     let after = mcp.call("daily_show", target.clone())?;
     ensure!(after["rows"][0]["item"]["title"] == "edition-1");
-    mcp.rejected(SUBMIT, t.edit(2, &after["cursor"]), "permission denied")?;
+    mcp.rejected(SUBMIT, t.edit(2, &after["cursor"]), "permission_denied")?;
     // Reverse the roles. The same independent User now decides a plan
     // from the owner through MCP, without obtaining direct write access.
     let key = ws.cli(&[
@@ -428,7 +432,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
     ensure!(applied["status"] == "applied");
     let undo = json!({"id":key,"proof":applied["proof"]});
     cli(&ws, &["revoke", text(&decision["id"])?])?;
-    picker.rejected("daily_plan_undo", undo, "permission denied")?;
+    picker.rejected("daily_plan_undo", undo, "permission_denied")?;
     ensure!(picker.call("daily_plan_show", json!({"id":key}))?["status"] == "applied");
     let last = cli(&ws, &["audit"])?;
     ensure!(list(&last)?.iter().any(|r| r["effect"]["plan"]["id"] == key
@@ -443,7 +447,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
             && s["closed"] == true
             && s.get("verifier").is_none())
     );
-    mcp.rejected("daily_show", target, "closed session")?;
+    mcp.rejected("daily_show", target, "authentication")?;
     mcp.finish()?;
     project_plan(&ws)?;
     denied(&ws, &["backup", "snapshot"], "workspace owner")?;
@@ -494,7 +498,7 @@ fn project_plan(ws: &Workspace) -> Result<()> {
         &["--scope", scope, "grant", user, "--rights", "read,draft"],
     )?;
     let mut agent = Session::project_planner(&writer)?;
-    agent.rejected("scope_notes", json!({}), "permission denied")?;
+    agent.rejected("scope_notes", json!({}), "permission_denied")?;
     let notes = cli(
         ws,
         &["--scope", scope, "grant", user, "--rights", "read,notes"],
@@ -513,7 +517,7 @@ fn project_plan(ws: &Workspace) -> Result<()> {
     let mut reading = shell(&writer)?;
     ensure!(text(&turn(&mut reading, "/notes", true)?["message"])?.contains("页表管理"));
     cli(ws, &["revoke", text(&notes["id"])?])?;
-    agent.rejected("scope_notes", json!({}), "permission denied")?;
+    agent.rejected("scope_notes", json!({}), "permission_denied")?;
     turn(&mut reading, "/notes", false)?;
     reading.finish()?;
     let edits = json!({"edits":[
@@ -523,7 +527,7 @@ fn project_plan(ws: &Workspace) -> Result<()> {
         {"action":"create","key":"read","title":"阅读 Sv39","requires":[]}
     ]});
     // A failed reread or another tool call must not erase an earlier read.
-    agent.rejected("daily_plan_draft", edits.clone(), "资料")?;
+    agent.rejected("daily_plan_draft", edits.clone(), "permission_denied")?;
     cli(
         ws,
         &["--scope", scope, "grant", user, "--rights", "read,notes"],
@@ -547,7 +551,7 @@ fn project_plan(ws: &Workspace) -> Result<()> {
     agent.rejected(
         "daily_plan_apply",
         json!({"id":id,"proof":draft["proof"]}),
-        "permission denied",
+        "permission_denied",
     )?;
     let partial = ws.json(&[
         "--scope",
@@ -926,7 +930,7 @@ pub(crate) fn bench(bin: &Path, samples: usize) -> Result<()> {
                 ensure!(mcp.call("daily_show", args)?["rows"][0]["item"]["title"] == expected);
             } else {
                 let start = Instant::now();
-                mcp.rejected("daily_show", args, "permission denied")?;
+                mcp.rejected("daily_show", args, "permission_denied")?;
                 report[label]["denied_ns"] = json!(start.elapsed().as_nanos());
             }
             mcp.finish()?;

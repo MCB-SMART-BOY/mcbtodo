@@ -23,7 +23,7 @@ pub(super) fn draft(ws: &Workspace, [a, b, c]: [&str; 3], codex: Option<&Path>) 
     s.rejected(
         "daily_plan_draft",
         json!({"edits":[{"action":"clear_due","id":a}]}),
-        "revision",
+        "invalid_arguments",
     )?;
     ensure!(
         ws.cli(&["plan", "list", "--ids"])?.is_empty(),

@@ -117,7 +117,7 @@ pub(crate) fn inputs(target: Option<String>) -> Result<Vec<String>> {
     }
     done::inputs()
         .map(|(targets, _)| targets)
-        .map_err(|super::Failure(_, message)| anyhow::anyhow!(message))
+        .map_err(|super::Failure { message, .. }| anyhow::anyhow!(message))
 }
 
 struct Session {

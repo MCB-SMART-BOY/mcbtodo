@@ -13,7 +13,7 @@ fn receipt() -> EditReceipt {
         conflicts: vec![],
         preview: false,
         changed: true,
-        projection_updated: true,
+        projection_warning: None,
     }
 }
 

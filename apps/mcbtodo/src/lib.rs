@@ -509,6 +509,12 @@ pub fn main() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            if !setup
+                && let Some(failure) =
+                    error.downcast_ref::<mcbtodo_client::workspace::WorkspaceError>()
+            {
+                return daily::report_workspace(failure);
+            }
             eprintln!("mcbtodo: {error:#}");
             if setup && let Some(failure) = error.downcast_ref::<SetupFailure>() {
                 return ExitCode::from(*failure as u8);

@@ -21,7 +21,7 @@ fn receipt() -> DoneBatchReceipt {
             id: Id::from_u128(3),
             title: "Submit\u{1b}[31m notes".into(),
         }],
-        projection_updated: true,
+        projection_warning: None,
     }
 }
 
@@ -59,7 +59,7 @@ fn done_stdin_submits_one_write_and_reports_the_final_unlocks_once() {
                     json["unlocked"],
                     serde_json::to_value(receipt().unlocked).unwrap()
                 );
-                assert_eq!(json["projection_updated"], true);
+                assert_eq!(json["projection_warning"], serde_json::Value::Null);
             }
             "--ids" => assert_eq!(body, format!("{c}\n")),
             _ => {
@@ -119,7 +119,7 @@ fn done_stdin_supports_the_target_limit_and_multiframe_receipts() {
 fn done_stdin_no_op_and_committed_projection_failure_have_distinct_outcomes() {
     let targets = format!("Review notes\n{}", Id::from_u128(2));
     let mut batch = receipt();
-    batch.projection_updated = false;
+    batch.projection_warning = Some(mcbtodo_domain::ProjectionWarning::RefreshFailed);
     let (out, _) = query_input(
         &["done", "--stdin", "--ids"],
         targets.as_bytes(),
@@ -135,7 +135,7 @@ fn done_stdin_no_op_and_committed_projection_failure_have_distinct_outcomes() {
 
     batch.items[0].event_id = None;
     batch.unlocked.clear();
-    batch.projection_updated = true;
+    batch.projection_warning = None;
     let (out, _) = query_input(
         &["done", "--stdin", "--ids"],
         targets.as_bytes(),
@@ -196,7 +196,7 @@ fn done(completed: bool, count: u128) -> Response {
                 title: format!("提交\n记录\u{1b}[31m {i}"),
             })
             .collect(),
-        projection_updated: true,
+        projection_warning: None,
     }))
 }
 
@@ -221,7 +221,7 @@ fn done_submits_the_reviewed_revision_once_and_returns_a_flat_receipt() {
     assert_eq!(result["completed"], true);
     assert_eq!(result["revision"], "b".repeat(64));
     assert_eq!(result["event_id"], Id::from_u128(2).to_string());
-    assert_eq!(result["projection_updated"], true);
+    assert_eq!(result["projection_warning"], serde_json::Value::Null);
     assert_eq!(result["unlocked"][0]["id"], Id::from_u128(3).to_string());
     assert_eq!(result["unlocked"][0]["title"], "提交\n记录\u{1b}[31m 3");
 }
@@ -264,7 +264,7 @@ fn done_ids_are_exactly_the_newly_unlocked_ids_even_across_many_frames() {
 fn failed_projection_refresh_preserves_the_commit_and_keeps_ids_clean() {
     let mut reply = done(true, 1);
     if let Response::Done(receipt) = &mut reply {
-        receipt.projection_updated = false;
+        receipt.projection_warning = Some(mcbtodo_domain::ProjectionWarning::RefreshFailed);
     }
     let (out, _) = query(&["done", "Review notes", "--ids"], [reply]);
     assert!(out.status.success());

@@ -33,8 +33,12 @@ pub(super) fn execute(
             let mut cursor = 0;
             loop {
                 let batch = fetch(socket, &query, count as u16, cursor, version).map_err(
-                    |Failure(code, message)| {
-                        Failure(
+                    |Failure {
+                         exit: code,
+                         message,
+                         ..
+                     }| {
+                        Failure::local(
                             code,
                             format!("{message} (batch starts at input target {start})"),
                         )
@@ -57,7 +61,7 @@ pub(super) fn execute(
         let mut bytes = 0;
         read_targets(|line, target, cost| {
             if cost > TARGET_BYTES {
-                return Err(Failure(
+                return Err(Failure::local(
                     2,
                     format!("stdin line {line} exceeds the IPC size limit"),
                 ));
@@ -91,12 +95,12 @@ pub(super) fn read_targets(
             .by_ref()
             .take(u64::from(MAX_REQUEST_BYTES))
             .read_line(&mut target)
-            .map_err(|error| Failure(2, format!("stdin line {line}: {error}")))?;
+            .map_err(|error| Failure::local(2, format!("stdin line {line}: {error}")))?;
         if size == 0 {
             break;
         }
         if size == MAX_REQUEST_BYTES as usize {
-            return Err(Failure(
+            return Err(Failure::local(
                 2,
                 format!("stdin line {line} exceeds the IPC size limit"),
             ));

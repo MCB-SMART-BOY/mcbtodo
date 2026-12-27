@@ -168,22 +168,28 @@ fn revision(value: &str) -> Result<String, &'static str> {
     }
 }
 
-struct Failure(u8, String);
+struct Failure {
+    exit: u8,
+    message: String,
+    code: Option<ErrorCode>,
+}
 
 impl Failure {
-    fn remote(code: ErrorCode, message: String) -> Self {
-        if code == ErrorCode::InvalidRequest && message.contains("unknown variant `") {
-            return Self(
-                6,
-                "unsupported_version: update and restart mcbtodo serve to use daily commands."
-                    .into(),
-            );
+    fn local(exit: u8, message: String) -> Self {
+        Self {
+            exit,
+            message,
+            code: None,
         }
+    }
+
+    fn remote(code: ErrorCode, message: String) -> Self {
         let (exit, label) = match code {
             ErrorCode::InvalidRequest => (2, "invalid_request"),
             ErrorCode::Conflict => (3, "ambiguous"),
             ErrorCode::NotFound => (3, "not_found"),
             ErrorCode::StaleRevision => (4, "stale_version"),
+            ErrorCode::StalePlanProof => (4, "stale_plan_proof"),
             ErrorCode::Rejected => (4, "rejected"),
             ErrorCode::PermissionDenied => (5, "permission_denied"),
             ErrorCode::UnsupportedVersion => (6, "unsupported_version"),
@@ -192,17 +198,22 @@ impl Failure {
             ErrorCode::Internal => (1, "request_failed"),
         };
         let message = message.lines().map(clean).collect::<Vec<_>>().join("\n  ");
-        Self(exit, format!("{label}: {message}"))
+        Self {
+            exit,
+            message: format!("{label}: {message}"),
+            code: Some(code),
+        }
     }
 
     fn unknown(message: &str) -> Self {
-        Self(
-            7,
-            format!(
-                "outcome_unknown: {}. Check `mcbtodo show <target>` or `mcbtodo inbox` before retrying.",
+        Self {
+            exit: 7,
+            code: Some(ErrorCode::OutcomeUnknown),
+            message: format!(
+                "outcome_unknown: {}. Check mcbtodo show or mcbtodo inbox before any new write.",
                 clean(message.trim_end_matches('.'))
             ),
-        )
+        }
     }
 
     fn markdown(error: anyhow::Error, write: bool) -> Self {
@@ -213,7 +224,7 @@ impl Failure {
         match transport_failure(&error) {
             Some(kind) => Self::transport(kind),
             None if write => Self::unknown(&error.to_string()),
-            None => Self(6, error.to_string()),
+            None => Self::local(6, error.to_string()),
         }
     }
 
@@ -221,33 +232,92 @@ impl Failure {
         match error {
             TransportFailure::OutcomeUnknown(message) => Self::unknown(&message),
             TransportFailure::PermissionDenied(message) => {
-                Self(5, format!("permission_denied: {message}"))
+                Self::local(5, format!("permission_denied: {message}"))
             }
-            TransportFailure::TooLarge(error) | TransportFailure::Unavailable(error) => Self(
-                6,
-                format!(
-                    "service_unavailable: {error}. Check that mcbtodo serve is running on Linux with Meros support."
-                ),
-            ),
+            TransportFailure::TooLarge(error) | TransportFailure::Unavailable(error) => {
+                Self::local(
+                    6,
+                    format!(
+                        "service_unavailable: {error}. Check that mcbtodo serve is running on Linux with Meros support."
+                    ),
+                )
+            }
         }
     }
 }
 
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
-        Self(1, error.to_string())
+        Self::local(1, error.to_string())
     }
 }
 
 fn workspace_failure(err: anyhow::Error) -> Failure {
+    if let Some(error) = err.downcast_ref::<mcbtodo_client::workspace::WorkspaceError>() {
+        return report(error);
+    }
     if let Some(TransportFailure::OutcomeUnknown(_)) = transport_failure(&err) {
-        return Failure::unknown(&err.to_string());
+        return Failure::unknown("write outcome unknown");
     }
-    let msg = clean(&format!("{err:#}"));
-    if msg.contains("stale plan proof") || msg.contains("stale expected_revision") {
-        return Failure::remote(ErrorCode::StaleRevision, msg);
+    Failure::local(1, clean(&err.to_string()))
+}
+
+pub(super) fn report_workspace(error: &mcbtodo_client::workspace::WorkspaceError) -> ExitCode {
+    let failure = report(error);
+    eprintln!("mcbtodo: {}", failure.message);
+    ExitCode::from(failure.exit)
+}
+
+fn report(error: &mcbtodo_client::workspace::WorkspaceError) -> Failure {
+    use mcbtodo_client::workspace::{FailureReason, OperationEffect, Phase};
+    let message = format!("{}: {}", error.phase, error.cause);
+    if let Some(effect) = error.recovery() {
+        let scope = error
+            .scope
+            .map_or_else(String::new, |id| format!("--scope {id} "));
+        let check = match effect {
+            OperationEffect::Receipt(id) => format!("mcbtodo {scope}workspace receipt {id}"),
+            OperationEffect::Plan => error.plan_id.map_or_else(
+                || format!("mcbtodo {scope}plan list"),
+                |id| format!("mcbtodo {scope}plan show {id}"),
+            ),
+            OperationEffect::Administration => "current grants, users and audit".into(),
+            OperationEffect::ReadOnly => return Failure::local(1, message),
+        };
+        return Failure {
+            exit: 7,
+            code: Some(ErrorCode::OutcomeUnknown),
+            message: format!(
+                "{message}. Check {check} with the original identity before any new write."
+            ),
+        };
     }
-    Failure(1, msg)
+    match (error.phase, error.reason) {
+        (Phase::Rejected, Some(FailureReason::StalePlanProof)) => {
+            Failure::remote(ErrorCode::StalePlanProof, message)
+        }
+        (Phase::Rejected, Some(FailureReason::StaleVersion)) => {
+            Failure::remote(ErrorCode::StaleRevision, message)
+        }
+        _ => Failure::local(1, message),
+    }
+}
+
+fn projection_warning(
+    warning: Option<mcbtodo_domain::ProjectionWarning>,
+    status: &str,
+    target: &str,
+) {
+    if let Some(reason) = warning {
+        use mcbtodo_domain::ProjectionWarning::*;
+        let label = match reason {
+            Pending => "refresh pending",
+            RefreshFailed => "refresh failed",
+            InvalidGraph => "invalid projection",
+            StoreUnavailable => "projection store unavailable",
+        };
+        eprintln!("warning: {status}. {label}. Check mcbtodo show {target}. Do not resubmit.");
+    }
 }
 
 pub(super) fn run(
@@ -262,7 +332,11 @@ pub(super) fn run(
         .and_then(|()| out.flush().map_err(Into::into))
     {
         Ok(()) => ExitCode::SUCCESS,
-        Err(Failure(code, message)) => {
+        Err(Failure {
+            exit: code,
+            message,
+            ..
+        }) => {
             eprintln!("mcbtodo: {message}");
             ExitCode::from(code)
         }
@@ -277,7 +351,7 @@ fn execute(
     scope: Option<mcbtodo_domain::Id>,
     prepare: bool,
 ) -> Result<(), Failure> {
-    let paths = WorkspacePaths::discover().map_err(|err| Failure(1, err.to_string()))?;
+    let paths = WorkspacePaths::discover().map_err(|err| Failure::local(1, err.to_string()))?;
     {
         let target = crate::workspace_cli::Target::resolve(&paths, root.as_deref())
             .map_err(workspace_failure)?;
@@ -289,7 +363,7 @@ fn execute(
                 } = action
             {
                 let zone = crate::workspace_cli::timezone(&paths, timezone)
-                    .map_err(|e| Failure(1, e.to_string()))?;
+                    .map_err(|e| Failure::local(1, e.to_string()))?;
                 let mut client = crate::workspace_cli::client(&paths, target, false, scope)
                     .map_err(workspace_failure)?;
                 plan::bind_notes(&mut command, &mut client)?;
@@ -303,13 +377,19 @@ fn execute(
         }
     }
     if std::env::var_os("MCB_SESSION").is_some() {
-        return Err(Failure(2, "MCB_SESSION requires a SQLite workspace".into()));
+        return Err(Failure::local(
+            2,
+            "MCB_SESSION requires a SQLite workspace".into(),
+        ));
     }
     if prepare {
-        return Err(Failure(2, "--prepare requires a SQLite workspace".into()));
+        return Err(Failure::local(
+            2,
+            "--prepare requires a SQLite workspace".into(),
+        ));
     }
     if root.is_some() || timezone.is_some() || scope.is_some() {
-        return Err(Failure(
+        return Err(Failure::local(
             2,
             "Daily overrides require a SQLite workspace. Use the default Markdown daemon without overrides.".into(),
         ));
@@ -425,7 +505,7 @@ fn emit(
                 if !rows.is_sorted_by(|a, b| a < b)
                     || ids.last().zip(rows.first()).is_some_and(|(a, b)| a >= b)
                 {
-                    return Err(Failure(6, "inconsistent UUID order".into()));
+                    return Err(Failure::local(6, "inconsistent UUID order".into()));
                 }
                 ids.extend(rows);
                 if let DailyResult::WhyIds { target, .. } = &page.data {
@@ -461,7 +541,7 @@ fn emit(
             Some(page.version),
         )?;
         if page.total != total {
-            return Err(Failure(6, "inconsistent UUID page size".into()));
+            return Err(Failure::local(6, "inconsistent UUID page size".into()));
         }
     }
     for id in ids {

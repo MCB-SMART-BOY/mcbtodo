@@ -85,7 +85,9 @@ pub(super) fn exercise_sandbox(root: &Path, temp: &Path, smoke: &Smoke<'_>) -> R
             && receipt["items"][0]["event_id"].is_string()
             && receipt["items"][1]["id"] == MAPPING_UNIT
             && receipt["items"][1]["event_id"].is_null()
-            && receipt["projection_updated"] == true
+            && receipt
+                .get("projection_warning")
+                .is_some_and(|w| w.is_null())
             && receipt["unlocked"][0]["id"] == TEST_UNIT,
         "completion did not unlock the test branch: {receipt}"
     );

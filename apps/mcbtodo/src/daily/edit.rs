@@ -266,7 +266,10 @@ pub(super) fn execute(
             ..
         })
     ) {
-        return Err(Failure(1, "--confirm requires a SQLite workspace".into()));
+        return Err(Failure::local(
+            1,
+            "--confirm requires a SQLite workspace".into(),
+        ));
     }
     if matches!(
         &command,
@@ -276,7 +279,7 @@ pub(super) fn execute(
                 ..
             }
     ) {
-        return Err(Failure(
+        return Err(Failure::local(
             1,
             "--append is for SQLite schedule. Markdown schedule already adds a block.".into(),
         ));
@@ -429,10 +432,11 @@ pub(super) fn execute(
     );
     let receipt =
         daemon_client::edit(paths, intent).map_err(|error| client_error(error, !preview))?;
-    if receipt.changed && !receipt.projection_updated {
-        eprintln!(
-            "warning: {} saved. The daemon could not refresh its views.",
-            receipt.id
+    if receipt.changed {
+        super::projection_warning(
+            receipt.projection_warning,
+            &format!("{} saved", receipt.id),
+            &receipt.id.to_string(),
         );
     }
     render(out, &format, label, &receipt)
@@ -443,7 +447,7 @@ pub(super) fn execute(
             } else {
                 "unchanged"
             };
-            Failure(
+            Failure::local(
                 1,
                 format!(
                     "{} {status}. Could not print the receipt: {error}",
@@ -517,7 +521,7 @@ fn select_block(
         .map(|value| {
             let zone = timezone
                 .parse()
-                .map_err(|_| Failure(6, "invalid daemon timezone".into()))?;
+                .map_err(|_| Failure::local(6, "invalid daemon timezone".into()))?;
             match until {
                 Some(end) => {
                     parse_block(value, end, zone).map(|span| (span.start(), Some(span.end())))
@@ -546,7 +550,7 @@ fn select_block(
                 .parse::<Id>()
                 .map_or_else(|_| work.target != item.title, |id| id != item.id)
         {
-            return Err(Failure(
+            return Err(Failure::local(
                 6,
                 "inconsistent move target from mcbtodo serve".into(),
             ));

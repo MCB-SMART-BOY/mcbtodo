@@ -30,7 +30,12 @@ fn sample() -> DayPlan {
         status: PlanStatus::Draft,
         proof: "f".repeat(64),
         rows: vec![row(1), row(2)],
-        conflicts: vec!["Meeting".into()],
+        conflicts: vec![mcbtodo_domain::planning::PlanConflict {
+            row: Some(1),
+            work: Some(Id::from_u128(1)),
+            hidden: false,
+            detail: "Meeting".into(),
+        }],
         issues: vec![],
     }
 }
@@ -154,7 +159,8 @@ fn applied_plan_reverses_preview_and_never_suggests_stale_undo() {
             && preview.contains("mcbtodo plan undo")
     );
     assert!(!preview.contains("Block 1"));
-    plan.issues.push("Work changed".into());
+    plan.issues
+        .push(mcbtodo_domain::planning::PlanIssueReason::RevisionChanged.into());
     let (out, _) = query(args, [response(plan)]);
     assert!(!text(out).contains("mcbtodo plan undo"));
 }

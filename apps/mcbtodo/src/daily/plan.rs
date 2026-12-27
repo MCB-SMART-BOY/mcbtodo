@@ -92,7 +92,7 @@ from mcbtodo workbench --json (item.id and cursor.digest on SQLite). Actions and
 }
 
 fn invalid(message: impl Into<String>) -> Failure {
-    Failure(2, format!("invalid_request: {}", clean(&message.into())))
+    Failure::local(2, format!("invalid_request: {}", clean(&message.into())))
 }
 
 /// Keep a printed follow-up in the same workspace and scope, including
@@ -121,7 +121,7 @@ pub(super) fn invocation(
 
 fn stale(id: Id, invocation: &str) -> Failure {
     Failure::remote(
-        ErrorCode::StaleRevision,
+        ErrorCode::StalePlanProof,
         format!(
             "The plan or its work changed. Review the new differences with {invocation} plan show {id}."
         ),
@@ -332,17 +332,19 @@ pub(super) fn run(
     };
     let PlanResponse::Plan(plan) = call(request).map_err(|mut err| {
         if let Some(id) = reviewed
-            && err.0 == 4
-            && err.1.starts_with("stale_version:")
+            && matches!(
+                err.code,
+                Some(ErrorCode::StaleRevision | ErrorCode::StalePlanProof)
+            )
         {
             return stale(id, invocation);
         }
-        if err.0 == 7 {
+        if err.code == Some(ErrorCode::OutcomeUnknown) {
             let command = reviewed.map_or_else(
                 || format!("{invocation} plan list"),
                 |id| format!("{invocation} plan show {id}"),
             );
-            err.1 = format!("outcome_unknown: check {command} before retrying.");
+            err.message = format!("write outcome unknown. Check {command} before any new write.");
         }
         err
     })?
@@ -438,10 +440,10 @@ fn render(out: &mut impl Write, plan: &DayPlan, show: bool, invocation: &str) ->
         }
     }
     for conflict in &plan.conflicts {
-        writeln!(out, "  Overlap · {}", clean(conflict))?;
+        writeln!(out, "  Overlap · {}", clean(&conflict.to_string()))?;
     }
     for issue in &plan.issues {
-        writeln!(out, "  ! Blocked · {}", clean(issue))?;
+        writeln!(out, "  ! Blocked · {}", clean(&issue.to_string()))?;
     }
     match plan.status {
         PlanStatus::Draft if plan.issues.is_empty() && plan.rows.iter().any(|r| r.selected) => {

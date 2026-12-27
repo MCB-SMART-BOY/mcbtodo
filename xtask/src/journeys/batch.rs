@@ -100,7 +100,7 @@ fn verify(ws: &Workspace, batch: bool, output: &str, chain: &[String]) -> Result
         let r = &receipts[0];
         ensure!(
             r["schema"] == "mcb.done_batch/v1"
-                && r["projection_updated"] == true
+                && r.get("projection_warning").is_some_and(|w| w.is_null())
                 && ids(&r["unlocked"])? == [next],
             "wrong batch unlock"
         );
@@ -110,7 +110,7 @@ fn verify(ws: &Workspace, batch: bool, output: &str, chain: &[String]) -> Result
         for (i, r) in receipts.iter().enumerate() {
             ensure!(
                 r["schema"] == "mcb.done/v1"
-                    && r["projection_updated"] == true
+                    && r.get("projection_warning").is_some_and(|w| w.is_null())
                     && r["completed"] == true
                     && ids(&r["unlocked"])? == [&chain[i + 1]],
                 "wrong serial unlock at {i}"
