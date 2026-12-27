@@ -1,5 +1,6 @@
 //! Build the export-only APK from the workspace, SDK resources and a restricted
 //! native callback class. The release signer is managed separately.
+mod manifest;
 use super::{artifact, cargo, run};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -308,6 +309,7 @@ pub fn check(tools: &Path, apk: &Path) -> Result<()> {
         .arg(apk))?;
     let entries = text(Command::new("unzip").arg("-Z1").arg(apk))?;
     verify_members(&entries)?;
+    manifest::check(&tools.join("aapt"), apk)?;
     let bytecode = Command::new("unzip")
         .arg("-p")
         .arg(apk)

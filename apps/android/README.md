@@ -37,7 +37,7 @@
 
 已安装的 0.1.0、0.2.0、0.2.1 及旧测试应用由原发行物提供日常操作。新 `.preview` 版本号 5 只负责迁出。请在更新前完成需要在原界面进行的操作。旧版“导出完整备份”生成普通核心备份，里面不含设备偏好、未决请求、其他副本或待确认预览。若要从这种普通备份迁入正式工作台，请先在支持恢复的旧原生应用内恢复到新副本，核对并选中副本，再升级到迁出工具。跨包迁出文件还含有 `android-handoff.json`，请勿混用或改写两种归档。
 
-旧版离线操作在 [Rust 核心回归](native/tests/offline.rs) 和 [冲突、核对与恢复回归](native/tests/legacy_ui.rs) 中验收。旧界面使用原版本的实际 APK 做覆盖测试。正式工作台和迁出工具分别负责日常操作和导出，迁出程序不会调用列表逻辑创建空工作区，也不会写入或确认一条旧请求。
+旧版离线操作在 [Rust 核心回归](native/tests/offline.rs) 和 [冲突、核对与恢复回归](native/tests/legacy_ui.rs) 中验收。这些 Rust 测试检查请求、回执和存储结果。原界面的触控、系统偏好和安装升级需要使用历史 APK 在隔离设备上另行验收。正式工作台和迁出工具分别负责日常操作和导出，迁出程序不会调用列表逻辑创建空工作区，也不会写入或确认一条旧请求。
 
 两种 tar 均为未压缩的受限布局，最大 256 MiB、8192 个条目、24 层路径。跨包元数据最多 4 MiB，私有迁移记录最多 8 MiB。超限时保留原库和偏好，避免创建无法重新打开的记录。摘要可用于核对传输完整性，请只接受自己在可信设备上导出的文件。
 
@@ -91,7 +91,7 @@ cargo xtask apk "$ANDROID_HOME" ../app/build/outputs/apk/preview
 cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/preview/app-preview-unsigned.apk
 ```
 
-`verify` 包括格式、Clippy、工作区测试与仅用于验收的输入法 DEX 检查。`apk` 调用 Cargo 编译两个 ABI，使用 aapt2 打包资源并用 zipalign 对齐。`check-apk` 核对包身份、版本、应用名称、启动类、SDK、唯一的回调 DEX 字节、SDK dexdump 校验、许可文件、仅含迁出资源的文件清单、两个原生库的架构与 16 KiB 对齐，并在同目录写出 APK 与元数据的 SHA-256。输出只有未签名迁出包，使用原测试包对应证书单独签名。升级前后分别用 `apksigner verify --verbose --print-certs` 比较证书。
+`verify` 包括格式、Clippy、工作区测试与仅用于验收的输入法 DEX 检查。`apk` 调用 Cargo 编译两个 ABI，使用 aapt2 打包资源并用 zipalign 对齐。`check-apk` 核对包身份、版本、应用名称、启动类、SDK、无权限声明、禁调试、禁明文流量、禁备份及云端和设备迁移的排除规则、唯一的回调 DEX 字节、SDK dexdump 校验、许可文件、仅含迁出资源的文件清单、两个原生库的架构与 16 KiB 对齐，并在同目录写出 APK 与元数据的 SHA-256。输出只有未签名迁出包，使用原测试包对应证书单独签名。升级前后分别用 `apksigner verify --verbose --print-certs` 比较证书。
 
 CI 在专用 `mcbtest` 模拟器运行 `cargo xtask emulator`，检查首屏、系统新建文档、取消后重试及进程不重启。若已在该专用模拟器预置原历史界面的离线两条样本，可另用 `cargo xtask emulator-legacy` 核对冷启后的历史行。真实历史 APK 同证书覆盖、不同包导入、GPUI 编辑、恢复及两次重启仍需执行[设备验收](../../docs/android-device.md)。
 

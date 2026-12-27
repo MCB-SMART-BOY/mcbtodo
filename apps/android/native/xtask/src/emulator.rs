@@ -50,6 +50,7 @@ fn cancel_export(out: &Path) -> Result<()> {
     let session = std::process::id();
     for (stage, picker) in [("picker", true), ("cancel", false)] {
         let mut ready = false;
+        let mut retried = false;
         for attempt in 0..6 {
             thread::sleep(Duration::from_secs(1));
             // A failed dump can still exit successfully. Never reuse a previous
@@ -72,7 +73,8 @@ fn cancel_export(out: &Path) -> Result<()> {
             ready = if picker { in_picker } else { cancelled(&tree) };
             // On some system images the first Back only closes the IME.
             // Retry once and only while the system picker is still visible.
-            if !picker && !ready && in_picker && attempt == 1 {
+            if !picker && !ready && in_picker && attempt >= 1 && !retried {
+                retried = true;
                 adb(&["shell", "input", "keyevent", "KEYCODE_BACK"])?;
             }
             if ready {
