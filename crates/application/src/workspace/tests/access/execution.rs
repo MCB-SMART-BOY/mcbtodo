@@ -826,3 +826,164 @@ fn only_the_starter_can_supply_one_reviewed_summary_for_an_agent_receipt() -> Re
     assert!(as_user(&mut app, ticket, deliver(third, "too late")).is_err());
     Ok(())
 }
+
+#[test]
+fn assigned_channel_checks_member_and_returns_only_the_original_commit() -> Result<()> {
+    let (dir, mut app) = setup(0)?;
+    let scope = app.workspace.head().root;
+    let (worker, ticket) = user(&mut app, "worker")?;
+    let Reply::User(other) = app.handle(Command::Admin(Admin::AddUser {
+        name: "other".into(),
+    }))?
+    else {
+        unreachable!()
+    };
+    let write = grant(&mut app, worker, &[Right::Read, Right::Write])?;
+    grant(&mut app, other.id, &[Right::Read, Right::Write])?;
+    let mut open = |user, tag: &str| -> Result<Caller> {
+        let id = Id::new_v4();
+        let verifier = tag.repeat(64);
+        app.handle(Command::Admin(Admin::Open {
+            id,
+            user,
+            verifier: verifier.clone(),
+        }))?;
+        Ok(Caller {
+            session: Some((id, verifier)),
+            input: "shell".into(),
+        })
+    };
+    let stranger = open(other.id, "2")?;
+    let second = open(worker, "3")?;
+    submit(
+        &mut app,
+        vec![
+            assign(A, Performer::Member(worker)),
+            assign(B, Performer::Agent("worker".into())),
+            assign(C, Performer::Member(worker)),
+        ],
+    )?;
+    let scoped = |operation| Command::Scoped {
+        scope,
+        operation: Box::new(operation),
+    };
+    let status = |item| scoped(Command::RunStatus { item });
+    assert!(app.handle(status(A)).is_err());
+    assert!(
+        app.handle_as(
+            Caller {
+                session: stranger.session.clone(),
+                input: "shell".into()
+            },
+            status(A)
+        )
+        .is_err()
+    );
+    assert!(
+        app.handle_as(named(ticket), Command::RunStatus { item: A })
+            .is_err()
+    );
+    assert!(app.handle_as(named(ticket), status(B)).is_err());
+    let Reply::RunStatus(blocked) = app.handle_as(named(ticket), status(C))? else {
+        unreachable!()
+    };
+    assert!(!blocked.ready && !blocked.can_start && !blocked.can_finish);
+    let Reply::RunStatus(initial) = app.handle_as(named(ticket), status(A))? else {
+        unreachable!()
+    };
+    assert!(initial.can_start && !initial.can_finish);
+    let run = Id::new_v4();
+    let request_id = Id::new_v4();
+    let submit_one = |item, base, request_id, run, action| {
+        scoped(Command::SubmitRun {
+            item,
+            base,
+            request_id,
+            run,
+            action,
+        })
+    };
+    let start = |item| {
+        submit_one(
+            item,
+            initial.base.clone(),
+            request_id,
+            run,
+            AssignedRun::Start,
+        )
+    };
+    assert!(app.handle_as(named(ticket), start(C)).is_err());
+    assert!(app.handle_as(stranger, start(A)).is_err());
+    assert_eq!(app.workspace.head(), &initial.base);
+    let original = app.handle_as(named(ticket), start(A))?;
+    let Reply::RunReceipt(Some(first)) = &original else {
+        unreachable!()
+    };
+    assert_eq!(first.status, RunStatus::Running);
+    assert_eq!(first.cursor.seq, initial.base.seq + 1);
+    assert!(app.handle_as(named(ticket), start(A)).is_err());
+    let Reply::RunStatus(running) = app.handle_as(named(ticket), status(A))? else {
+        unreachable!()
+    };
+    assert!(running.can_finish && !running.can_start);
+    assert_eq!(running.run, Some(run));
+    let finish_id = Id::new_v4();
+    let finish = |id| {
+        submit_one(
+            A,
+            running.base.clone(),
+            finish_id,
+            id,
+            AssignedRun::Finish {
+                success: true,
+                result: "private report".into(),
+            },
+        )
+    };
+    assert!(app.handle_as(named(ticket), finish(Id::new_v4())).is_err());
+    let submitted = app.handle_as(named(ticket), finish(run))?;
+    let Reply::RunReceipt(Some(last)) = &submitted else {
+        unreachable!()
+    };
+    assert_eq!(last.status, RunStatus::PendingReview);
+    assert!(!serde_json::to_string(&submitted)?.contains("private report"));
+    let Reply::RunStatus(waiting) = app.handle_as(named(ticket), status(A))? else {
+        unreachable!()
+    };
+    assert!(!waiting.can_start && !waiting.can_finish);
+    submit(&mut app, vec![review(A, run, true, "checked")])?;
+    drop(app);
+    let mut app = Resident::new(Workspace::open(dir.path())?, 0)?;
+    let before = app.workspace.head().clone();
+    let lookup = |item, request_id, run, operation| {
+        scoped(Command::RunReceipt {
+            item,
+            request_id,
+            run,
+            operation,
+        })
+    };
+    let read = || lookup(A, request_id, run, RunOperation::Start);
+    assert_eq!(app.handle_as(named(ticket), read())?, original);
+    assert_eq!(
+        app.handle_as(
+            named(ticket),
+            lookup(A, finish_id, run, RunOperation::Finish)
+        )?,
+        submitted
+    );
+    assert_eq!(app.handle_as(second, read())?, Reply::RunReceipt(None));
+    for bad in [
+        lookup(C, request_id, run, RunOperation::Start),
+        lookup(A, request_id, Id::new_v4(), RunOperation::Start),
+        lookup(A, request_id, run, RunOperation::Stop),
+        lookup(A, Id::new_v4(), run, RunOperation::Start),
+    ] {
+        assert_eq!(app.handle_as(named(ticket), bad)?, Reply::RunReceipt(None));
+    }
+    assert_eq!(app.workspace.head(), &before);
+    app.handle(Command::Admin(Admin::Revoke { id: write }))?;
+    assert!(app.handle_as(named(ticket), read()).is_err());
+    assert!(app.handle_as(named(ticket), status(A)).is_err());
+    Ok(())
+}

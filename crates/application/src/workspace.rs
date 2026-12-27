@@ -1,6 +1,7 @@
 //! One durable authority. Derived indexes advance independently on demand.
 //! No consumer code executes inside a write or changes its receipt.
 mod access;
+mod assigned;
 use mcbtodo_domain::workspace::access::{Attribution, Caller};
 mod indexes;
 mod plans;
@@ -315,6 +316,20 @@ impl Resident {
         }
         Ok(match command {
             Command::Admin(cmd) => self.admin(cmd)?,
+            Command::RunStatus { item } => Reply::RunStatus(Box::new(self.assigned_status(item)?)),
+            Command::RunReceipt {
+                item,
+                request_id,
+                run,
+                operation,
+            } => Reply::RunReceipt(self.assigned_receipt(item, request_id, run, operation)?),
+            Command::SubmitRun {
+                item,
+                base,
+                request_id,
+                run,
+                action,
+            } => self.submit_run(item, base, request_id, run, action)?,
             Command::Capabilities | Command::Whoami | Command::AdminAt { .. } => {
                 unreachable!("already handled")
             }

@@ -34,6 +34,7 @@ impl Resident {
             Command::Scoped { scope, operation } => (Some(scope), *operation),
             operation => (None, operation),
         };
+        let explicit_scope = scope.is_some();
         let (user, session, manager) = if let Some((id, verifier)) = caller.session {
             let s = state
                 .session(id)
@@ -61,6 +62,14 @@ impl Resident {
                 true,
             )
         };
+        if matches!(
+            command,
+            Command::RunStatus { .. } | Command::RunReceipt { .. } | Command::SubmitRun { .. }
+        ) && (!explicit_scope || manager || state.is_manager(user.id))
+        {
+            return Err(FailureCode::PermissionDenied)
+                .context("select a scoped, non-management member");
+        }
         // Admission is evaluated anew for every queued command, including
         // identity queries and retries. A stale manager credential fails closed.
         let authority = if manager {
