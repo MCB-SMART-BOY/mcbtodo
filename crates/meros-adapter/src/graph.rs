@@ -31,6 +31,7 @@ pub enum GraphError {
         witness: Box<[String]>,
     },
     Meros(MerosError),
+    Strict(meros::StrictEdgeError),
     Store(String),
 }
 
@@ -56,6 +57,7 @@ impl fmt::Display for GraphError {
                 witness.join(" → ")
             ),
             Self::Meros(e) => e.fmt(formatter),
+            Self::Strict(e) => e.fmt(formatter),
             Self::Store(message) => write!(formatter, "meros store error: {message}"),
         }
     }
@@ -63,10 +65,10 @@ impl fmt::Display for GraphError {
 
 impl std::error::Error for GraphError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        if let Self::Meros(e) = self {
-            Some(e)
-        } else {
-            None
+        match self {
+            Self::Meros(e) => Some(e),
+            Self::Strict(e) => Some(e),
+            _ => None,
         }
     }
 }
@@ -129,7 +131,7 @@ impl GraphData {
         for edge in RefRel::DependsOn
             .links()
             .strict_edges(store)
-            .map_err(store_error)?
+            .map_err(GraphError::Strict)?
         {
             let unit = endpoint(edge.source, "source")?;
             let prerequisite = endpoint(edge.target, "target")?;

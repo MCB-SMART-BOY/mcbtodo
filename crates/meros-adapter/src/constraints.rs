@@ -47,6 +47,7 @@ pub enum ConstraintError {
         prerequisite: String,
     },
     GraphStore(String),
+    Graph(GraphError),
 }
 
 impl fmt::Display for ConstraintError {
@@ -81,6 +82,7 @@ impl fmt::Display for ConstraintError {
                 formatter,
                 "work unit {unit} lists prerequisite {prerequisite} more than once"
             ),
+            Self::Graph(e) => e.fmt(formatter),
             Self::GraphStore(message) => write!(formatter, "graph store error: {message}"),
         }
     }
@@ -90,6 +92,7 @@ impl std::error::Error for ConstraintError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Meros(e) => Some(e),
+            Self::Graph(e) => Some(e),
             Self::Adapter(e) => Some(e),
             _ => None,
         }
@@ -237,7 +240,6 @@ fn validate_acyclic(store: &Store, reverse: &ReverseDirectory) -> Result<(), Con
             Err(ConstraintError::DuplicateDependency { unit, prerequisite })
         }
         Err(GraphError::Meros(error)) => Err(error.into()),
-        Err(GraphError::Store(message)) => Err(ConstraintError::GraphStore(message)),
-        Err(other) => Err(ConstraintError::GraphStore(other.to_string())),
+        Err(other) => Err(ConstraintError::Graph(other)),
     }
 }

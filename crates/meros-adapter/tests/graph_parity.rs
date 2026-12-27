@@ -280,9 +280,30 @@ fn raw_store_and_domain_report_the_same_invalid_topology() {
             unit(3, Todo, &[4]),
         ],
         vec![unit(7, Todo, &[7])],
+        vec![
+            unit(1, Todo, &[2]),
+            unit(2, Todo, &[3]),
+            unit(3, Todo, &[2]),
+        ],
     ] {
-        let error = TaskGraph::build(&units).unwrap_err();
-        assert_eq!(stored(&units).unwrap_err().to_string(), error.to_string());
+        let expected = match TaskGraph::build(&units).unwrap_err() {
+            DomainGraphError::DuplicateUnit(id) => AdapterGraphError::DuplicateUnit(id.to_string()),
+            DomainGraphError::DuplicateEdge { unit, prerequisite } => {
+                AdapterGraphError::DuplicateEdge {
+                    unit: unit.to_string(),
+                    prerequisite: prerequisite.to_string(),
+                }
+            }
+            DomainGraphError::Cycle {
+                unresolved,
+                witness,
+            } => AdapterGraphError::Cycle {
+                unresolved: unresolved.to_string(),
+                witness: witness.iter().map(ToString::to_string).collect(),
+            },
+            other => panic!("unexpected domain failure {other:?}"),
+        };
+        assert_eq!(stored(&units).unwrap_err(), expected);
     }
 }
 
@@ -326,10 +347,14 @@ fn read_foreign_dependency(roles: &[&str]) -> Result<GraphData, AdapterGraphErro
         );
         bindings.push((role, object));
     }
-    store
+    let relation = store
         .insert_relation(SCHEMA_REF_DEPENDS_ON, &bindings, Provenance::Observed)
         .unwrap();
-    GraphData::from_store(&store, &reverse)
+    let graph = GraphData::from_store(&store, &reverse);
+    if let Err(AdapterGraphError::Strict(e)) = &graph {
+        assert_eq!(e.relation, Some(relation.object_id()));
+    }
+    graph
 }
 
 #[test]
@@ -339,9 +364,8 @@ fn an_unbound_dependency_in_a_foreign_store_is_not_a_ready_unit() {
             schema: SCHEMA_REF_DEPENDS_ON.into(),
             role: missing.into(),
         };
-        assert_eq!(
-            read_foreign_dependency(&[present]),
-            Err(AdapterGraphError::Meros(expected))
+        assert!(
+            matches!(read_foreign_dependency(&[present]),Err(AdapterGraphError::Strict(e)) if e.source==expected)
         );
     }
 }
@@ -366,9 +390,8 @@ fn foreign_dependencies_require_exactly_one_binding_per_endpoint() {
             },
         ),
     ] {
-        assert_eq!(
-            read_foreign_dependency(&["source", "target", extra]),
-            Err(AdapterGraphError::Meros(expected))
+        assert!(
+            matches!(read_foreign_dependency(&["source", "target", extra]),Err(AdapterGraphError::Strict(e)) if e.source==expected)
         );
     }
     let graph = read_foreign_dependency(&["target", "source"]).unwrap();
@@ -380,7 +403,10 @@ fn an_unregistered_dependency_schema_is_distinct_from_an_empty_graph() {
     let missing = meros::MerosError::SchemaNotFound(SCHEMA_REF_DEPENDS_ON.into());
     assert_eq!(
         GraphData::from_store(&meros::Store::new(), &Default::default()),
-        Err(AdapterGraphError::Meros(missing))
+        Err(AdapterGraphError::Strict(meros::StrictEdgeError {
+            relation: None,
+            source: missing
+        }))
     );
     assert!(stored(&[]).unwrap().order.is_empty());
 }
