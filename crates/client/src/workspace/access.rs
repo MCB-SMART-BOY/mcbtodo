@@ -1,5 +1,5 @@
 //! Identity, grant and private ticket operations for the terminal.
-use super::{Access, Command, Id, Reply, Workspace};
+use super::{Access, Command, Id, Reply, Workspace, WorkspaceError};
 use anyhow::{Context, Result, bail, ensure};
 use mcbtodo_domain::workspace::{
     Receipt,
@@ -34,11 +34,29 @@ impl Workspace {
         Ok(result)
     }
 
+    fn change_access<T>(
+        &mut self,
+        operation: Admin,
+        verify: impl FnOnce(&Self, Reply) -> Option<T>,
+    ) -> Result<T> {
+        let command = Command::Admin(operation);
+        let invalid = WorkspaceError::invalid(&command, self.scope);
+        let reply = self.call(command)?;
+        verify(self, reply).ok_or_else(|| invalid.report())
+    }
+
     pub fn add_user(&mut self, name: String) -> Result<User> {
-        let Reply::User(result) = self.call(Command::Admin(Admin::AddUser { name }))? else {
-            bail!("unexpected identity response")
-        };
-        Ok(result)
+        self.change_access(
+            Admin::AddUser { name: name.clone() },
+            |_, reply| match reply {
+                Reply::User(user)
+                    if !user.id.is_nil() && !user.owner && user.name == name.trim() =>
+                {
+                    Some(user)
+                }
+                _ => None,
+            },
+        )
     }
 
     pub fn users(&mut self) -> Result<Vec<User>> {
@@ -49,10 +67,10 @@ impl Workspace {
     }
 
     pub fn close_session(&mut self, id: Id) -> Result<SessionInfo> {
-        let Reply::Session(result) = self.call(Command::Admin(Admin::Close { id }))? else {
-            bail!("unexpected identity response")
-        };
-        Ok(result)
+        self.change_access(Admin::Close { id }, |_, reply| match reply {
+            Reply::Session(session) if session.id == id && session.closed => Some(session),
+            _ => None,
+        })
     }
 
     pub fn sessions(&mut self) -> Result<Vec<SessionInfo>> {
@@ -72,23 +90,26 @@ impl Workspace {
         rights: BTreeSet<Right>,
         via: Option<Id>,
     ) -> Result<Grant> {
-        let Reply::Grant(result) = self.call(Command::Admin(Admin::Grant {
-            subject,
-            rights: rights.clone(),
-            via,
-        }))?
-        else {
-            bail!("unexpected identity response")
-        };
-        ensure!(
-            result.subject == subject
-                && result.rights == rights
-                && result.parent == via
-                && !result.revoked
-                && self.scope.is_none_or(|id| result.scope == id),
-            "unexpected grant response"
-        );
-        Ok(result)
+        self.change_access(
+            Admin::Grant {
+                subject,
+                rights: rights.clone(),
+                via,
+            },
+            |workspace, reply| match reply {
+                Reply::Grant(grant)
+                    if grant.subject == subject
+                        && !grant.id.is_nil()
+                        && grant.rights == rights
+                        && grant.parent == via
+                        && !grant.revoked
+                        && workspace.scope.is_none_or(|id| grant.scope == id) =>
+                {
+                    Some(grant)
+                }
+                _ => None,
+            },
+        )
     }
 
     pub fn roster(&mut self, team: Id) -> Result<Vec<Id>> {
@@ -110,15 +131,16 @@ impl Workspace {
             add,
             session: None,
         };
-        let Reply::Receipt(receipt) = self.call(Command::Admin(Admin::EditRoster(edit)))? else {
-            bail!("unexpected roster response")
-        };
-        ensure!(
-            receipt.effect == Some(mcbtodo_domain::workspace::access::Effect::Roster(edit)),
-            "unexpected roster receipt"
-        );
-        self.check_cursor(&receipt.cursor)?;
-        Ok(receipt)
+        self.change_access(Admin::EditRoster(edit), |workspace, reply| match reply {
+            Reply::Receipt(receipt)
+                if receipt.effect
+                    == Some(mcbtodo_domain::workspace::access::Effect::Roster(edit))
+                    && workspace.check_cursor(&receipt.cursor).is_ok() =>
+            {
+                Some(receipt)
+            }
+            _ => None,
+        })
     }
 
     pub fn grant_team(&mut self, team: Id, rights: BTreeSet<Right>) -> Result<Grant> {
@@ -133,10 +155,10 @@ impl Workspace {
     }
 
     pub fn revoke(&mut self, id: Id) -> Result<Grant> {
-        let Reply::Grant(result) = self.call(Command::Admin(Admin::Revoke { id }))? else {
-            bail!("unexpected identity response")
-        };
-        Ok(result)
+        self.change_access(Admin::Revoke { id }, |_, reply| match reply {
+            Reply::Grant(grant) if grant.id == id && grant.revoked => Some(grant),
+            _ => None,
+        })
     }
 
     pub fn audit(&mut self, after: u64, limit: usize) -> Result<Vec<Receipt>> {
@@ -198,26 +220,17 @@ impl Workspace {
         } else {
             Admin::Open { id, user, verifier }
         };
-        let Reply::Session(session) = self.call(Command::Admin(open)).with_context(|| {
-            format!(
-                "check session {id} before discarding the ticket at {}",
-                out.display()
-            )
-        })?
-        else {
-            bail!(
-                "check session {id} before discarding the ticket at {}",
-                out.display()
-            )
-        };
-        ensure!(
-            session.id == id
-                && session.user == user
-                && session.scope == info.scope
-                && !session.closed
-                && session.management == management,
-            "unexpected session. Check session {id}"
-        );
-        Ok(session)
+        self.change_access(open, |_, reply| match reply {
+            Reply::Session(session)
+                if session.id == id
+                    && session.user == user
+                    && session.scope == info.scope
+                    && !session.closed
+                    && session.management == management =>
+            {
+                Some(session)
+            }
+            _ => None,
+        })
     }
 }

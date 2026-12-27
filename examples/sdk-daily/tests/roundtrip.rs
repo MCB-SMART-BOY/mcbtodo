@@ -75,7 +75,7 @@ fn two_windows_and_a_named_user() -> Result<(), Box<dyn std::error::Error>> {
     assert!(matches!(first.submit(&prepared), SubmitOutcome::Acknowledged(r) if r == saved));
     assert!(matches!(
         first.confirm_grant(&stale),
-        GrantOutcome::Rejected(ClientError::Conflict)
+        GrantOutcome::Rejected(cause) if cause.is_conflict()
     ));
     left.apply(first.refresh(&left, Some(day))?)?;
     right.apply(second.refresh(&right, Some(day))?)?;

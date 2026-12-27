@@ -156,15 +156,25 @@ fn exchange(session: &crate::Session, command: Command) -> Result<Reply, Failure
         other => other,
     };
     let id = workspace::request_id(&command);
-    session
-        .exchange(command)
-        .map(agent_reply)
-        .map_err(|e| match e {
-            ExchangeError::Rejected(f) => f,
-            ExchangeError::NotSent(_) => Failure::rejected(FailureCode::Unavailable, id),
-            ExchangeError::Unknown(mcbtodo_protocol::ProtocolError::WorkspaceFailure(f)) => f,
-            ExchangeError::Unknown(_) => Failure::unknown(FailureCode::Unavailable, id),
-        })
+    let expected = match &command {
+        Command::Plan { request, .. } => {
+            Some(crate::plans::expected::Expected::for_request(request))
+        }
+        _ => None,
+    };
+    let reply = session.exchange(command).map_err(|e| match e {
+        ExchangeError::Rejected(f) => f,
+        ExchangeError::NotSent(_) => Failure::rejected(FailureCode::Unavailable, id),
+        ExchangeError::Unknown(mcbtodo_protocol::ProtocolError::WorkspaceFailure(f)) => f,
+        ExchangeError::Unknown(_) => Failure::unknown(FailureCode::Unavailable, id),
+    })?;
+    match expected {
+        Some(plan) => plan
+            .check(reply)
+            .map(Reply::Plan)
+            .map_err(|_| Failure::unknown(FailureCode::Unavailable, id)),
+        None => Ok(agent_reply(reply)),
+    }
 }
 
 // Quotes make headings or line breaks in task titles unambiguous. Never
@@ -289,7 +299,7 @@ impl Bridge<'_> {
                     review.base == request.base && review.request_id == request.request_id,
                     "预览与请求不符"
                 );
-                summary::daily(&request.actions, timezone, &review)?
+                summary::daily(&request.actions, timezone, &review, &self.desk.view)?
             }
             Command::Plan { request, timezone } => plan_review(session, timezone, request)?,
             _ => bail!("非日常写入"),
@@ -310,7 +320,7 @@ impl Bridge<'_> {
         actions: &[Action],
         review: &mcbtodo_domain::workspace::service::DailyReview,
     ) -> Result<()> {
-        let summary = summary::daily(actions, self.desk.zone.name(), review)?;
+        let summary = summary::daily(actions, self.desk.zone.name(), review, &self.desk.view)?;
         let detail = format!("仅预览，未提交更改\n{summary}");
         self.tool(
             id,
@@ -387,16 +397,22 @@ impl Bridge<'_> {
                 detail = summary::receipt(r);
             }
             Ok(Reply::Plan(PlanResponse::Plan(plan))) => {
-                let next = self.desk.identity()?.cursor;
-                ensure!(
-                    next.seq == self.expected_cursor().seq + 1,
-                    "请核对计划 {}，期间另有工作区变更",
-                    plan.id
-                );
-                self.cli.as_mut().unwrap().cursor = next;
+                // The matching plan is already acknowledged. A subsequent
+                // read cannot downgrade it to a rejection or authorize writes.
                 status = "completed";
                 name = "mcbtodo · 计划回执";
                 detail = summary::plan_receipt(plan);
+                match self.desk.identity() {
+                    Ok(next)
+                        if self.expected_cursor().seq.checked_add(1) == Some(next.cursor.seq) =>
+                    {
+                        self.cli.as_mut().unwrap().cursor = next.cursor;
+                    }
+                    _ => {
+                        self.cli.as_mut().unwrap().writes = false;
+                        detail.push_str(" · 已保存，当前会话暂停写入，请刷新后核对。");
+                    }
+                }
             }
             Ok(Reply::Review(_)) => {
                 detail = "仍需审阅，未提交".into();
@@ -406,11 +422,10 @@ impl Bridge<'_> {
             }
             _ => {}
         }
-        let tool = self
-            .tools
-            .iter_mut()
-            .find(|tool| tool.id == id)
-            .context("缺少操作记录")?;
+        let Some(tool) = self.tools.iter_mut().find(|tool| tool.id == id) else {
+            self.cli.as_mut().unwrap().writes = false;
+            return Ok(result);
+        };
         tool.status = status.into();
         tool.name = name.into();
         let (title, body) = tool.detail.split_once('\n').unwrap_or((&tool.detail, ""));

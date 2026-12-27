@@ -182,7 +182,7 @@ pub struct Desk {
     sessions: std::collections::BTreeMap<Id, LocalSession>,
     drafting: bool,
     history: History,
-    reviewed: Option<(Id, String, PlanStatus)>,
+    reviewed: Option<Arc<operations::Reviewed>>,
     paths: Option<WorkspacePaths>,
     access: Access,
     user: Option<User>,
@@ -208,6 +208,7 @@ pub struct Desk {
     stream: Arc<std::sync::Mutex<Option<Message>>>,
     turn: agent::Control,
     question: QuestionProgress,
+    question_reply: Option<Arc<agent::QuestionReply>>,
     pub confirm: bool,
     pub focus: Option<Id>,
 }
@@ -278,6 +279,7 @@ impl Desk {
             stream: Default::default(),
             turn: Default::default(),
             question: Default::default(),
+            question_reply: None,
         };
         // Polling keeps the new, unsaved tab selected while listing archived
         // conversations. Opening a window must not write to the archive.
@@ -338,6 +340,7 @@ impl Desk {
             stream: Default::default(),
             turn: Default::default(),
             question: Default::default(),
+            question_reply: None,
             confirm: false,
         }
     }
@@ -709,8 +712,15 @@ impl Desk {
         self.cancel();
         Ok(())
     }
+    /// Re-open this plan and review it again before another edit or decision.
+    /// A passive board refresh does not count as an explicit recheck.
+    pub fn plan_needs_recheck(&self, id: Id) -> bool {
+        self.writes.unconfirmed_plans.contains(&id)
+    }
+
     pub fn select_plan(&mut self, id: Id) -> Result<()> {
         let plan = self.ask(PlanRequest::Show { id })?;
+        self.writes.unconfirmed_plans.remove(&id);
         self.cancel();
         self.plan = Some(plan);
         self.drafting = false;
@@ -780,11 +790,11 @@ impl Desk {
             .transpose()?;
         if self.view.date != view.date {
             self.cancel();
-        } else if self
-            .plan
-            .as_ref()
-            .is_some_and(|old| fresh.as_ref().is_none_or(|p| p.proof != old.proof))
-        {
+        } else if self.plan.as_ref().is_some_and(|old| {
+            fresh
+                .as_ref()
+                .is_none_or(|p| !operations::same_intent(old, p))
+        }) {
             self.cancel();
             self.say("计划或相关工作已变化，请重新查看差异。");
         }
@@ -865,8 +875,11 @@ impl Desk {
             actor: None,
             model: None,
         };
+        self.post_message(message);
+    }
+    fn post_message(&mut self, message: Message) {
         if self.capture_feedback {
-            if !user {
+            if !message.user {
                 self.feedback = Some(message);
             }
             return;
@@ -954,6 +967,15 @@ impl Desk {
         replay: Option<Direction>,
     ) -> Result<()> {
         self.check_write_ready()?;
+        if let PlanRequest::Revise { id, .. }
+        | PlanRequest::Apply { id, .. }
+        | PlanRequest::Undo { id, .. } = &request
+        {
+            ensure!(
+                !self.plan_needs_recheck(*id),
+                UnconfirmedPlan { id: Some(*id) }
+            );
+        }
         let proposal = matches!(request, PlanRequest::Draft { .. });
         let dependencies = if matches!(request, PlanRequest::Undo { .. }) {
             self.redo_dependencies()?
@@ -969,6 +991,9 @@ impl Desk {
                     if failure.phase == Phase::Unknown {
                         self.cancel();
                         let id = failure.plan_id;
+                        if let Some(id) = id {
+                            self.writes.unconfirmed_plans.insert(id);
+                        }
                         return err.context(UnconfirmedPlan { id });
                     }
                     if failure.reason == Some(FailureReason::PlanTimezoneMismatch) {
@@ -1146,6 +1171,9 @@ impl Desk {
 
     /// Interpret ephemeral text entered by the user. UI widgets use execute.
     pub fn send_ephemeral(&mut self, input: &str) -> Result<()> {
+        if split(input.trim()).0 == "/ask" {
+            self.reset_turn_progress();
+        }
         let input = input.trim();
         ensure!(
             !input.is_empty() && input.len() <= 4096,

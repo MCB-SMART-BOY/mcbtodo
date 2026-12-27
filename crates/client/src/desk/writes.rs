@@ -38,6 +38,8 @@ struct Saved {
 
 #[derive(Default, Clone, Debug)]
 pub(super) struct Writes {
+    // Scoped like daily writes, but there is no daily receipt for a plan.
+    pub(super) unconfirmed_plans: std::collections::BTreeSet<Id>,
     pending: VecDeque<Pending>,
     // Restart recovery has no original intent, so it cannot replay the action
     // or insert a synthetic step into a different window's undo history.

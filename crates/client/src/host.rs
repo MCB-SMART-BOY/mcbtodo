@@ -4,7 +4,7 @@
 //! The service must authenticate each connection and verify root and epoch.
 //! Choosing a default via [`location::select`] writes device state.
 use crate::{Client, ClientError, Credentials, Endpoint};
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -67,7 +67,31 @@ pub struct InstalledCore {
     image: std::fs::File,
 }
 
-fn check_contract(path: &Path, data: &[u8]) -> Result<()> {
+/// Local discovery evidence. The underlying I/O error stays available to the
+/// host without including the program path or untrusted build-info output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CoreError {
+    #[error("core executable not found")]
+    Missing,
+    #[error("core executable permission denied")]
+    Permission,
+    #[error("cannot inspect the core executable")]
+    Unavailable,
+    #[error("incompatible core executable")]
+    Incompatible,
+}
+
+fn core_io(error: std::io::Error) -> anyhow::Error {
+    use std::io::ErrorKind;
+    let cause = match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => CoreError::Missing,
+        ErrorKind::PermissionDenied => CoreError::Permission,
+        _ => CoreError::Unavailable,
+    };
+    anyhow::Error::new(error).context(cause)
+}
+
+fn check_contract(data: &[u8]) -> Result<()> {
     #[derive(serde::Deserialize)]
     #[serde(tag = "program", deny_unknown_fields)]
     enum BuildInfo {
@@ -83,24 +107,12 @@ fn check_contract(path: &Path, data: &[u8]) -> Result<()> {
         version,
         workspace_ipc,
         workspace_contract,
-    } = serde_json::from_slice(data)
-        .with_context(|| format!("无法核对核心程序 {} 的工作区协议", path.display()))?;
+    } = serde_json::from_slice(data).map_err(|_| CoreError::Incompatible)?;
     ensure!(
-        !version.trim().is_empty(),
-        "核心程序 {} 缺少构建版本",
-        path.display()
-    );
-    ensure!(
-        workspace_ipc == crate::WORKSPACE_IPC,
-        "核心程序 {} 工作区协议不匹配。需要 IPC {}，实际为 IPC {workspace_ipc}。",
-        path.display(),
-        crate::WORKSPACE_IPC,
-    );
-    ensure!(
-        workspace_contract.as_deref() == Some(crate::WORKSPACE_CONTRACT),
-        "核心程序 {} 的工作区能力不匹配，需要 {}。请使用配套核心。",
-        path.display(),
-        crate::WORKSPACE_CONTRACT,
+        !version.trim().is_empty()
+            && workspace_ipc == crate::WORKSPACE_IPC
+            && workspace_contract.as_deref() == Some(crate::WORKSPACE_CONTRACT),
+        CoreError::Incompatible
     );
     Ok(())
 }
@@ -109,8 +121,7 @@ impl InstalledCore {
     fn verify(path: PathBuf) -> Result<Self> {
         let core = Self {
             #[cfg(target_os = "linux")]
-            image: std::fs::File::open(&path)
-                .with_context(|| format!("无法打开核心程序 {}", path.display()))?,
+            image: std::fs::File::open(&path).map_err(core_io)?,
             path,
         };
         let mut probe = core.command();
@@ -118,17 +129,10 @@ impl InstalledCore {
         #[cfg(unix)]
         probe.current_dir("/");
         #[cfg(windows)]
-        probe.current_dir(core.path.parent().context("核心程序路径无效")?);
-        let output = probe
-            .output()
-            .with_context(|| format!("无法运行核心程序 {}", core.path.display()))?;
-        ensure!(
-            output.status.success(),
-            "无法核对核心程序 {} 的工作区协议 ({})",
-            core.path.display(),
-            output.status,
-        );
-        check_contract(&core.path, &output.stdout)?;
+        probe.current_dir(core.path.parent().ok_or(CoreError::Missing)?);
+        let output = probe.output().map_err(core_io)?;
+        ensure!(output.status.success(), CoreError::Unavailable);
+        check_contract(&output.stdout)?;
         Ok(core)
     }
 
@@ -197,14 +201,17 @@ fn runtime_path(executable: &Path, configured: Option<PathBuf>) -> Result<PathBu
     } else {
         let sibling = executable.with_file_name(CORE);
         #[cfg(target_os = "macos")]
-        let sibling = if !sibling.try_exists()? {
+        let sibling = if !sibling.try_exists().map_err(core_io)? {
             app_sibling(executable).unwrap_or(sibling)
         } else {
             sibling
         };
         sibling
     };
-    ensure!(program.is_file(), "找不到核心程序 {}", program.display());
+    ensure!(
+        program.metadata().map_err(core_io)?.is_file(),
+        CoreError::Missing
+    );
     Ok(program)
 }
 
@@ -215,9 +222,7 @@ mod tests {
     #[test]
     fn host_requires_an_explicit_contract_and_ignores_release_numbers() {
         use serde_json::json;
-        let probe = |info: serde_json::Value| {
-            check_contract(Path::new(CORE), &serde_json::to_vec(&info).unwrap())
-        };
+        let probe = |info: serde_json::Value| check_contract(&serde_json::to_vec(&info).unwrap());
         let ipc = crate::WORKSPACE_IPC;
         let mut info = json!({"program": "mcbtodo", "version": "12.3.45", "workspace_ipc": ipc, "workspace_contract":crate::WORKSPACE_CONTRACT});
         probe(info.clone()).unwrap();
@@ -246,7 +251,7 @@ mod tests {
         assert!(probe(extra).is_err());
         info["program"] = json!("mcbtodo-desktop");
         assert!(probe(info).is_err());
-        assert!(check_contract(Path::new(CORE), b"mcbtodo 12.3.45").is_err());
+        assert!(check_contract(b"mcbtodo 12.3.45").is_err());
     }
 
     #[cfg(unix)]
@@ -385,9 +390,21 @@ mod tests {
         for name in ["mcb", "mcbtodo-daemon", "mcbtodo-worker"] {
             std::fs::write(dir.path().join(name), "")?;
         }
-        assert!(runtime_path(&gui, None).is_err());
+        let error = runtime_path(&gui, None).unwrap_err();
+        assert_eq!(error.downcast_ref::<CoreError>(), Some(&CoreError::Missing));
+        assert!(error.is::<std::io::Error>());
+        assert!(!format!("{error:#}").contains(dir.path().to_str().unwrap()));
         let core = dir.path().join(CORE);
         std::fs::write(&core, "")?;
+        #[cfg(unix)]
+        {
+            let error = InstalledCore::verify(core.clone()).unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<CoreError>(),
+                Some(&CoreError::Permission)
+            );
+            assert!(error.is::<std::io::Error>());
+        }
         assert_eq!(runtime_path(&gui, None)?, core);
         assert_eq!(runtime_path(&core, None)?, core);
         assert!(runtime_path(&gui, Some("relative".into())).is_err());

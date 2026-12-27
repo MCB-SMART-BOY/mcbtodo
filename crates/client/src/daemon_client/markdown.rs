@@ -114,14 +114,14 @@ pub fn complete(socket: &Path, target: String, revision: Option<String>) -> Resu
     let target_id = target.parse::<Id>().ok();
     let request = Request::Done { target, revision };
     let Response::Done(receipt) = exchange_at(socket, request, &AtomicBool::new(false))? else {
-        bail!("Unexpected completion response")
+        return Err(super::invalid_reply(true));
     };
-    ensure!(
-        target_id.is_none_or(|id| id == receipt.id)
-            && receipt.completed == receipt.event_id.is_some()
-            && (receipt.completed || receipt.unlocked.is_empty()),
-        "Inconsistent completion receipt"
-    );
+    if target_id.is_some_and(|id| id != receipt.id)
+        || receipt.completed != receipt.event_id.is_some()
+        || (!receipt.completed && !receipt.unlocked.is_empty())
+    {
+        return Err(super::invalid_reply(true));
+    }
     Ok(*receipt)
 }
 
@@ -132,12 +132,11 @@ pub fn complete_batch(socket: &Path, targets: Vec<String>) -> Result<DoneBatchRe
     // Preflight the exact encoded envelope before opening a connection.
     wire::write(&mut std::io::sink(), &request)?;
     let Response::DoneBatch(batch) = exchange_at(socket, request, &AtomicBool::new(false))? else {
-        bail!("Unexpected batch completion response")
+        return Err(super::invalid_reply(true));
     };
-    ensure!(
-        matches_input(&targets, &batch),
-        "Inconsistent batch completion receipt"
-    );
+    if !matches_input(&targets, &batch) {
+        return Err(super::invalid_reply(true));
+    }
     Ok(*batch)
 }
 

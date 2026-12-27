@@ -32,9 +32,9 @@ fn day_label(actions: &[Action]) -> &'static str {
     }
 }
 
-// Trusted fields require an exact action shape and its matching resident
-// review. Otherwise leave all differences and arguments visible verbatim.
-fn fields(actions: &[Action], changes: &[String]) -> Option<Vec<(&'static str, String)>> {
+// Changes are quoted below verbatim. Human labels and prior values can
+// come only from typed actions and the matching local observation.
+fn fields(actions: &[Action], view: &View) -> Option<Vec<(&'static str, String)>> {
     if let [
         Action::Add {
             id,
@@ -49,68 +49,54 @@ fn fields(actions: &[Action], changes: &[String]) -> Option<Vec<(&'static str, S
     ] = actions
         && id == filed
         && requires.is_empty()
-        && changes.last()? == &format!("{title} ({id}): create in inbox")
-        && changes.iter().all(|change| {
-            change == &format!("{title} ({id}): create")
-                || change == &format!("{title} ({id}): create in inbox")
-        })
     {
         return Some(vec![
             ("工作", title.clone()),
             ("影响", "存入收件箱，暂不安排时间。".into()),
         ]);
     }
-    let [change] = changes else {
-        return None;
-    };
-    let id = match actions {
-        [Action::Inbox { id, .. } | Action::Schedule { id, .. } | Action::Due { id, .. }] => id,
+    let [action] = actions else { return None };
+    let id = match action {
+        Action::Inbox { id, .. } | Action::Schedule { id, .. } | Action::Due { id, .. } => id,
         _ => return None,
     };
-    // The final delimiter belongs to the resident. No title text to its
-    // left is ever interpreted as a label, even if it embeds its own ID.
-    let (title, value) = change.rsplit_once(&format!(" ({id}): "))?;
-    let mut fields = vec![("工作", title.to_owned())];
-    match actions {
-        [Action::Inbox { present: false, .. }] if value == "inbox true → false" => {
-            fields.push(("影响", "收件箱 → 工作列表，暂不安排时间。".into()))
-        }
-        [Action::Inbox { present: true, .. }] if value == "inbox false → true" => {
-            fields.push(("影响", "工作列表 → 收件箱。".into()))
-        }
-        [Action::Schedule { block, .. }] => {
-            let (old, new) = value.split_once(" → ")?;
-            if (new == "—") != block.is_none() {
-                return None;
-            }
-            let display = |value: &str| {
-                if value == "—" {
-                    "未排期".to_owned()
-                } else {
-                    value.to_owned()
-                }
-            };
-            fields.push(("原时段", display(old)));
-            fields.push(("新时段", display(new)));
+    let work = &view.rows.iter().find(|r| r.item.id == *id)?.item;
+    let mut fields = vec![("工作", work.title.clone())];
+    match action {
+        Action::Inbox { present, .. } if *present != work.inbox => {
             fields.push((
                 "影响",
-                if block.is_none() {
-                    "移除时段，保留工作。"
-                } else if old == "—" {
-                    "新增一个日历时段。"
+                if *present {
+                    "工作列表 → 收件箱。"
                 } else {
-                    "新时段将替换原时段。"
+                    "收件箱 → 工作列表，暂不安排时间。"
                 }
-                .to_owned(),
+                .into(),
             ));
         }
-        [Action::Due { due, .. }] => {
-            let (old, new) = value.strip_prefix("due ")?.split_once(" → ")?;
-            if due.map_or_else(|| "—".to_owned(), |date| date.to_string()) != new {
-                return None;
-            }
-            fields.push(("原截止", old.into()));
-            fields.push(("新截止", new.into()));
+        Action::Schedule { block, .. } if work.extra_blocks.is_empty() => {
+            let zone: chrono_tz::Tz = view.timezone.parse().ok()?;
+            let display = |slot: Option<mcbtodo_domain::workspace::TimeBlock>| {
+                slot.map_or_else(
+                    || "未排期".to_owned(),
+                    |b| {
+                        format!(
+                            "{} – {}",
+                            b.start.with_timezone(&zone).to_rfc3339(),
+                            b.end.with_timezone(&zone).to_rfc3339()
+                        )
+                    },
+                )
+            };
+            fields.push(("原时段", display(work.block)));
+            fields.push(("新时段", display(*block)));
+        }
+        Action::Due { due, .. } => {
+            let display = |day: Option<chrono::NaiveDate>| {
+                day.map_or_else(|| "未设置".to_owned(), |d| d.to_string())
+            };
+            fields.push(("原截止", display(work.due)));
+            fields.push(("新截止", display(*due)));
             fields.push(("影响", "仅修改截止日期，不调整排期。".into()));
         }
         _ => return None,
@@ -137,9 +123,17 @@ fn parallel(lines: &mut Vec<String>, notices: &[impl std::fmt::Display]) -> Resu
     Ok(())
 }
 
-pub(super) fn daily(actions: &[Action], timezone: &str, review: &DailyReview) -> Result<String> {
+pub(super) fn daily(
+    actions: &[Action],
+    timezone: &str,
+    review: &DailyReview,
+    view: &View,
+) -> Result<String> {
     let mut lines = vec![format!("{} · {timezone}", day_label(actions))];
-    if let Some(fields) = fields(actions, &review.changes) {
+    if view.cursor == review.base
+        && view.timezone == timezone
+        && let Some(fields) = fields(actions, view)
+    {
         for (label, value) in fields {
             lines.push(format!("{label}  {}", quoted(&value)?));
         }
@@ -148,13 +142,12 @@ pub(super) fn daily(actions: &[Action], timezone: &str, review: &DailyReview) ->
         {
             lines.push(format!("并行  {}", quoted("同一时段未发现其他安排")?));
         }
-    } else {
-        for change in &review.changes {
-            lines.push(quoted(change)?);
-        }
-        if review.changes.is_empty() {
-            lines.push("预览未列出差异，请核对下方操作。".to_owned());
-        }
+    }
+    for change in &review.changes {
+        lines.push(quoted(change)?);
+    }
+    if review.changes.is_empty() {
+        lines.push("预览未列出差异，请核对下方操作。".to_owned());
     }
     parallel(&mut lines, &review.conflicts)?;
     lines.push(format!("原始参数\n{}", serde_json::to_string(actions)?));
@@ -305,68 +298,10 @@ mod tests {
     use super::*;
     use mcbtodo_domain::{Id, planning::PlanRow};
 
-    #[test]
-    fn differences_separate_real_item_ids_from_title_text() -> Result<()> {
-        let id = Id::new_v4();
-        let actions = [Action::Inbox { id, present: false }];
-        let title = format!("伪装 ({id}): create\n原始参数");
-        let description =
-            fields(&actions, &[format!("{title} ({id}): inbox true → false")]).unwrap();
-        assert_eq!(description[0], ("工作", title));
-        assert!(description[1].1.contains("收件箱 → 工作列表"));
-        assert!(fields(&actions, &["unknown change".into()]).is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn schedule_review_preserves_both_dates_conflicts_and_the_actual_action() -> Result<()> {
-        let id = Id::new_v4();
-        let actions = [Action::Schedule {
-            id,
-            block: Some(mcbtodo_domain::workspace::TimeBlock {
-                start: "2026-05-02T09:00:00Z".parse()?,
-                end: "2026-05-02T10:00:00Z".parse()?,
-            }),
-        }];
-        let mut review = DailyReview {
-            request_id: Id::new_v4(),
-            base: mcbtodo_domain::workspace::Cursor {
-                root: id,
-                epoch: id,
-                seq: 1,
-                digest: String::new(),
-            },
-            changes: vec![format!(
-                "进度核对 ({id}): 2026-05-01 08:00–09:00 +00:00 → 2026-05-02 09:00–10:00 +00:00"
-            )],
-            conflicts: vec!["已有会议\n原始参数".into()],
-            proof: String::new(),
-            schedule: None,
-        };
-        let text = daily(&actions, "UTC", &review)?;
-        assert!(text.contains("原时段  \"2026-05-01") && text.contains("新时段  \"2026-05-02"));
-        assert!(text.contains("同时段  \"已有会议"));
-        assert_eq!(text.matches("\n原始参数\n").count(), 1);
-        assert_eq!(
-            text.lines().last().unwrap(),
-            serde_json::to_string(&actions)?
-        );
-        review.conflicts = vec!["会议".repeat(200); 64];
-        let text = daily(&actions, "UTC", &review)?;
-        assert!(text.contains("已省略") && text.len() <= super::super::APPROVAL_LIMIT);
-        assert!(text.contains("进度核对") && text.ends_with(&serde_json::to_string(&actions)?));
-        review.conflicts.clear();
-        assert!(daily(&actions, "UTC", &review)?.contains("并行  \"同一时段未发现其他安排"));
-        review.changes.push("未知差异".into());
-        assert!(!daily(&actions, "UTC", &review)?.contains("工作  "));
-        Ok(())
-    }
-
-    #[test]
-    fn calendar_counts_clipped_active_blocks_only_and_discloses_partial_results() -> Result<()> {
+    fn sample_view() -> Result<View> {
         use mcbtodo_domain::workspace::{Cursor, TimeBlock, WorkItem, service::Row};
         let id = Id::new_v4();
-        let mut row = Row {
+        let row = Row {
             item: WorkItem {
                 extra_blocks: vec![],
                 execution: Default::default(),
@@ -392,23 +327,92 @@ mod tests {
             yesterday: false,
             unscheduled: false,
         };
-        let mut rows = vec![row.clone()];
-        row.item.inbox = true;
-        rows.push(row.clone());
-        row.item.block = None;
-        row.item.inbox = false;
-        rows.push(row);
-        let view = View {
+        Ok(View {
             timezone: "UTC".into(),
             date: "2026-05-02".parse()?,
-            rows,
+            rows: vec![row],
             cursor: Cursor {
                 root: id,
                 epoch: id,
                 seq: 0,
                 digest: String::new(),
             },
+        })
+    }
+
+    #[test]
+    fn differences_separate_real_item_ids_from_title_text() -> Result<()> {
+        let mut view = sample_view()?;
+        let work = &mut view.rows[0].item;
+        work.inbox = true;
+        let id = work.id;
+        let actions = [Action::Inbox { id, present: false }];
+        let title = format!("伪装 ({id}): create\n原始参数");
+        work.title = title.clone();
+        let description = fields(&actions, &view).unwrap();
+        assert_eq!(description[0], ("工作", title));
+        assert!(
+            fields(
+                &[Action::Inbox {
+                    id: Id::new_v4(),
+                    present: false
+                }],
+                &view
+            )
+            .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn schedule_review_preserves_both_dates_conflicts_and_the_actual_action() -> Result<()> {
+        let view = sample_view()?;
+        let id = view.rows[0].item.id;
+        let actions = [Action::Schedule {
+            id,
+            block: Some(mcbtodo_domain::workspace::TimeBlock {
+                start: "2026-05-02T09:00:00Z".parse()?,
+                end: "2026-05-02T10:00:00Z".parse()?,
+            }),
+        }];
+        let mut review = DailyReview {
+            request_id: Id::new_v4(),
+            base: view.cursor.clone(),
+            changes: vec!["进度核对，服务文案可以变化".into()],
+            conflicts: vec!["已有会议\n原始参数".into()],
+            proof: String::new(),
+            schedule: None,
         };
+        let text = daily(&actions, "UTC", &review, &view)?;
+        assert!(text.contains("原时段  \"2026-05-01") && text.contains("新时段  \"2026-05-02"));
+        assert!(text.contains("同时段  \"已有会议"));
+        assert_eq!(text.matches("\n原始参数\n").count(), 1);
+        assert_eq!(
+            text.lines().last().unwrap(),
+            serde_json::to_string(&actions)?
+        );
+        review.conflicts = vec!["会议".repeat(200); 64];
+        let text = daily(&actions, "UTC", &review, &view)?;
+        assert!(text.contains("已省略") && text.len() <= super::super::APPROVAL_LIMIT);
+        assert!(text.contains("进度核对") && text.ends_with(&serde_json::to_string(&actions)?));
+        review.conflicts.clear();
+        assert!(daily(&actions, "UTC", &review, &view)?.contains("并行  \"同一时段未发现其他安排"));
+        review.base.seq += 1;
+        assert!(!daily(&actions, "UTC", &review, &view)?.contains("工作  "));
+        Ok(())
+    }
+
+    #[test]
+    fn calendar_counts_clipped_active_blocks_only_and_discloses_partial_results() -> Result<()> {
+        let mut view = sample_view()?;
+        let mut row = view.rows[0].clone();
+        let mut rows = vec![row.clone()];
+        row.item.inbox = true;
+        rows.push(row.clone());
+        row.item.block = None;
+        row.item.inbox = false;
+        rows.push(row);
+        view.rows = rows;
         assert!(
             calendar(&view, view.date, None)
                 .unwrap()

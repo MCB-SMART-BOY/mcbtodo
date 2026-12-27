@@ -180,6 +180,13 @@ fn long_question_polling_dispatch_evidence_and_one_checked_delivery() -> Result<
     fs::write(dir.join("lost"), b"")?;
     assert!(desk.ask_checked(ask(false), &[], |_| Ok(())).is_err());
     assert_eq!(desk.question_progress(), QuestionProgress::Unknown);
+    assert!(desk.question_reply().is_none());
+    assert_eq!(desk.interrupted_prompt(), Some("/ask private prompt"));
+    let reopened = Desk::open(&paths, root, zone, None)?;
+    assert_eq!(reopened.interrupted_prompt(), desk.interrupted_prompt());
+    desk.reset_turn_progress();
+    assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
+    assert_eq!(desk.interrupted_prompt(), reopened.interrupted_prompt());
     fs::remove_file(dir.join("lost"))?;
     desk.focus = Some(item);
     let run = Id::new_v4();
@@ -346,4 +353,100 @@ fn agent_and_manual_drafts_bind_only_the_attached_middle_interval() -> Result<()
     desk.execute(DeskAction::Undo)?;
     desk.execute(DeskAction::Confirm)?;
     verify(&mut peer, &after)
+}
+
+#[test]
+#[ignore = "requires MCB_RUNTIME_DIR pointing at the current core"]
+fn repeated_question_keeps_the_second_reply_when_its_draft_receipt_is_lost() -> Result<()> {
+    use mcbtodo_client::desk::UnconfirmedPlan;
+    use mcbtodo_domain::{planning::PlanResponse, workspace::service::Reply};
+    use mcbtodo_protocol::{
+        wire,
+        workspace::{Failure, write_result},
+    };
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let (mut desk, _resident, paths, _home) = local_agent()?;
+    let dir = paths.config_path().parent().unwrap().to_path_buf();
+    fs::write(dir.join("release"), b"")?;
+    desk.execute(DeskAction::Add("initial".into()))?;
+    desk.focus = Some(desk.view.rows[0].item.id);
+    let ask = || DeskAction::Ask {
+        prompt: "same question".into(),
+        focus: true,
+    };
+    desk.ask_checked(ask(), &[], |_| Ok(()))?;
+    assert_eq!(
+        desk.messages.last().unwrap().text,
+        "fixture · private answer"
+    );
+
+    let first_worker = desk.clone();
+    // Forward the small synthetic frames to the actual owner. Lose exactly
+    // one response, after the new draft and its identity have been returned.
+    fs::write(
+        dir.join("suggestion"),
+        br#"{"tool":{"id":"2","name":"local","status":"running"}}
+{"tool":{"id":"2","name":"local","status":"completed","detail":"private tool B"}}
+{"message":"private answer B","edits":[{"action":"edit","title":"new title"}]}
+"#,
+    )?;
+    let socket = paths.socket_path();
+    let original = socket.with_extension("source");
+    fs::rename(&socket, &original)?;
+    let relay = UnixListener::bind(&socket)?;
+    let peer = thread::spawn(move || -> Result<Id> {
+        for connection in relay.incoming().take(48) {
+            let mut downstream = connection?;
+            let mut upstream = UnixStream::connect(&original)?;
+            let request: serde_json::Value = wire::read(&mut downstream)?;
+            wire::write(&mut upstream, &request)?;
+            let reply: Result<Reply, Failure> = wire::read(&mut upstream)?;
+            if let Ok(Reply::Plan(PlanResponse::Plan(plan))) = reply {
+                fs::rename(&original, &socket)?;
+                return Ok(plan.id);
+            }
+            write_result(&mut downstream, reply)?;
+        }
+        anyhow::bail!("missing draft")
+    });
+    let error = desk.ask_checked(ask(), &[], |_| Ok(())).unwrap_err();
+    assert!(error.is::<UnconfirmedPlan>());
+    let plan = peer.join().unwrap()?;
+    assert_eq!(desk.question_progress(), QuestionProgress::Received);
+    let reply = desk.messages.last().unwrap();
+    assert_eq!(reply.text, "fixture · private answer B");
+    assert_eq!(reply.actor.as_deref(), Some("fixture"));
+    assert_eq!(reply.tools[0].detail, "private tool B");
+    assert_eq!(reply.plan, None);
+    assert_eq!(desk.question_reply(), Some(reply));
+    assert_eq!(
+        first_worker.question_reply().unwrap().text,
+        "fixture · private answer"
+    );
+    let mut stale = desk.clone();
+    stale.scope = Id::new_v4();
+    assert!(stale.question_reply().is_none());
+    assert!(desk.interrupted_prompt().is_none());
+    let messages = desk.messages.clone();
+    assert!(
+        desk.ask_checked(
+            DeskAction::Ask {
+                prompt: "--focus same question".into(),
+                focus: false,
+            },
+            &[],
+            |_| panic!("not dispatched")
+        )
+        .is_err()
+    );
+    assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
+    assert!(desk.question_reply().is_none());
+    assert_eq!(desk.messages, messages);
+    assert!(!format!("{error:#}").contains("private"));
+    desk.refresh()?;
+    assert_eq!(desk.plans.len(), 1);
+    assert_eq!(desk.plans[0].id, plan);
+    assert_eq!(fs::read_to_string(dir.join("inputs"))?.lines().count(), 2);
+    Ok(())
 }

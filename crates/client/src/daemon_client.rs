@@ -47,6 +47,11 @@ pub enum TransportFailure {
 pub fn transport_failure(error: &anyhow::Error) -> Option<TransportFailure> {
     use TransportFailure::*;
     Some(match error.downcast_ref::<ProtocolError>()? {
+        // Workspace rejections are decisions, never daemon availability.
+        ProtocolError::WorkspaceFailure(_) | ProtocolError::Workspace(_) => return None,
+        ProtocolError::WorkspaceUnknown { source, .. } => {
+            OutcomeUnknown(crate::ClientError::from_protocol(source).to_string())
+        }
         ProtocolError::OutcomeUnknown(message) => OutcomeUnknown(message.clone()),
         ProtocolError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => {
             PermissionDenied(e.to_string())
