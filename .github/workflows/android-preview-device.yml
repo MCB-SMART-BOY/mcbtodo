@@ -60,6 +60,7 @@ jobs:
           RELEASE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REPOSITORY" == MCB-SMART-BOY/mcbtodo ]]
           for id in "$PREVIEW_3_ID" "$PREVIEW_4_ID" "$PREVIEW_5_ID" "$ASSET_ID"; do
             [[ "$id" =~ ^[1-9][0-9]{0,18}$ ]]
           done

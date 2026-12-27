@@ -45,6 +45,7 @@ jobs:
           RELEASE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REPOSITORY" == MCB-SMART-BOY/mcbtodo ]]
           [[ "$ASSET_ID" =~ ^[1-9][0-9]{0,18}$ ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
           token="$RELEASE_TOKEN"

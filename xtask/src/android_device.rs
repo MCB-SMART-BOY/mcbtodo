@@ -123,9 +123,9 @@ fn validate_job(get: impl Fn(&str) -> Option<String>, args: &Args) -> Result<()>
     } else {
         "android-device"
     };
-    let workflow = format!("{REPO}/.github/workflows/{name}.yml@refs/");
+    let workflow = format!("{REPO}/.github/workflows/{name}.yml@refs/heads/main");
     ensure!(
-        get("GITHUB_WORKFLOW_REF").is_some_and(|v| v.starts_with(&workflow)),
+        get("GITHUB_WORKFLOW_REF").as_deref() == Some(workflow.as_str()),
         "unexpected workflow"
     );
     for key in ["GITHUB_TOKEN", "GH_TOKEN", "RELEASE_TOKEN"] {
@@ -1052,7 +1052,7 @@ impl Phone<'_> {
             687,
             toolbar.checked_sub(81).context("invalid Android toolbar")?,
         ))?;
-        self.tap(self.read_screen("backup-menu", backup_menu)?)?;
+        self.tap(self.read_screen("backup-menu", |tsv| backup_menu(tsv, toolbar))?)?;
         let point = retry(25, || {
             self.foreground(GPUI)?;
             let (point, message) = dialog(
@@ -1668,9 +1668,15 @@ fn backup_confirmation(xml: &str) -> Result<(Point, String)> {
     Ok((point, sha.to_owned()))
 }
 
-fn backup_menu(tsv: &str) -> Result<Point> {
-    // The enabled backup action is immediately below the Android-only workspace notice.
-    let rows = title_rows(tsv, "Android", 300..390, 150..250);
+fn backup_menu(tsv: &str, toolbar: usize) -> Result<Point> {
+    // Keep the same search area relative to the measured workbench toolbar.
+    // The Android-only workspace notice sits just above the backup action.
+    let rows = title_rows(
+        tsv,
+        "Android",
+        300..390,
+        toolbar.saturating_sub(14)..toolbar + 86,
+    );
     let [top] = rows.as_slice() else {
         bail!("backup menu anchor missing or ambiguous")
     };
@@ -1780,12 +1786,13 @@ fn portrait_pixels(raw: &[u8]) -> Result<&[u8]> {
     Ok(&raw[header..])
 }
 
-// GPUI draws a single surface without accessible child views. Search only the two
-// known control regions. Reject ambiguous bands and thin borders instead of blind taps.
+// Measure a complete button on the rendered surface. The API 35 Pixel 6 profile
+// puts the same 62 px add button at y=217..279, versus 133..195 on API 37.
+// Stop before the calendar's highlighted day and reject ambiguous bands.
 fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
     let raw = portrait_pixels(raw)?;
     let (xs, ys, minimum) = match kind {
-        Button::Add => (620..690, 90..255, 30),
+        Button::Add => (620..690, 90..300, 30),
         Button::Create => (513..656, 380..920, 65),
     };
     let mut band = None;
@@ -1804,6 +1811,8 @@ fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
         if blue {
             start.get_or_insert(y);
         } else if let Some(top) = start.take()
+            && top > ys.start
+            && y < ys.end
             && (44..=78).contains(&(y - top))
         {
             ensure!(band.is_none(), "ambiguous button position");
@@ -2099,6 +2108,14 @@ mod tests {
             ("RELEASE_TOKEN", "unexpected"),
             (
                 "GITHUB_WORKFLOW_REF",
+                "MCB-SMART-BOY/mcbtodo/.github/workflows/android-device.yml@refs/heads/Main",
+            ),
+            (
+                "GITHUB_WORKFLOW_REF",
+                "MCB-SMART-BOY/mcbtodo/.github/workflows/android-device.yml@refs/tags/main",
+            ),
+            (
+                "GITHUB_WORKFLOW_REF",
                 "MCB-SMART-BOY/mcbtodo/.github/workflows/other.yml@refs/heads/main",
             ),
         ] {
@@ -2313,9 +2330,11 @@ mod tests {
             assert!(verified_download(&wrong, &sha, ARCHIVE_PATH).is_err());
         }
         let menu = "5\t1\t1\t1\t1\t1\t328\t200\t92\t20\t80.0\tAndroid\n";
-        assert_eq!(backup_menu(menu)?, (431, 260));
-        assert!(backup_menu(&menu.repeat(2)).is_err());
-        assert!(backup_menu(&menu.replace("328", "100")).is_err());
+        assert_eq!(backup_menu(menu, 164)?, (431, 260));
+        assert_eq!(backup_menu(&menu.replace("200", "284"), 248)?, (431, 344));
+        assert!(backup_menu(menu, 248).is_err());
+        assert!(backup_menu(&menu.repeat(2), 164).is_err());
+        assert!(backup_menu(&menu.replace("328", "100"), 164).is_err());
         Ok(())
     }
 
@@ -2642,6 +2661,18 @@ mod tests {
         }
         assert_eq!(locate_button(&raw, Button::Add)?, (655, 164));
         assert_eq!(locate_button(&raw, Button::Create)?, (584, 556));
+        let first = 16 + 133 * WIDTH * 4..16 + 195 * WIDTH * 4;
+        raw.copy_within(first.clone(), 16 + 217 * WIDTH * 4);
+        assert!(locate_button(&raw, Button::Add).is_err());
+        raw[first].fill(0);
+        assert_eq!(locate_button(&raw, Button::Add)?, (655, 248));
+        // A partial strip intersecting the window must not masquerade as a button.
+        raw.copy_within(
+            16 + 217 * WIDTH * 4..16 + 279 * WIDTH * 4,
+            16 + 250 * WIDTH * 4,
+        );
+        raw[16 + 217 * WIDTH * 4..16 + 250 * WIDTH * 4].fill(0);
+        assert!(locate_button(&raw, Button::Add).is_err());
         raw.copy_within(
             16 + 525 * WIDTH * 4..16 + 587 * WIDTH * 4,
             16 + 784 * WIDTH * 4,
