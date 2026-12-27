@@ -161,14 +161,9 @@ fn exchange(session: &crate::Session, command: Command) -> Result<Reply, Failure
         .map(agent_reply)
         .map_err(|e| match e {
             ExchangeError::Rejected(f) => f,
-            ExchangeError::NotSent(_) => {
-                Failure::rejected(FailureCode::Unavailable, id, "未连接到当前工作区")
-            }
-            ExchangeError::Unknown(_) => Failure::unknown(
-                FailureCode::Unavailable,
-                id,
-                "未收到可靠回执，请先读回核对，勿重试",
-            ),
+            ExchangeError::NotSent(_) => Failure::rejected(FailureCode::Unavailable, id),
+            ExchangeError::Unknown(mcbtodo_protocol::ProtocolError::WorkspaceFailure(f)) => f,
+            ExchangeError::Unknown(_) => Failure::unknown(FailureCode::Unavailable, id),
         })
 }
 
@@ -195,7 +190,11 @@ fn plan_review(session: &crate::Session, timezone: &str, request: &PlanRequest) 
         bail!("未取得计划预览");
     };
     ensure!(
-        plan.id == *id && plan.proof == *proof,
+        plan.id == *id
+            && !proof.is_empty()
+            && plan.proof == *proof
+            && plan.issues.is_empty()
+            && crate::plans::valid_locations(&plan),
         "计划已变化，请重新预览"
     );
     summary::decision(&plan, timezone, matches!(request, PlanRequest::Undo { .. }))
@@ -436,7 +435,7 @@ impl Bridge<'_> {
         let response = match self.dispatch_cli(cmd) {
             Ok(response) => response,
             Err(e) => {
-                let failure = Failure::rejected(FailureCode::PermissionDenied, id, e.to_string());
+                let failure = Failure::rejected(FailureCode::PermissionDenied, id);
                 let _ = workspace::write_result(&mut socket, Err(failure));
                 return Err(e);
             }

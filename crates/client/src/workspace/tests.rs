@@ -32,10 +32,9 @@ fn failed_handshake_cannot_switch_to_local_after_the_listener_disappears() -> Re
     let mut workspace = fixture(home.path(), Some(|_| panic!("crossed ownership boundary")));
     // The listener is reachable but has no local owner credential.
     let error = workspace.head().unwrap_err();
-    assert!(matches!(
-        error.downcast_ref::<ProtocolError>(),
-        Some(ProtocolError::MissingDaemonCredential)
-    ));
+    let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(failure.phase, Phase::NotSent);
+    assert_eq!(failure.cause, crate::ClientError::Authentication);
     drop(listener);
     fs::remove_file(socket)?;
     assert!(workspace.head().is_err());
@@ -46,15 +45,14 @@ fn failed_handshake_cannot_switch_to_local_after_the_listener_disappears() -> Re
 fn only_an_explicit_local_owner_can_handle_a_missing_listener() -> Result<()> {
     let home = tempfile::tempdir()?;
     let mut online = fixture(home.path(), None);
-    assert_eq!(
-        online.head().unwrap_err().to_string(),
-        "workspace daemon unavailable"
-    );
     let mut offline = fixture(home.path(), Some(|_| bail!("local owner selected")));
-    assert_eq!(
-        offline.head().unwrap_err().to_string(),
-        "local owner selected"
-    );
+    for workspace in [&mut online, &mut offline] {
+        let error = workspace.head().unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<WorkspaceError>().unwrap().phase,
+            Phase::NotSent
+        );
+    }
     Ok(())
 }
 
@@ -144,11 +142,36 @@ fn preview_never_displays_a_receipt_as_a_save() -> Result<()> {
 #[test]
 fn uncertain_local_commit_preserves_the_exact_request_id() {
     let request = request();
-    let id = request.request_id.to_string();
+    let id = request.request_id;
     let mut execute: terminal::Execute = Box::new(|_| None);
     let error = terminal::local(&mut execute, Command::Apply(request)).unwrap_err();
-    assert!(matches!(
-        error.downcast_ref::<ProtocolError>(),
-        Some(ProtocolError::OutcomeUnknown(message)) if message.contains(&id)
-    ));
+    let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(failure.phase, Phase::Unknown);
+    assert_eq!(failure.request_id, Some(id));
+    assert_eq!(failure.recovery(), Some(OperationEffect::Receipt(id)));
+}
+
+#[test]
+fn rejected_apply_has_no_recovery_hint_or_host_diagnostic() {
+    use mcbtodo_protocol::workspace::FailureCode;
+    let request = request();
+    let workspace = Workspace {
+        material: Default::default(),
+        root: PathBuf::new(),
+        scope: None,
+        route: Route::Local(
+            Box::new(|_| {
+                Some(Err(
+                    anyhow::Error::new(FailureCode::InvalidRequest).context("private diagnostic")
+                ))
+            }),
+            owner_context(&request.base),
+        ),
+    };
+    let error = workspace.apply(request).unwrap_err();
+    assert!(!format!("{error:#}").contains("private diagnostic"));
+    let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(failure.phase, Phase::Rejected);
+    assert_eq!(failure.code, Some(FailureCode::InvalidRequest));
+    assert_eq!(failure.recovery(), None);
 }

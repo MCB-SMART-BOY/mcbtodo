@@ -955,12 +955,6 @@ impl Desk {
     ) -> Result<()> {
         self.check_write_ready()?;
         let proposal = matches!(request, PlanRequest::Draft { .. });
-        let plan_id = match &request {
-            PlanRequest::Apply { id, .. }
-            | PlanRequest::Undo { id, .. }
-            | PlanRequest::Revise { id, .. } => Some(*id),
-            _ => None,
-        };
         let dependencies = if matches!(request, PlanRequest::Undo { .. }) {
             self.redo_dependencies()?
         } else {
@@ -970,18 +964,18 @@ impl Desk {
             .sdk_session()?
             .plan_detail(self.zone, request, agent)
             .map_err(|err| {
-                if matches!(
-                    err.downcast_ref::<mcbtodo_protocol::ProtocolError>(),
-                    Some(mcbtodo_protocol::ProtocolError::OutcomeUnknown(_))
-                ) {
-                    self.cancel();
-                    return UnconfirmedPlan { id: plan_id }.into();
+                use crate::workspace::{Phase, WorkspaceError};
+                if let Some(failure) = err.downcast_ref::<WorkspaceError>() {
+                    if failure.phase == Phase::Unknown {
+                        self.cancel();
+                        let id = failure.plan_id;
+                        return err.context(UnconfirmedPlan { id });
+                    }
+                    if failure.reason == Some(FailureReason::PlanTimezoneMismatch) {
+                        return err.context("请在草稿原时区调整时间或选择。");
+                    }
                 }
-                if let Some((_, zone)) = err.to_string().split_once("revise this plan in ") {
-                    anyhow::anyhow!("请在草稿原时区 {zone} 调整时间或选择。")
-                } else {
-                    err
-                }
+                err
             })?;
         if result.status != PlanStatus::Draft {
             self.drafting = false;
@@ -1140,7 +1134,7 @@ impl Desk {
             }
             for conflict in &plan.conflicts {
                 diff.push_str("同时段 · ");
-                diff.push_str(conflict);
+                diff.push_str(&conflict.to_string());
                 diff.push('\n');
             }
             if let Some(summary) = self.last_reply_mut() {

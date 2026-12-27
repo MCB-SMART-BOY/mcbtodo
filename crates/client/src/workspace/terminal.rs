@@ -1,13 +1,10 @@
 //! CLI-only ownership policy. The executable supplies the in-process
 //! executor and holds any exclusive lock for the lifetime of that executor.
 //! Interactive and MCP sessions cannot opt into fallback after a connection.
-use super::{Id, Route, Target, Workspace, WorkspacePaths, bind, scoped};
+use super::{Id, Route, Target, Workspace, WorkspaceError, WorkspacePaths, bind, scoped};
 use anyhow::{Context, Result, bail, ensure};
 pub use mcbtodo_domain::workspace::service::{Command, Reply};
-use mcbtodo_protocol::{
-    ProtocolError,
-    workspace::{request_id, request_if_running_as},
-};
+use mcbtodo_protocol::workspace::request_if_running_as;
 use std::path::{Path, PathBuf};
 
 /// Execute using one exclusively held local workspace. Return a result only
@@ -16,19 +13,16 @@ pub type Execute = Box<dyn FnMut(Command) -> Option<Result<Reply>>>;
 pub type Open = fn(&Path) -> Result<Execute>;
 
 pub(super) fn local(execute: &mut Execute, command: Command) -> Result<Reply> {
-    let key = request_id(&command);
-    if let Some(reply) = execute(command) {
-        return reply;
+    let failure = WorkspaceError::invalid(&command, None);
+    match execute(command) {
+        Some(Ok(reply)) => Ok(reply),
+        Some(Err(error)) => Err(failure.local(error).report()),
+        None => Err(WorkspaceError {
+            cause: crate::ClientError::Unavailable,
+            ..failure
+        }
+        .report()),
     }
-    let message = key.map_or_else(
-        || "local commit outcome unknown. Inspect the workspace before retrying".into(),
-        |id| {
-            format!(
-                "request {id} has an unknown outcome. Check workspace receipt {id} before retrying"
-            )
-        },
-    );
-    Err(ProtocolError::OutcomeUnknown(message).into())
 }
 
 impl Workspace {

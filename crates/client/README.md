@@ -5,10 +5,10 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-SDK 0.12.0 and Desktop 0.12.0 use core 0.11.0. Compare `WORKSPACE_IPC` and
+SDK 0.13.0 targets core 0.12.0. Compare `WORKSPACE_IPC` and
 `WORKSPACE_CONTRACT` with `workspace_ipc` and `workspace_contract` in
-`mcbtodo --build-info`. Requests and replies require IPC 12 with the
-`segments-v2.plan-set-v1.vault-v1` contract. Both IPC 11 previews and
+`mcbtodo --build-info`. Requests and replies require IPC 13 with the
+`segments-v2.plan-set-v2.vault-v1.errors-v1` contract. IPC 12 and
 earlier releases are incompatible. Back up the original workspace before
 migration. Restoring that backup discards any changes made after the backup.
 
@@ -30,7 +30,7 @@ when checking administrative privileges.
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.12.0"
+mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.13.0" }
 ```
 
 On Linux, run the matching `mcbtodo serve` on an initialized workspace.
@@ -69,7 +69,7 @@ fn read_board(socket: &Path, root: &Path) -> Result<usize, ClientError> {
 Local sockets require the same operating system account as the Linux service.
 Supply absolute socket and root paths. To share a scope across accounts on
 the same machine or across devices, explicitly enable the
-[Linux TLS listener](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.11.0/docs/scope-authorization.md#同机跨账号与跨设备).
+[Linux TLS listener](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/docs/scope-authorization.md#同机跨账号与跨设备).
 For a TLS workspace ticket issued with `session open --connect ... --ca ...`, use
 `Client::connect(Endpoint::remote(), Credentials::from_file(ticket)?)`.
 The service address and trust anchor travel with the private ticket.
@@ -135,6 +135,26 @@ Keep a separate board per window. Apply a delta only to the exact observation
 used to request it. Clear cached data on lost access. Plans and grants have
 their own review objects and outcomes. Re-read them after uncertainty.
 A grant ID or plan ID cannot be used as a daily request ID.
+
+## Dispatch and recovery
+
+For CLI and tool operations, downcast the error to `workspace::WorkspaceError`.
+Use `phase` to distinguish a request that never left the client, a definite
+rejection, an unverified write and a failed read. `cause.as_str()` is a stable
+category. Use `reason` for a specific business decision such as
+`FailureReason::StalePlanProof`. Review the current plan before deciding again.
+
+Only an unknown write returns a recovery action from `recovery()`. Query a
+receipt for the original request, inspect the plan or list drafts, or review
+the affected accounts and audit log. Keep the original identity and scope.
+Do not print the private marker or ticket. The workbench exposes the current
+marker via `Desk::pending_write()`. Its `pending_reason()` may be absent after
+restart. A local cleanup warning or a view awaiting refresh leaves the
+acknowledged write intact.
+
+`PlanReview::issues()` returns blockers with optional one-based row numbers.
+An unknown reason still blocks confirmation. `PlanReview::conflicts()` returns
+advisory overlaps, including redacted notices from other scopes.
 
 ## Reviewing scope material
 

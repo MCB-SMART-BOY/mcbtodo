@@ -1,5 +1,8 @@
 //! Workspace plans have review proofs, not daily request IDs.
 
+#[cfg(any(feature = "markdown", all(any(unix, windows), feature = "interactive")))]
+pub(crate) mod expected;
+
 use crate::{
     Capability, ClientError, ItemId, PlanId, PlanStatus, PlanSummary, ScopeId, Session, TimeZone,
     session::Context,
@@ -42,8 +45,23 @@ pub struct PlanReview {
     summary: PlanSummary,
     rows: Vec<PlanRow>,
     proof: String,
-    conflicts: Vec<String>,
-    issues: Vec<String>,
+    conflicts: Vec<crate::PlanConflict>,
+    issues: Vec<crate::PlanIssue>,
+}
+
+/// A remote row is a one-based position in this exact review. It cannot
+/// designate an unrelated work item or an absent row.
+pub(crate) fn valid_locations(plan: &planning::DayPlan) -> bool {
+    let row = |n: usize| n.checked_sub(1).and_then(|i| plan.rows.get(i));
+    plan.issues
+        .iter()
+        .all(|issue| issue.row.is_none_or(|n| row(n).is_some()))
+        && plan.conflicts.iter().all(|notice| match notice.row {
+            Some(n) => row(n).is_some_and(|r| notice.work.is_none_or(|id| r.id == id)),
+            None => notice
+                .work
+                .is_none_or(|id| plan.rows.iter().any(|r| r.id == id)),
+        })
 }
 
 impl PlanReview {
@@ -67,10 +85,10 @@ impl PlanReview {
         &self.rows
     }
     /// Advisory overlap notices, possibly summarized. See issues for blockers.
-    pub fn conflicts(&self) -> &[String] {
+    pub fn conflicts(&self) -> &[crate::PlanConflict] {
         &self.conflicts
     }
-    pub fn issues(&self) -> &[String] {
+    pub fn issues(&self) -> &[crate::PlanIssue] {
         &self.issues
     }
 
@@ -83,7 +101,7 @@ impl PlanReview {
         let Reply::Plan(PlanResponse::Plan(plan)) = reply else {
             return Err(ClientError::InvalidResponse);
         };
-        if plan.id != id.0 || plan.proof.is_empty() {
+        if plan.id != id.0 || plan.id.is_nil() || plan.proof.is_empty() || !valid_locations(&plan) {
             return Err(ClientError::InvalidResponse);
         }
         Ok(Self {
@@ -108,7 +126,7 @@ impl PlanReview {
     fn request(&self, context: Context, target: PlanStatus) -> Result<PlanRequest, ClientError> {
         self.check(context)?;
         if !self.issues.is_empty() {
-            return Err(ClientError::InvalidRequest);
+            return Err(ClientError::Reason(crate::FailureReason::PlanBlocked));
         }
         let id = self.id().0;
         let proof = self.proof.clone();
@@ -140,13 +158,13 @@ fn outcome(id: PlanId, target: PlanStatus, reply: Result<Reply, ExchangeError>) 
     let unknown = |reason| PlanOutcome::OutcomeUnknown { id, target, reason };
     match reply {
         Err(ExchangeError::NotSent(e)) => PlanOutcome::NotSent(ClientError::protocol(e)),
-        Err(ExchangeError::Rejected(e)) => PlanOutcome::Rejected(ClientError::code(e.code)),
+        Err(ExchangeError::Rejected(e)) => PlanOutcome::Rejected(ClientError::failure(&e)),
         Err(ExchangeError::Unknown(e)) => unknown(ClientError::protocol(e)),
         Ok(Reply::Plan(PlanResponse::Plan(plan))) => {
             // A committed decision may lack its next proof if the subsequent
             // advisory read failed. Only a fresh review permits another write.
             let summary = PlanSummary(plan.summary());
-            if summary.id() == id && summary.status() == target {
+            if summary.id() == id && summary.status() == target && valid_locations(&plan) {
                 PlanOutcome::Acknowledged(summary)
             } else {
                 unknown(ClientError::InvalidResponse)
@@ -311,7 +329,7 @@ mod tests {
         assert!(
             matches!(apply(Ok(accepted)),PlanOutcome::Acknowledged(s) if s.id()==id && s.status()==PlanStatus::Applied)
         );
-        let denied = Failure::rejected(FailureCode::PermissionDenied, None, "private");
+        let denied = Failure::rejected(FailureCode::PermissionDenied, None);
         assert!(matches!(
             apply(Err(ExchangeError::Rejected(denied))),
             PlanOutcome::Rejected(ClientError::PermissionDenied)

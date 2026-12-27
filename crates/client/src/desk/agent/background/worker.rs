@@ -356,10 +356,11 @@ impl Desk {
             // leaves the receipt and original end timestamp for inspection.
             if let Err(e) = self.update_runs(vec![update.clone()]) {
                 if attempt < 5
-                    && matches!(
-                        e.downcast_ref::<crate::ClientError>(),
-                        Some(crate::ClientError::Conflict)
-                    )
+                    && e.downcast_ref::<crate::workspace::WorkspaceError>()
+                        .is_some_and(|failure| {
+                            failure.phase == crate::workspace::Phase::Rejected
+                                && failure.reason == Some(crate::FailureReason::StaleVersion)
+                        })
                     && self.write_status() == WriteStatus::Ready
                 {
                     thread::sleep(Duration::from_millis(15 << attempt));

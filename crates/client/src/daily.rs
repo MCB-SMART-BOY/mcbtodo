@@ -344,7 +344,7 @@ impl Session {
         let unknown = |reason| OutcomeUnknown { pending, reason };
         match self.exchange(command) {
             Err(ExchangeError::NotSent(e)) => NotSent(ClientError::protocol(e)),
-            Err(ExchangeError::Rejected(failure)) => Rejected(ClientError::code(failure.code)),
+            Err(ExchangeError::Rejected(failure)) => Rejected(ClientError::failure(&failure)),
             Err(ExchangeError::Unknown(e)) => unknown(ClientError::protocol(e)),
             Ok(Reply::Review(r)) => review
                 .ok_or(ClientError::InvalidResponse)

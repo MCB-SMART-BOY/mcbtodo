@@ -241,12 +241,24 @@ pub enum SetupIssue {
     OwnerBusy,
     #[error("destination already exists")]
     DestinationExists,
+    #[error("unable to read the service unit")]
+    UnitRead,
+    #[error("service unit does not match the selected installation or workspace")]
+    UnitMismatch,
 }
 
 impl SetupIssue {
     pub fn classify(error: &anyhow::Error) -> Option<Self> {
         if let Some(issue) = error.downcast_ref::<Self>() {
             return Some(*issue);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(unit) = error.downcast_ref::<mcbtodo_platform::service::UnitError>() {
+            use mcbtodo_platform::service::UnitError;
+            return Some(match unit {
+                UnitError::Read(_) => Self::UnitRead,
+                UnitError::Mismatch => Self::UnitMismatch,
+            });
         }
         if let Some(local) = error.downcast_ref::<LocalFailure>() {
             return Some(match local {
@@ -504,7 +516,7 @@ mod tests {
     #[test]
     fn setup_classifies_workspace_changes_by_code_and_preserves_other_context() {
         use mcbtodo_protocol::workspace::{Failure, FailureCode};
-        let failure = Failure::rejected(FailureCode::RootChanged, None, "private server detail");
+        let failure = Failure::rejected(FailureCode::RootChanged, None);
         for error in [
             anyhow::Error::new(ProtocolError::WorkspaceFailure(failure)),
             anyhow::Error::new(crate::ClientError::RootChanged),

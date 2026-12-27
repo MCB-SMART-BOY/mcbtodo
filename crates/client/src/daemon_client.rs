@@ -61,23 +61,30 @@ pub use mcbtodo_domain::planning::{
 };
 
 fn planning(paths: &WorkspacePaths, action: PlanRequest) -> Result<PlanResponse> {
-    match send_command(paths, Request::Planning { action })? {
-        Response::Planning(reply) => Ok(reply),
-        _ => bail!("Unexpected planning response. Check the plan before retrying."),
+    use crate::plans::expected::Expected;
+    use mcbtodo_domain::workspace::service::Reply;
+    let expected = Expected::for_request(&action);
+    let write = matches!(expected, Expected::Write(..));
+    if let Response::Planning(reply) = send_command(paths, Request::Planning { action })?
+        && let Ok(plan) = expected.check(Reply::Plan(reply))
+    {
+        return Ok(plan);
+    }
+    Err(invalid_reply(write))
+}
+
+fn invalid_reply(write: bool) -> anyhow::Error {
+    if write {
+        ProtocolError::OutcomeUnknown(crate::ClientError::InvalidResponse.to_string()).into()
+    } else {
+        crate::ClientError::InvalidResponse.into()
     }
 }
 
 pub fn plan(paths: &WorkspacePaths, request: PlanRequest) -> Result<DayPlan> {
-    let expected = match &request {
-        PlanRequest::Show { id }
-        | PlanRequest::Revise { id, .. }
-        | PlanRequest::Apply { id, .. }
-        | PlanRequest::Undo { id, .. } => Some(*id),
-        _ => None,
-    };
     match planning(paths, request)? {
-        PlanResponse::Plan(plan) if expected.is_none_or(|id| plan.id == id) => Ok(*plan),
-        _ => bail!("Unexpected plan. Check the plan before retrying."),
+        PlanResponse::Plan(plan) => Ok(*plan),
+        _ => Err(crate::ClientError::InvalidResponse.into()),
     }
 }
 
@@ -142,8 +149,9 @@ pub fn edit(paths: &WorkspacePaths, edit: Edit) -> Result<EditReceipt> {
         ),
         _ => (None, None, None),
     };
+    let write = !preview_undo && !matches!(edit, Edit::Schedule { preview: true, .. });
     let Response::Edited(receipt) = send_command(paths, Request::Edit { edit })? else {
-        bail!("Unexpected edit response. Inspect before retrying.")
+        return Err(invalid_reply(write));
     };
     let valid = target.is_none_or(|id| id == receipt.id)
         && day == receipt.date
@@ -165,7 +173,9 @@ pub fn edit(paths: &WorkspacePaths, edit: Edit) -> Result<EditReceipt> {
                             && revision.is_none_or(|r| r.eq_ignore_ascii_case(&receipt.revision))))
             }
         };
-    anyhow::ensure!(valid, "Inconsistent edit receipt. Inspect before retrying.");
+    if !valid {
+        return Err(invalid_reply(write));
+    }
     Ok(*receipt)
 }
 
@@ -872,7 +882,7 @@ fn exchange_at(socket: &Path, operation: Request, cancelled: &AtomicBool) -> Res
     {
         return exchange.context("Start mcbtodo serve and try again");
     }
-    match exchange.with_context(|| format!("contacting mcbtodo service at {}", socket.display()))? {
+    match exchange.context("contacting mcbtodo service")? {
         Response::Error { code, message } => Err(RemoteError { code, message }.into()),
         response => Ok(response),
     }

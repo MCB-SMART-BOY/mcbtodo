@@ -120,10 +120,10 @@ fn fields(actions: &[Action], changes: &[String]) -> Option<Vec<(&'static str, S
 
 // Only parallel-work notices are advisory. Keep every actual change,
 // blocking issue and raw argument intact for the local approval.
-fn parallel(lines: &mut Vec<String>, notices: &[String]) -> Result<()> {
+fn parallel(lines: &mut Vec<String>, notices: &[impl std::fmt::Display]) -> Result<()> {
     let mut bytes = 0;
     for (index, notice) in notices.iter().enumerate() {
-        let line = format!("同时段  {}", quoted(notice)?);
+        let line = format!("同时段  {}", quoted(&notice.to_string())?);
         bytes += line.len();
         if index == 4 || bytes > 2048 {
             lines.push(format!(
@@ -239,7 +239,7 @@ pub(super) fn decision(plan: &DayPlan, timezone: &str, undo: bool) -> Result<Str
         ));
     }
     for issue in &plan.issues {
-        lines.push(format!("注意 · {}", quoted(issue)?));
+        lines.push(format!("注意 · {}", quoted(&issue.to_string())?));
     }
     parallel(&mut lines, &plan.conflicts)?;
     lines.push(format!(

@@ -2,6 +2,8 @@
 //! These preserve attribution, events, proofs and cursor envelopes. Session
 //! verifiers are private to the owner, including on local fallback.
 mod access;
+mod failure;
+pub use failure::{FailureCode, FailureReason, OperationEffect, Phase, WorkspaceError};
 mod plans;
 #[cfg(feature = "terminal")]
 pub mod terminal;
@@ -9,7 +11,7 @@ pub mod terminal;
 mod tests;
 
 use crate::{Client, Endpoint, RequestId, ScopeId, Session, outcome};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 use mcbtodo_domain::workspace::service::{Command, Reply};
@@ -25,10 +27,7 @@ pub use mcbtodo_domain::{
     },
 };
 pub use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::{
-    ProtocolError,
-    workspace::{Access, request_as},
-};
+use mcbtodo_protocol::workspace::{Access, request_as};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -237,17 +236,19 @@ impl Workspace {
 
     fn call(&mut self, command: Command) -> Result<Reply> {
         let command = scoped(self.scope, command);
+        let failure = WorkspaceError::invalid(&command, self.scope);
         #[cfg(feature = "terminal")]
-        self.connect_once()?;
+        self.connect_once()
+            .map_err(|e| failure.connect(e).report())?;
         match &mut self.route {
-            Route::Online(session) => Ok(session
+            Route::Online(session) => session
                 .client
                 .request(&command)
-                .map_err(|error| error.into_protocol_error(&command))?),
+                .map_err(|error| failure.exchange(error).report()),
             #[cfg(feature = "terminal")]
             Route::Local(execute, _) => terminal::local(execute, command),
             #[cfg(feature = "terminal")]
-            Route::Closed => bail!("workspace connection closed"),
+            Route::Closed => Err(failure.not_sent(crate::ClientError::Unavailable).report()),
             #[cfg(feature = "terminal")]
             Route::Pending { .. } => unreachable!(),
         }
@@ -504,17 +505,8 @@ impl Workspace {
         };
         let preview = matches!(command, Command::Daily { preview: true, .. });
         let descriptive = matches!(&command, Command::Daily { request, .. } if crate::daily::needs_description(request));
-        let result = self.call(command);
-        let lookup = || match self.scope {
-            Some(scope) => format!("mcbtodo --scope {scope} workspace receipt {key}"),
-            None => format!("mcbtodo workspace receipt {key}"),
-        };
-        let reply = result.with_context(|| {
-            format!(
-                "request {key}. If the outcome is uncertain, check {}",
-                lookup()
-            )
-        })?;
+        let invalid = WorkspaceError::invalid(&command, self.scope);
+        let reply = self.call(command)?;
         let (subject, input) = self.caller();
         match reply {
             Reply::Receipt(receipt)
@@ -535,12 +527,7 @@ impl Workspace {
             {
                 Ok(Submission::Review(review))
             }
-            _ if preview => Err(crate::ClientError::InvalidResponse.into()),
-            _ => Err(ProtocolError::OutcomeUnknown(format!(
-                "unexpected submission result. Check {}",
-                lookup()
-            ))
-            .into()),
+            _ => Err(invalid.report()),
         }
     }
 }
