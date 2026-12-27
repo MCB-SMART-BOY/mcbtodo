@@ -241,7 +241,7 @@ fn install(root: &Path, source: &Path, relative: &str) -> Result<()> {
 }
 
 // Each authority issues its own one-day leaf. CA keys stay on the host.
-fn certificates(tmp: &Path, account: u8, home: &Path) -> Result<PathBuf> {
+pub(crate) fn certificates(tmp: &Path, account: u8, home: &Path) -> Result<PathBuf> {
     let ca = tmp.join(format!("ca-{account}.pem"));
     let key = tmp.join(format!("ca-{account}.key"));
     let mut sans = String::from("subjectAltName=IP:127.0.0.1");

@@ -270,6 +270,15 @@ pub(super) fn report_workspace(error: &mcbtodo_client::workspace::WorkspaceError
 
 fn report(error: &mcbtodo_client::workspace::WorkspaceError) -> Failure {
     use mcbtodo_client::workspace::{FailureReason, OperationEffect, Phase};
+    let reason = match error.reason {
+        Some(FailureReason::PlanBlocked) => "plan_blocked",
+        Some(FailureReason::PlanDecided) => "plan_decided",
+        Some(FailureReason::PlanRequired) => "plan_required",
+        Some(FailureReason::PlanTimezoneMismatch) => "plan_timezone_mismatch",
+        Some(FailureReason::StaleVersion) => "stale_version",
+        Some(FailureReason::StalePlanProof) => "stale_plan_proof",
+        None => error.cause.as_str(),
+    };
     let message = format!("{}: {}", error.phase, error.cause);
     if let Some(effect) = error.recovery() {
         let scope = error
@@ -288,7 +297,7 @@ fn report(error: &mcbtodo_client::workspace::WorkspaceError) -> Failure {
             exit: 7,
             code: Some(ErrorCode::OutcomeUnknown),
             message: format!(
-                "{message}. Check {check} with the original identity before any new write."
+                "outcome_unknown: {message}. Check {check} with the original identity before any new write."
             ),
         };
     }
@@ -299,7 +308,7 @@ fn report(error: &mcbtodo_client::workspace::WorkspaceError) -> Failure {
         (Phase::Rejected, Some(FailureReason::StaleVersion)) => {
             Failure::remote(ErrorCode::StaleRevision, message)
         }
-        _ => Failure::local(1, message),
+        _ => Failure::local(1, format!("{reason}: {message}")),
     }
 }
 

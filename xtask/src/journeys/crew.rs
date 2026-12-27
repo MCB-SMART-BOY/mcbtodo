@@ -1,6 +1,7 @@
 //! Native CLI only. The offline fixture issues credentials into separate
 //! recipient homes. Once booted, peers coordinate through ordinary work,
 //! grant and roster changes on A (shipping) and B (evidence).
+pub(super) mod proof;
 mod transfer;
 
 use super::{
@@ -383,7 +384,7 @@ fn planner(a: &Workspace) -> Result<()> {
             text(&draft["proof"])?,
             "--json",
         ],
-        "permission denied",
+        "permission_denied",
     )
 }
 
@@ -407,7 +408,7 @@ fn reviewer(a: &Workspace) -> Result<()> {
     denied(
         a,
         &["done", text(&rows[0]["id"])?, "--json"],
-        "permission denied",
+        "permission_denied",
     )
 }
 
@@ -523,17 +524,17 @@ fn builder(a: &Workspace, b: &Workspace, m: &Value) -> Result<()> {
     complete(a, "Verify")?;
     rights(a, json!(["read", "notes"]))?;
     let pack = ready(a, "Pack")?;
-    denied(a, &["done", &pack, "--json"], "permission denied")?;
+    denied(a, &["done", &pack, "--json"], "permission_denied")?;
     let before = cli(a, &["workspace", "head"])?;
     complete(b, "Report")?;
     // Pack can now legitimately advance A. No other mutation should.
     let after = cli(a, &["workspace", "head"])?;
     ensure!(before["root"] == after["root"] && before["epoch"] == after["epoch"]);
     let review = ready(a, "Review")?;
-    denied(a, &["done", &review, "--json"], "permission denied")?;
+    denied(a, &["done", &review, "--json"], "permission_denied")?;
     complete(b, "Confirm")?;
     rights(b, json!([]))?;
-    denied(b, &["next", "--ids"], "permission denied")?;
+    denied(b, &["next", "--ids"], "permission_denied")?;
     rights(a, json!(["read", "notes", "write"]))?;
     let result = complete(a, "Archive")?;
     ensure!(result["actor"]["grant"] != parent["id"]);
@@ -660,7 +661,7 @@ fn member(node: usize, local: &Workspace, m: &Value) -> Result<()> {
             );
             ready(&a, "Signoff")?;
             rights(&class, json!([]))?;
-            denied(&class, &["next", "--ids"], "permission denied")?;
+            denied(&class, &["next", "--ids"], "permission_denied")?;
             complete(&a, "Signoff")?;
             println!("UID 2000 signed off over loopback; wrong CA refused; seminar read revoked");
         }

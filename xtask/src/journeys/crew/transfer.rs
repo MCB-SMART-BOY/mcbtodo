@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn deputy(local: &Workspace, a: &Workspace, m: &Value) -> Result<()> {
     let admin = target(local, MANAGEMENT);
     let course = target(local, SEMINAR);
-    denied(a, &["audit"], "permission denied")?;
+    denied(a, &["audit"], "permission_denied")?;
     let user = cli(&admin, &["whoami"])?;
     ensure!(user["session"] == m["management"] && user["user"]["owner"] == true);
     let team = text(&m["leads"])?;
@@ -50,7 +50,7 @@ pub(super) fn deputy(local: &Workspace, a: &Workspace, m: &Value) -> Result<()> 
         vec!["team", "remove", managers, old],
         vec!["team", "replace", managers, old, text(&m["users"][2])?],
     ] {
-        denied(&admin, &args, "invalid workspace request")?;
+        denied(&admin, &args, "invalid_request")?;
         ensure!(
             cli(&admin, &["workspace", "head"])? == before,
             "failed management change committed"
@@ -60,8 +60,8 @@ pub(super) fn deputy(local: &Workspace, a: &Workspace, m: &Value) -> Result<()> 
     ensure!(
         transfer["cursor"]["seq"].as_u64() == Some(before["seq"].as_u64().context("head")? + 1)
     );
-    denied(&admin, &["whoami"], "authentication failed")?;
-    denied(a, &["audit"], "permission denied")?;
+    denied(&admin, &["whoami"], "authentication")?;
+    denied(a, &["audit"], "permission_denied")?;
     let request = a.cli(&["done", &finish, "--prepare"])?;
     let result = apply(a, &request)?;
     ensure!(result["actor"]["grant"] == m["ship_write"] && result["completed"] == json!([finish]));
@@ -73,7 +73,7 @@ pub(super) fn deputy(local: &Workspace, a: &Workspace, m: &Value) -> Result<()> 
     // our work. It does not authorize another submission.
     rights(a, json!(["read", "draft"]))?;
     rights(&course, json!([]))?;
-    denied(&course, &["next", "--ids"], "permission denied")?;
+    denied(&course, &["next", "--ids"], "permission_denied")?;
     let id = serde_json::from_str::<Value>(&request)?["request_id"].take();
     let head = cli(a, &["workspace", "head"])?;
     ensure!(cli(a, &["workspace", "receipt", text(&id)?])? == result);
@@ -81,7 +81,7 @@ pub(super) fn deputy(local: &Workspace, a: &Workspace, m: &Value) -> Result<()> 
         .err()
         .context("former writer could replay")?;
     ensure!(
-        rejected.to_string().contains("permission denied"),
+        rejected.to_string().contains("permission_denied"),
         "unexpected replay error: {rejected}"
     );
     ensure!(cli(a, &["workspace", "head"])? == head);
@@ -102,11 +102,11 @@ fn followup() -> Value {
 
 pub(super) fn take_duty(local: &Workspace, a: &Workspace, m: &Value) -> Result<()> {
     let class = target(local, SEMINAR);
-    denied(&class, &["next", "--ids"], "permission denied")?;
+    denied(&class, &["next", "--ids"], "permission_denied")?;
     reviewer(a)?;
     rights(a, json!(["read", "decide", "write"]))?;
     rights(&class, json!(["read", "write"]))?;
-    denied(a, &["audit"], "permission denied")?;
+    denied(a, &["audit"], "permission_denied")?;
     let pending = wait("outgoing deputy's follow-up", || {
         let plans = a.cli(&["plan", "list", "--ids"])?;
         for id in plans.split_whitespace() {
@@ -163,7 +163,7 @@ pub(super) fn retire_founder(ws: &Workspace, service: &mut Daemon, m: &Value) ->
         ready(&ordinary, task)?;
         restart(ws, &ordinary, service)?;
         denied(ws, &["whoami"], "no local manager binding")?;
-        denied(&ordinary, &["audit"], "permission denied")?;
+        denied(&ordinary, &["audit"], "permission_denied")?;
         complete(&ordinary, task)?;
     }
     println!(
@@ -188,7 +188,7 @@ pub(super) fn successor(local: &Workspace, a: &Workspace, b: &Workspace, m: &Val
             && identity["user"]["owner"] == true
             && identity["cursor"]["root"] == m["a"]
     );
-    denied(a, &["audit"], "permission denied")?;
+    denied(a, &["audit"], "permission_denied")?;
     let snapshot = cli(&admin, &["workspace", "show"])?;
     let protected: Vec<_> = list(&snapshot["items"])?
         .iter()
@@ -201,13 +201,13 @@ pub(super) fn successor(local: &Workspace, a: &Workspace, b: &Workspace, m: &Val
     })?;
     let current = cli(&admin, &["whoami"])?;
     ensure!(current["session"] == identity["session"] && current["user"] == identity["user"]);
-    denied(a, &["audit"], "permission denied")?;
+    denied(a, &["audit"], "permission_denied")?;
     check_root(&admin, m)?;
     let before = cli(&admin, &["workspace", "head"])?;
     denied(
         &admin,
         &["session", "close", text(&m["successor"])?],
-        "invalid workspace request",
+        "invalid_request",
     )?;
     ensure!(cli(&admin, &["workspace", "head"])? == before);
     // A second replace is a new conditional membership edit. Reissuing
@@ -221,7 +221,7 @@ pub(super) fn successor(local: &Workspace, a: &Workspace, b: &Workspace, m: &Val
             text(&m["users"][9])?,
             text(&m["users"][7])?,
         ],
-        "invalid workspace request",
+        "invalid_request",
     )?;
     ensure!(cli(&admin, &["workspace", "head"])? == before);
     let moved = cli(

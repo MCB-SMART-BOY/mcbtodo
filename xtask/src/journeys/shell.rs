@@ -203,7 +203,7 @@ impl Team {
         denied(
             &lead,
             &["grant", target, "--via", parent, "--rights", "read,decide"],
-            "parent grant",
+            "permission_denied",
         )?;
         let delegated = cli(
             &lead,
@@ -312,7 +312,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
         json!({"target":outside.trim()}),
         "invalid_request",
     )?;
-    denied(&t.peer, &["audit"], "management credential")?;
+    denied(&t.peer, &["audit"], "permission_denied")?;
     denied(&t.peer, &["--scope", root, "next", "--ids"], "scope")?;
     turn(&mut console, &format!("/scope {root}"), false)?;
     turn(&mut console, "/agent reader", true)?;
@@ -353,7 +353,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
             && plan["status"] == "draft"
     );
     let apply = ["plan", "apply", id, "--proof", text(&plan["proof"])?];
-    denied(&t.peer, &apply, "permission denied")?;
+    denied(&t.peer, &apply, "permission_denied")?;
     let mut planner = Session::planner(&t.peer)?;
     ensure!(planner.call("daily_whoami", json!({}))? == cli(&t.peer, &["whoami"])?);
     planner.rejected(
@@ -666,7 +666,7 @@ fn project_plan(ws: &Workspace) -> Result<()> {
         ],
         Some("# 新说明"),
     )?;
-    denied(ws, &args, "资料")?;
+    denied(ws, &args, "invalid_request")?;
     let changed = agent.call("daily_plan_show", json!({"id":draft_id}))?;
     ensure!(changed["proof"] != scripted["proof"] && !list(&changed["issues"])?.is_empty());
     denied(
@@ -680,7 +680,7 @@ fn project_plan(ws: &Workspace) -> Result<()> {
             "--proof",
             text(&changed["proof"])?,
         ],
-        "资料",
+        "plan_blocked",
     )?;
     fs::remove_file(file)?;
     agent.finish()
@@ -718,7 +718,7 @@ fn change_device(
     denied(
         &target.authenticated(old.clone()),
         &["whoami"],
-        "invalid session",
+        "authentication",
     )?;
     let mut stale: Value = serde_json::from_slice(&fs::read(old)?)?;
     stale["epoch"] = head["epoch"].clone();
@@ -727,14 +727,14 @@ fn change_device(
     denied(
         &target.authenticated(copy.path().to_owned()),
         &["whoami"],
-        "closed session",
+        "authentication",
     )?;
 
     let scope = &team.scope;
     denied(
         &target,
         &["--scope", scope, "plan", "undo", plan, "--proof", old_proof],
-        "stale_version",
+        "stale_plan_proof",
     )?;
     ensure!(cli(&target, &["workspace", "head"])? == head);
     let preview = target.json(&["--scope", scope, "plan", "show", plan])?;
@@ -746,7 +746,7 @@ fn change_device(
     let peer = target.authenticated(home.path().join("new"));
     let identity = cli(&peer, &["whoami"])?;
     ensure!(identity["user"]["id"] == user && list(&identity["rights"])?.is_empty());
-    denied(&peer, &["show", &team.item], "permission denied")?;
+    denied(&peer, &["show", &team.item], "permission_denied")?;
     let read = cli(
         &target,
         &["--scope", scope, "grant", user, "--rights", "read"],
@@ -822,7 +822,7 @@ fn daily_questions(
     );
     turn(&mut console, "/focus edition-1", true)?;
     let denied = turn(&mut console, "/done", false)?;
-    ensure!(text(&denied["error"])?.contains("permission denied"));
+    ensure!(denied["code"] == "permission_denied" && denied["write_status"] == "ready");
     let write = cli(
         owner,
         &[

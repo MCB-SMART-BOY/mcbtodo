@@ -290,7 +290,7 @@ fn interact(mut desk: Desk, events: bool) -> Result<()> {
                     output.finish(message);
                 } else {
                     emit(
-                        json!({"ok":pending.is_none().then_some(true),"write_status":status,"pending_request":pending,"message":message,"agent":desk.agent_name(),"scope":desk.scope,"user":desk.user_id(),"cursor":desk.view.cursor,"plan":desk.plan.as_ref().map(|p|p.id)}),
+                        json!({"ok":pending.is_none().then_some(true),"write_status":status,"pending_request":pending,"code":desk.pending_reason().map(|e|e.as_str()),"cleanup_failed":desk.write_cleanup_failed(),"message":message,"agent":desk.agent_name(),"scope":desk.scope,"user":desk.user_id(),"cursor":desk.view.cursor,"plan":desk.plan.as_ref().map(|p|p.id)}),
                     )?
                 }
             }
@@ -307,9 +307,18 @@ fn interact(mut desk: Desk, events: bool) -> Result<()> {
                 }
             }
             Err(e) if tty => output.error(&format!("{e:#}")),
-            Err(e) => emit(
-                json!({"ok":false,"write_status":status,"pending_request":pending,"error":format!("{e:#}")}),
-            )?,
+            Err(e) => {
+                let workspace = e.downcast_ref::<mcbtodo_client::workspace::WorkspaceError>();
+                let cause = workspace
+                    .map(|error| error.cause)
+                    .or_else(|| e.downcast_ref::<mcbtodo_client::ClientError>().copied());
+                let message = cause.map_or_else(|| format!("{e:#}"), |error| error.to_string());
+                emit(
+                    json!({"ok":false,"write_status":status,"pending_request":pending,
+                    "phase":workspace.map(|error|error.phase.as_str()),"code":cause.map(|error|error.as_str()),
+                    "reason":cause.and_then(|error|error.reason()),"error":message}),
+                )?;
+            }
         }
     }
     Ok(())

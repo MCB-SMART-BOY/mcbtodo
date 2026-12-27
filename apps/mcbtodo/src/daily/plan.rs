@@ -337,14 +337,18 @@ pub(super) fn run(
                 Some(ErrorCode::StaleRevision | ErrorCode::StalePlanProof)
             )
         {
-            return stale(id, invocation);
+            err.message.push_str(&format!(
+                ". Review the differences with {invocation} plan show {id}."
+            ));
         }
         if err.code == Some(ErrorCode::OutcomeUnknown) {
             let command = reviewed.map_or_else(
                 || format!("{invocation} plan list"),
                 |id| format!("{invocation} plan show {id}"),
             );
-            err.message = format!("write outcome unknown. Check {command} before any new write.");
+            err.message = format!(
+                "outcome_unknown: write outcome unknown. Check {command} before any new write."
+            );
         }
         err
     })?

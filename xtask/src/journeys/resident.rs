@@ -113,7 +113,7 @@ pub(crate) fn resident(bin: &Path) -> Result<()> {
         "Resident journey passed (two days, shared notes, batch, restart, journal, retry, undo, {} commits)",
         committed["cursor"]["seq"]
     );
-    Ok(())
+    crew::proof::parity(bin)
 }
 
 /// Return the prerequisite and its blocked successor.
