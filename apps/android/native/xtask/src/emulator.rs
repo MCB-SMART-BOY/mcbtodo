@@ -47,15 +47,27 @@ fn cancel_export(out: &Path) -> Result<()> {
     let query = ["shell", "pidof", PREVIEW];
     let pid_before = pid(&adb(&query)?)?;
     adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()])?;
+    let session = std::process::id();
     for (stage, picker) in [("picker", true), ("cancel", false)] {
         let mut ready = false;
         for attempt in 0..6 {
             thread::sleep(Duration::from_secs(1));
-            let remote = "/data/local/tmp/mcb-preview-picker.xml";
-            adb(&["shell", "uiautomator", "dump", remote])?;
-            let xml = String::from_utf8(adb(&["exec-out", "cat", remote])?)?;
-            let tree = Document::parse(&xml)?;
-            inspect(&tree)?;
+            // A failed dump can still exit successfully. Never reuse a previous
+            // picker snapshot to decide whether sending Back is appropriate.
+            let remote = format!("/data/local/tmp/mcb-preview-{session}-{stage}-{attempt}.xml");
+            let snapshot = || -> Result<String> {
+                adb(&["shell", "uiautomator", "dump", &remote])?;
+                Ok(String::from_utf8(adb(&["exec-out", "cat", &remote])?)?)
+            };
+            let Ok(xml) = snapshot() else {
+                continue;
+            };
+            let Ok(tree) = Document::parse(&xml) else {
+                continue;
+            };
+            if matches!(inspect(&tree)?, Screen::Wait(..)) {
+                continue;
+            }
             let in_picker = system_picker(&tree);
             ready = if picker { in_picker } else { cancelled(&tree) };
             // On some system images the first Back only closes the IME.
@@ -97,6 +109,9 @@ fn cancelled(tree: &Document<'_>) -> bool {
                     .attribute("resource-id")
                     .is_some_and(|s| s.rsplit('/').next() == Some(id))
                 && node.attribute("text") == Some(expected)
+                && (id != "handoff_export"
+                    || (node.attribute("enabled") == Some("true")
+                        && node.attribute("clickable") == Some("true")))
         })
     };
     has("handoff_status", "已取消迁出，原数据仍保留在本机。")
@@ -335,11 +350,15 @@ mod tests {
         }
         let xml = hierarchy(&format!(
             r#"<node package="{PREVIEW}" resource-id="{PREVIEW}:id/handoff_status" text="已取消迁出，原数据仍保留在本机。"/>
-            <node package="{PREVIEW}" resource-id="{PREVIEW}:id/handoff_export" text="重新选择位置并迁出"/>"#
+            <node package="{PREVIEW}" resource-id="{PREVIEW}:id/handoff_export" text="重新选择位置并迁出" enabled="true" clickable="true"/>"#
         ));
         let tree = Document::parse(&xml).unwrap();
         assert!(cancelled(&tree));
         assert!(!system_picker(&tree));
+        for attr in ["enabled", "clickable"] {
+            let disabled = xml.replace(&format!(r#"{attr}="true""#), &format!(r#"{attr}="false""#));
+            assert!(!cancelled(&Document::parse(&disabled).unwrap()));
+        }
         for missing in [
             PREVIEW,
             "已取消",
