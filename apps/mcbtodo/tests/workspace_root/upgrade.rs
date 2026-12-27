@@ -125,7 +125,14 @@ fn released_upgrade_preserves_source_and_never_opens_it_for_sqlite_writes() -> R
     let before = physical()?;
     let err = invoke(home, &["head"], b"", Stdio::piped())?;
     assert!(!err.status.success());
-    assert!(String::from_utf8_lossy(&err.stderr).contains("mcbtodo upgrade SOURCE NEW_ROOT"));
+    let diagnostic = String::from_utf8_lossy(&err.stderr);
+    assert!(
+        diagnostic.starts_with("mcbtodo: upgrade_required:"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("mcbtodo upgrade SOURCE NEW_ROOT"));
+    assert!(!diagnostic.contains(home.to_str().unwrap()));
+    assert!(err.stdout.is_empty());
     let args = ["upgrade", "data", "new"];
     let restricted = mcb(home)
         .env("MCB_SESSION", "restricted")
