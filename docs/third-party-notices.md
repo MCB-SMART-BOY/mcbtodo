@@ -56,14 +56,15 @@ license text at `usr/share/licenses/mcbtodo/LICENSE`.
 `mcbtodo-meros-adapter` uses the `meros` facade with `runtime`. The application
 exposes the adapter through `meros-graph`, enabled by default for the CLI and Daemon.
 
-The following packages are resolved from crates.io by Cargo.lock. All declare
+The development workspace resolves these packages from sibling Git checkouts.
+The versions below match the root Cargo.lock. All three declare
 `MIT OR Apache-2.0`. mcbtodo uses the **Apache-2.0** option.
 
 | Package | Version |
 | --- | --- |
-| `meros` | 0.4.6 |
-| `libmeros` | 0.1.3 |
-| `meros-dag` | 0.1.2 |
+| `meros` | 0.5.0 |
+| `libmeros` | 0.2.0 |
+| `meros-dag` | 0.2.0 |
 
 The facade depends on [libmeros](https://github.com/MCB-SMART-BOY/libmeros)
 for its storage, types and transaction implementation. The standalone SDK
