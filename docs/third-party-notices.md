@@ -133,17 +133,85 @@ SOFTWARE.
 
 ## Android native bridge
 
-The Android application uses the Apache-2.0 option for
-[tar 0.4.47](https://crates.io/crates/tar/0.4.47),
-[filetime 0.2.30](https://crates.io/crates/filetime/0.2.30),
-[hex 0.4.3](https://crates.io/crates/hex/0.4.3),
-[sha2 0.11.3](https://crates.io/crates/sha2/0.11.3),
-[jni 0.22.5](https://crates.io/crates/jni/0.22.5),
-[jni-macros 0.22.5](https://crates.io/crates/jni-macros/0.22.5),
-[jni-sys 0.4.1](https://crates.io/crates/jni-sys/0.4.1),
-[jni-sys-macros 0.4.1](https://crates.io/crates/jni-sys-macros/0.4.1)
-and [simd_cesu8 1.2.1](https://crates.io/crates/simd_cesu8/1.2.1).
-The APK includes the Apache-2.0 license and this notice in its assets.
+The Android preview export tool ships the project license and this notice
+in its APK assets. The following dependencies of the Android bridge and
+export tool use the Apache-2.0 option in this distribution.
+
+| Package | Version |
+| --- | --- |
+| [`tar`](https://crates.io/crates/tar/0.4.47) | 0.4.47 |
+| [`filetime`](https://crates.io/crates/filetime/0.2.30) | 0.2.30 |
+| [`hex`](https://crates.io/crates/hex/0.4.3) | 0.4.3 |
+| [`sha2`](https://crates.io/crates/sha2/0.11.3) | 0.11.3 |
+| [`jni`](https://crates.io/crates/jni/0.21.1) | 0.21.1 |
+| [`jni-sys`](https://crates.io/crates/jni-sys/0.3.1) | 0.3.1 |
+| [`jni-sys`](https://crates.io/crates/jni-sys/0.4.1) | 0.4.1 |
+| [`jni-sys-macros`](https://crates.io/crates/jni-sys-macros/0.4.1) | 0.4.1 |
+| [`cesu8`](https://crates.io/crates/cesu8/1.1.0) | 1.1.0 |
+| [`ndk-sys`](https://crates.io/crates/ndk-sys/0.6.0+11769913) | 0.6.0+11769913 |
+| [`roxmltree`](https://crates.io/crates/roxmltree/0.21.3) | 0.21.3 |
+| [`thiserror`](https://crates.io/crates/thiserror/1.0.69) | 1.0.69 |
+| [`thiserror-impl`](https://crates.io/crates/thiserror-impl/1.0.69) | 1.0.69 |
+| [`thiserror`](https://crates.io/crates/thiserror/2.0.21) | 2.0.21 |
+| [`thiserror-impl`](https://crates.io/crates/thiserror-impl/2.0.21) | 2.0.21 |
+
+The Rust callback generator uses [sha1 0.11.0](https://crates.io/crates/sha1/0.11.0)
+and [adler2 2.0.1](https://crates.io/crates/adler2/2.0.1) under Apache-2.0
+at build time. The packaging tool uses [zip 9.10.0](https://crates.io/crates/zip/9.10.0).
+See [Local model discovery](#local-model-discovery) for the MIT notice for
+bytes 1.12.2.
+
+[combine 4.6.10](https://crates.io/crates/combine/4.6.10) uses the following MIT license.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015 Markus Westerlind
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+The MIT license for the build-time zip dependency follows.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2014 Mathijs van de Nes
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Workspace transport security
 
