@@ -8,14 +8,14 @@ use super::{APPROVAL_LIMIT, Bridge, Desk};
 use anyhow::{Context, Result, bail, ensure};
 use mcbtodo_domain::{
     Id,
-    planning::{PlanRequest, PlanResponse},
+    planning::{PlanRequest, PlanResponse, PlanStatus},
     workspace::{
         Action, Cursor,
         access::Right,
         service::{Command, Query, Reply},
     },
 };
-use mcbtodo_protocol::workspace::{self, ExchangeError, Failure, FailureCode};
+use mcbtodo_protocol::workspace::{self, ExchangeError, Failure, FailureCode, FailureReason};
 use std::time::{Duration, Instant};
 
 pub(super) struct Channel {
@@ -135,7 +135,7 @@ fn agent_reply(mut reply: Reply) -> Reply {
     reply
 }
 
-fn exchange(session: &crate::Session, command: Command) -> Result<Reply, Failure> {
+fn exchange(session: &crate::Session, command: Command) -> Result<Reply, ExchangeError> {
     // A CLI bridge has no Workspace wrapper. Carry the scope read across
     // that boundary just like an ordinary SDK or MCP proposal.
     let command = match command {
@@ -155,25 +155,49 @@ fn exchange(session: &crate::Session, command: Command) -> Result<Reply, Failure
         }
         other => other,
     };
-    let id = workspace::request_id(&command);
     let expected = match &command {
         Command::Plan { request, .. } => {
             Some(crate::plans::expected::Expected::for_request(request))
         }
         _ => None,
     };
-    let reply = session.exchange(command).map_err(|e| match e {
+    let reply = session.exchange(command)?;
+    match expected {
+        Some(plan) => plan.check(reply).map(Reply::Plan).map_err(|_| {
+            ExchangeError::Unknown(mcbtodo_protocol::ProtocolError::Workspace(
+                "invalid plan response".into(),
+            ))
+        }),
+        None => Ok(agent_reply(reply)),
+    }
+}
+
+// Once an authorized write loses its reply the bridge may still service
+// reads, but may not admit any more writes in this turn.
+fn relay(error: ExchangeError, id: Option<Id>, writes: Option<&mut bool>) -> Failure {
+    if let Some(enabled) = writes
+        && matches!(error, ExchangeError::Unknown(_))
+    {
+        *enabled = false;
+    }
+    match error {
         ExchangeError::Rejected(f) => f,
         ExchangeError::NotSent(_) => Failure::rejected(FailureCode::Unavailable, id),
         ExchangeError::Unknown(mcbtodo_protocol::ProtocolError::WorkspaceFailure(f)) => f,
         ExchangeError::Unknown(_) => Failure::unknown(FailureCode::Unavailable, id),
-    })?;
-    match expected {
-        Some(plan) => plan
-            .check(reply)
-            .map(Reply::Plan)
-            .map_err(|_| Failure::unknown(FailureCode::Unavailable, id)),
-        None => Ok(agent_reply(reply)),
+    }
+}
+
+// The outer error path runs only before forwarding a mutation. A failed
+// preview may reject the command, but has not committed that command.
+fn preflight(error: &anyhow::Error, id: Option<Id>) -> Failure {
+    if let Some(reason) = error.downcast_ref::<FailureReason>() {
+        return Failure::rejected(reason.code(), id).with_reason(*reason);
+    }
+    match error.downcast_ref::<ExchangeError>() {
+        Some(ExchangeError::Rejected(f)) => Failure::from_owner(id, Some(f.code), f.reason),
+        Some(_) => Failure::rejected(FailureCode::Unavailable, id),
+        None => Failure::rejected(FailureCode::PermissionDenied, id),
     }
 }
 
@@ -199,15 +223,19 @@ fn plan_review(session: &crate::Session, timezone: &str, request: &PlanRequest) 
     else {
         bail!("未取得计划预览");
     };
+    let undo = matches!(request, PlanRequest::Undo { .. });
+    let expected = if undo {
+        PlanStatus::Applied
+    } else {
+        PlanStatus::Draft
+    };
+    ensure!(plan.status == expected, FailureReason::PlanDecided);
     ensure!(
-        plan.id == *id
-            && !proof.is_empty()
-            && plan.proof == *proof
-            && plan.issues.is_empty()
-            && crate::plans::valid_locations(&plan),
-        "计划已变化，请重新预览"
+        !proof.is_empty() && plan.proof == *proof,
+        FailureReason::StalePlanProof
     );
-    summary::decision(&plan, timezone, matches!(request, PlanRequest::Undo { .. }))
+    ensure!(plan.issues.is_empty(), FailureReason::PlanBlocked);
+    summary::decision(&plan, timezone, undo)
 }
 
 impl Bridge<'_> {
@@ -246,7 +274,7 @@ impl Bridge<'_> {
             );
             ensure!(
                 &info.cursor == self.expected_cursor(),
-                "工作区已变化，请重新核对"
+                FailureReason::StaleVersion
             );
             let needed = match mode {
                 Mode::Draft => Right::Draft,
@@ -276,7 +304,10 @@ impl Bridge<'_> {
                 confirm,
                 ..
             } => {
-                ensure!(&request.base == self.expected_cursor(), "工作区版本已变");
+                ensure!(
+                    &request.base == self.expected_cursor(),
+                    FailureReason::StaleVersion
+                );
                 let preview = exchange(
                     session,
                     Command::Daily {
@@ -337,6 +368,7 @@ impl Bridge<'_> {
     fn dispatch_cli(&mut self, cmd: Command) -> Result<Result<Reply, Failure>> {
         let cmd = scoped(cmd, self.desk.scope)?;
         let mode = classify(&cmd, self.desk.zone.name(), self.desk.scope)?;
+        let key = workspace::request_id(&cmd);
         let session = self.cli_session(&mode)?;
         let id = format!("cli-{}", Id::new_v4());
         if mode == Mode::Read {
@@ -357,7 +389,7 @@ impl Bridge<'_> {
                 Command::Daily { request, .. } => Some(request.actions.clone()),
                 _ => None,
             };
-            let result = exchange(&session, cmd);
+            let result = exchange(&session, cmd).map_err(|e| relay(e, key, None));
             if let (Some((through, limit)), Ok(Reply::View(view))) = (calendar, &result)
                 && let Some(summary) = summary::calendar(view, through.unwrap_or(view.date), limit)
             {
@@ -381,7 +413,8 @@ impl Bridge<'_> {
             return Ok(Ok(reply));
         }
         let session = self.cli_session(&mode)?;
-        let result = exchange(&session, cmd);
+        let result = exchange(&session, cmd)
+            .map_err(|e| relay(e, key, Some(&mut self.cli.as_mut().unwrap().writes)));
         let mut status = "failed";
         let mut detail = "未收到可核对的写入回执，请先读回检查。".to_owned();
         let mut name = "mcbtodo · 变更确认";
@@ -450,7 +483,7 @@ impl Bridge<'_> {
         let response = match self.dispatch_cli(cmd) {
             Ok(response) => response,
             Err(e) => {
-                let failure = Failure::rejected(FailureCode::PermissionDenied, id);
+                let failure = preflight(&e, id);
                 let _ = workspace::write_result(&mut socket, Err(failure));
                 return Err(e);
             }
@@ -465,6 +498,39 @@ impl Bridge<'_> {
 mod tests {
     use super::*;
     use mcbtodo_domain::workspace::Request;
+
+    #[test]
+    fn preview_rejections_retain_the_reason_and_uncertain_writes_stop_the_turn() {
+        let id = Some(Id::new_v4());
+        for reason in [
+            FailureReason::StaleVersion,
+            FailureReason::PlanBlocked,
+            FailureReason::StalePlanProof,
+        ] {
+            let error = anyhow::Error::new(reason).context("private");
+            let rejected = preflight(&error, id);
+            assert_eq!(
+                (rejected.code, rejected.reason, rejected.request_id),
+                (reason.code(), Some(reason), id)
+            );
+        }
+        let mut enabled = true;
+        let conflict = ExchangeError::Rejected(Failure::rejected(FailureCode::Conflict, id));
+        assert_eq!(
+            relay(conflict, id, Some(&mut enabled)).code,
+            FailureCode::Conflict
+        );
+        assert!(enabled);
+        let lost =
+            ExchangeError::Unknown(mcbtodo_protocol::ProtocolError::Workspace("private".into()));
+        let unknown = relay(lost, id, Some(&mut enabled));
+        assert!(!enabled);
+        assert_eq!(unknown.request_id, id);
+        assert_eq!(
+            serde_json::to_value(unknown).unwrap()["decision"],
+            "unknown"
+        );
+    }
 
     #[test]
     fn cli_reads_and_focus_prompts_never_expose_execution_history() -> Result<()> {
