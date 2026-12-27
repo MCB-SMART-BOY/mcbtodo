@@ -368,7 +368,10 @@ mod tests {
             Failure::unknown(FailureCode::Unavailable, request_id),
         ] {
             let value = serde_json::to_value(&failure).unwrap();
-            assert_eq!(value["request_id"], request_id.unwrap().to_string());
+            assert_eq!(
+                value["request_id"],
+                serde_json::to_value(request_id).unwrap()
+            );
             assert_eq!(value["code"], serde_json::to_value(failure.code).unwrap());
             assert!(value.get("detail").is_none());
             assert!(value.get("decision").is_some());
