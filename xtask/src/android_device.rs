@@ -1207,11 +1207,12 @@ impl Phone<'_> {
             Ok(())
         })?;
         self.tap(self.button(Button::Add)?)?;
-        let row = retry(30, || keyboard_row(&self.raw_frame()?))?;
+        let keys = retry(30, || keyboard_keys(&self.raw_frame()?))?;
         self.screenshot(GPUI, "ime-ready")?;
-        self.tap((445, row))?; // 预编辑+
+        self.tap(keys[2])?; // 预编辑+
         self.check_chinese("ime-composing", TextStage::Composing)?;
-        self.tap((620, keyboard_row(&self.raw_frame()?)?))?; // 确认+
+        let keys = retry(20, || keyboard_keys(&self.raw_frame()?))?;
+        self.tap(keys[3])?; // 确认+
         self.check_chinese("ime-committed", TextStage::Committed)?;
         self.tap(retry(20, || self.button(Button::Create))?)?;
         self.check_chinese("ime-created", TextStage::Detail)
@@ -1864,9 +1865,83 @@ fn yellow_glyph(
     Ok(((left + right) / 2, (top + bottom) / 2))
 }
 
-fn keyboard_row(raw: &[u8]) -> Result<usize> {
-    let (_, caption) = yellow_glyph(portrait_pixels(raw)?, 550..655, 980..1280)?;
-    Ok(caption + 62)
+// Android draws the keyboard below the GPUI surface. Infer all four button
+// centers from flat strips above and below the labels, independent of the
+// system Button tint. Each strip must span four separate, equally spaced keys.
+fn key_strip(row: &[u8]) -> Option<([u8; 4], [usize; 4])> {
+    let mut centers = [0; 4];
+    let mut tint = [0; 4];
+    let (mut start, mut count) = (0, 0);
+    for run in row.as_chunks::<4>().0.chunk_by(|a, b| a == b) {
+        if (130..=176).contains(&run.len()) {
+            let center = start + run.len() / 2;
+            if count >= 4
+                || (count != 0 && tint != run[0])
+                || center.abs_diff((2 * count + 1) * WIDTH / 8) > 22
+            {
+                return None;
+            }
+            centers[count] = center;
+            tint = run[0];
+            count += 1;
+        }
+        start += run.len();
+    }
+    (count == 4).then_some((tint, centers))
+}
+
+fn keyboard_keys(raw: &[u8]) -> Result<[Point; 4]> {
+    let rgba = portrait_pixels(raw)?;
+    let (_, caption) = yellow_glyph(rgba, 530..665, 900..1240)?;
+    // At 290 dpi the three-button system bar occupies the bottom 48 dp.
+    // A clipped row or an emoji caption alone must not authorize a tap.
+    let dp = |n: usize| (n * 290 + 80) / 160;
+    let nav = HEIGHT - dp(48);
+    let mut colors = std::collections::BTreeMap::new();
+    for y in caption + dp(15)..nav {
+        let row = &rgba[y * WIDTH * 4..(y + 1) * WIDTH * 4];
+        if let Some((color, centers)) = key_strip(row) {
+            colors
+                .entry(color)
+                .or_insert_with(Vec::new)
+                .push((y, centers));
+        }
+    }
+    let (tint, rows) = colors
+        .into_iter()
+        .max_by_key(|(_, rows)| rows.len())
+        .context("missing four-key input panel")?;
+    let &(bottom, centers) = rows.last().context("empty input panel")?;
+    // The four title keys always occupy the bottom row. The test panel can
+    // also have one diagnostic row between its caption and the title keys.
+    let last = &rows[rows.partition_point(|(y, _)| bottom - y >= dp(58))..];
+    let top = last[0].0;
+    let middle = (top + bottom).div_ceil(2);
+    ensure!(
+        last.len() >= 32
+            && (dp(39)..=dp(57)).contains(&(bottom - top))
+            && bottom + dp(5) < nav
+            && (dp(15)..=dp(30)).contains(&(rows[0].0 - caption))
+            && last
+                .iter()
+                .all(|(_, xs)| xs.iter().zip(centers).all(|(x, mid)| x.abs_diff(mid) <= 4)),
+        "test keyboard is obscured or keys moved"
+    );
+    for x in centers {
+        let pixels = (middle - 12..=middle + 12).flat_map(|y| {
+            rgba[(y * WIDTH + x - 52) * 4..(y * WIDTH + x + 52) * 4]
+                .as_chunks::<4>()
+                .0
+        });
+        ensure!(
+            pixels
+                .filter(|p| p[..3].iter().zip(tint).all(|(a, b)| a.abs_diff(b) > 55))
+                .count()
+                >= 80,
+            "missing input key label"
+        );
+    }
+    Ok(centers.map(|x| (x, middle)))
 }
 
 fn chinese_title(raw: &[u8], tsv: &str, stage: TextStage) -> Result<()> {
@@ -2384,6 +2459,51 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_targets_follow_visible_keys_and_reject_navigation_overlap() -> Result<()> {
+        let screen = |caption: usize, rows: usize, keys: usize, labels: bool| {
+            let mut raw = vec![0u8; 16 + WIDTH * HEIGHT * 4];
+            for (i, v) in [WIDTH as u32, HEIGHT as u32, 1].iter().enumerate() {
+                raw[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            let mut paint = |x: usize, y: usize, w: usize, h: usize, rgb: [u8; 4]| {
+                for py in y..(y + h).min(HEIGHT) {
+                    for px in x..x + w {
+                        let offset = 16 + (py * WIDTH + px) * 4;
+                        raw[offset..offset + 4].copy_from_slice(&rgb);
+                    }
+                }
+            };
+            paint(560, caption - 12, 24, 24, [255, 205, 0, 255]);
+            for row in 0..rows {
+                let top = caption + 35 + row * 109;
+                for left in [18, 192, 366, 541].into_iter().take(keys) {
+                    paint(left, top, 160, 90, [214, 215, 215, 255]);
+                    if labels {
+                        paint(left + 46, top + 36, 68, 18, [48, 50, 59, 255]);
+                    }
+                }
+            }
+            raw
+        };
+        for (caption, count) in [(1112, 1), (1003, 2), (1082, 1)] {
+            let center = caption + 80 + (count - 1) * 109;
+            assert_eq!(
+                keyboard_keys(&screen(caption, count, 4, true))?,
+                [(98, center), (272, center), (446, center), (621, center)]
+            );
+        }
+        for frame in [
+            screen(1178, 1, 4, true),
+            screen(1112, 1, 3, true),
+            screen(1112, 1, 4, false),
+            screen(1112, 0, 4, true),
+        ] {
+            assert!(keyboard_keys(&frame).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn keyboard_caption_cannot_substitute_for_a_composed_or_committed_title() -> Result<()> {
         let mut raw = vec![0u8; 16 + WIDTH * HEIGHT * 4];
         for (i, v) in [WIDTH as u32, HEIGHT as u32, 1].iter().enumerate() {
@@ -2403,7 +2523,7 @@ mod tests {
         };
         let yellow = [255, 209, 56, 255];
         paint(&mut raw, 582..606, 1167..1191, yellow);
-        assert_eq!(keyboard_row(&raw)?, 1240);
+        assert!(keyboard_keys(&raw).is_err());
         let title = "5\t1\t1\t1\t1\t1\t86\t543\t149\t24\t91\t安卓排程验证\n";
         let caption = title.replace("543", "1166");
         assert!(chinese_title(&raw, title, TextStage::Committed).is_err());

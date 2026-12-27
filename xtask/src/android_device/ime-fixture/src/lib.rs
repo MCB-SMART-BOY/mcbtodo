@@ -14,8 +14,12 @@ const TEXT: &str = "安卓排程验证";
 const PLUS: &str = "安卓排程验证🙂";
 const NO_EXTRACT_UI: i32 = 0x1000_0000;
 const NO_PERSONALIZED_LEARNING: i32 = 0x0100_0000;
-const REQUIRED: i32 = NO_EXTRACT_UI | NO_PERSONALIZED_LEARNING;
+const NO_FULLSCREEN: i32 = 0x0200_0000;
+const REQUIRED: i32 = NO_EXTRACT_UI | NO_PERSONALIZED_LEARNING | NO_FULLSCREEN;
 const MULTILINE_TEXT: i32 = 0x0002_0001;
+// android.text.InputType.TYPE_TEXT_FLAG_ENABLE_TEXT_SUGGESTION_SELECTED (API 37).
+// No other optional inputType bits are accepted.
+const MULTILINE_WITH_SELECTION: i32 = MULTILINE_TEXT | 0x0020_0000;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Key {
@@ -81,7 +85,7 @@ fn allowed_vm(env: &mut JNIEnv) -> Result<bool> {
 // password or web-password variant, is allowed. Never request editor contents.
 fn accepts(package: &str, kind: i32, field: i32, options: i32, private: bool) -> bool {
     package == APP
-        && kind == MULTILINE_TEXT
+        && matches!(kind, MULTILINE_TEXT | MULTILINE_WITH_SELECTION)
         && field == -1
         && options & REQUIRED == REQUIRED
         && !private
@@ -226,10 +230,26 @@ mod tests {
             assert!(!accepts(package, MULTILINE_TEXT, -1, REQUIRED, false));
         }
         // Exhaust all class + variation combinations including visible, web and number passwords.
-        for bits in 0..=0xfff {
-            assert_eq!(accepts(APP, 0x20000 | bits, -1, REQUIRED, false), bits == 1);
+        for kind in [0x20001, 0x220001] {
+            assert!(accepts(APP, kind, -1, 0x53000006, false));
+            assert!(!accepts(APP, kind, -1, 0x52000006, false));
+            for bits in 0..=0xfff {
+                assert_eq!(
+                    accepts(APP, kind & !0xfff | bits, -1, REQUIRED, false),
+                    bits == 1
+                );
+            }
+            for bit in 12..32 {
+                let changed = kind ^ (1 << bit);
+                assert_eq!(accepts(APP, changed, -1, REQUIRED, false), bit == 21);
+            }
         }
-        for options in [0, NO_EXTRACT_UI, NO_PERSONALIZED_LEARNING] {
+        for options in [
+            0,
+            REQUIRED ^ NO_FULLSCREEN,
+            REQUIRED ^ NO_EXTRACT_UI,
+            REQUIRED ^ NO_PERSONALIZED_LEARNING,
+        ] {
             assert!(!accepts(APP, MULTILINE_TEXT, -1, options, false));
         }
         assert!(!accepts(APP, MULTILINE_TEXT, 42, REQUIRED, false));

@@ -40,11 +40,13 @@ pub(super) fn panel<'local>(
         "(I)V",
         &[Int(0xffe8ebf5u32 as i32)],
     )?;
+    // The test display's three-button navigation covers its bottom 48 dp.
+    // Leave the entire button and an additional 8 dp above that inset.
     env.call_method(
         &parent,
         "setPadding",
         "(IIII)V",
-        &[dp(6.), dp(5.), dp(6.), dp(20.)],
+        &[dp(6.), dp(5.), dp(6.), dp(56.)],
     )?;
 
     let title = env.new_object("android/widget/TextView", context, &[Object(service)])?;
