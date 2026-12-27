@@ -71,7 +71,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## Cargo 工作区
 
-[根清单](../Cargo.toml)列出 19 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)在独立仓库维护 Cargo 清单、锁文件、测试及发行流水线。其唯一直接依赖的 mcbtodo 业务包是从 crates.io 获取的 [mcbtodo-client](https://crates.io/crates/mcbtodo-client)，[源码](../crates/client/src/lib.rs)随核心维护。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
+[根清单](../Cargo.toml)列出 19 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)在独立仓库维护 Cargo 清单、锁文件、测试及发行流水线。其唯一直接依赖的 mcbtodo 业务包是 [mcbtodo-client](../crates/client/src/lib.rs)，开发时从[同级核心检出](../CONTRIBUTING.md#在本地运行)解析。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
 
 在[历史桌面版本 0.10.1](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/v0.10.1) 中，[桌面窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/v0.10.1/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/v0.10.1/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的协议与工作区校验。独立构建只需桌面仓库和注册表依赖。Linux 运行时先连接已有的 IPC 5 服务，需要启动或维护时才查找核心程序。macOS 和 Windows 首次打开工作区时需要满足该契约的本地核心。
 

@@ -104,7 +104,7 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 
 ## 如何验证
 
-先用[依赖边界测试](../xtask/tests/dependency_boundary.rs)核对注册表来源和工作区依赖，再验证实时图、投影和回退。应用层测试明确检查查询实际选用了 Meros 路径。
+先用[依赖边界测试](../xtask/tests/dependency_boundary.rs)核对[同级源码来源](dependency-maintenance.md)和工作区依赖，再验证实时图、投影和回退。应用层测试明确检查查询实际选用了 Meros 路径。
 
 ```sh
 cargo test --locked -p mcbtodo-xtask --test dependency_boundary

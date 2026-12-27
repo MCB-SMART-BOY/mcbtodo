@@ -140,7 +140,7 @@ macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::con
 
 核心内部的 [mcbtodo-local](../crates/local/src/lib.rs) 负责离线操作，其 `LocalMarkdown` 不提供 `commands()` 或 `queries()`。完成事件通过 `completion_page` 分页导出，通过 `import_completion` 逐条导入。逻辑同步依次使用 `export_logical_sync`、`preview_logical_sync` 和 `apply_logical_sync`，确认时使用预览给出的摘要。Unix 上执行或恢复工作项迁移还需传入设备的 `WorkspacePaths`，由核心取得状态锁和提案锁并检查相关历史。
 
-默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面默认启用 `host,interactive,native-agent,markdown,msgvault`，并通过 `vault-sources` 启用 `vault-service`。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 在 [Cargo.toml](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/Cargo.toml) 中精确锁定 crates.io 发布的 `mcbtodo-client`，从自己的 `Cargo.lock` 独立构建。变更 SDK 时先在本仓库验证并发布，再更新桌面的依赖和锁文件。运行时通过 SDK 连接配套的核心服务。
+默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面默认启用 `host,interactive,native-agent,markdown,msgvault`，并通过 `vault-sources` 启用 `vault-service`。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 用自己的清单与锁文件解析同级 `mcbtodo-client`。变更 SDK 时同步[配对验证](dependency-maintenance.md#desktop-gui-dependencies)。准备正式发行时先发布 SDK，再把桌面的依赖和锁切换到对应注册表版本。运行时通过 SDK 连接配套的核心服务。
 
 ## 验证与切换
 

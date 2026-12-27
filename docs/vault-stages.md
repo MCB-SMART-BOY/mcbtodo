@@ -60,7 +60,7 @@ cargo xtask smoke overflow
 
 ## 从一次小规模核对开始
 
-在 Linux 仓库根目录执行。程序在临时目录运行，`TMPDIR` 决定实际存储设备。用短的绝对路径，便于本地 socket 建立连接。Meros 依赖按[锁文件](meros-integration.md)从 crates.io 获取。
+在 Linux 仓库根目录执行。程序在临时目录运行，`TMPDIR` 决定实际存储设备。用短的绝对路径，便于本地 socket 建立连接。按[同级源码布局](../CONTRIBUTING.md#在本地运行)准备 Meros 和 libmeros，复测时同时记录依赖提交与锁文件。
 
 ```sh
 cargo test --locked -p mcbtodo-vault --test session --test watch

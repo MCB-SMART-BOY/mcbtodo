@@ -21,7 +21,7 @@ cargo test --locked -p mcbtodo-client --test sdk_daily
 cargo xtask smoke sdk
 ```
 
-完整依赖解析会检查同级源码和锁文件。`--no-deps` 不能证明依赖可用。常规开发只需源码检出。准备发行时依次核验 libmeros、Meros 和 meros-dag 的注册表版本，再运行 `cargo xtask crate-check` 与 `cargo xtask release-check --sandbox`。上游尚未发布时，正式验收应失败，不允许回退到旧包。
+完整依赖解析会检查同级源码和锁文件。`--no-deps` 不能证明依赖可用。常规开发只需源码检出。按[发行要求](docs/dependency-maintenance.md#准备发行)核对上游版本，将发行清单和锁文件切换到注册表来源，再运行 `cargo xtask crate-check` 与 `cargo xtask release-check --sandbox`。上游尚未发布时，正式验收应失败，不允许回退到旧包。
 
 修改 [Rust SDK](docs/client-sdk.md) 时，单独检查 [外部消费者](examples/sdk-daily/Cargo.toml) 的锁文件和默认依赖。Linux 上的 `verify` 和 `ci` 会在独立 Cargo 工作区内运行它，验证两窗提交、丢失回复、计划、授权和撤权。额外的双向混版演练需要显式指定可信的 P1 核心程序，详见 SDK 手册。
 

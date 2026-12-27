@@ -6,7 +6,7 @@
 
 [安装程序](../distro/README.md) → [桌面首次使用](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查 Linux 服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.11.md)和[升级与恢复](migration.md)。
 
-桌面在 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发和发行，通过 [crates.io 的 mcbtodo-client](https://crates.io/crates/mcbtodo-client) 连接本仓库提供的工作区服务。参见 [SDK 手册](client-sdk.md) 和[各端操作对照表](sdk-consumers.md)。
+桌面在 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发和发行，通过 `mcbtodo-client` 连接本仓库提供的工作区服务。开发版按[同级源码布局](../CONTRIBUTING.md#在本地运行)取得 SDK。参见 [SDK 手册](client-sdk.md) 和[各端操作对照表](sdk-consumers.md)。
 
 Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows 也使用同一套 SQLite 工作台，同一桌面进程内的窗口通过私有管道共享核心。请按[平台选择安装包](../distro/README.md#按平台安装)。退出客户端并停写后，再按 [0.11.0 升级指南](release-0.11.md#升级和回退)转换或恢复旧库。各平台支持范围见[平台矩阵](architecture.md#平台验证范围)。
 

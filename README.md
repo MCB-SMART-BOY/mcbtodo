@@ -44,7 +44,7 @@ Linux 服务默认只开放本机套接字。同机其他账号和跨设备成�
 
 Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。自建客户端须使用匹配的 SDK，握手同时校验工作区协议版本与契约。
 
-Linux 终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、构建、测试和发行，从 [crates.io](https://crates.io/crates/mcbtodo-client) 获取精确版本的 SDK。克隆该仓库后在其根目录执行 `cargo build --locked`，无需检出核心源码。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
+Linux 终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、测试和发行。源码联调时按[开发指南](CONTRIBUTING.md#在本地运行)并排检出核心、桌面、Meros 和 libmeros。桌面使用同级核心中的 SDK，在各自仓库运行 `cargo build --locked`。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
 
 ```sh
 cargo build --locked -p mcbtodo
@@ -126,7 +126,7 @@ Before upgrading, resolve pending writes and close all clients and services. Kee
 
 项目跟随最新 stable Rust。1.0 前允许破坏性变更，只维护当前 API、IPC 和存储格式。升级前请保留完整备份。
 
-用 `cargo xtask quick` 做快速检查，提交前在对应平台运行 `cargo xtask verify`。在干净检出中用 `cargo xtask crate-check` 打包、解包编译并检查各个 crate。参数与验收范围见[工程手册](docs/engineering.md)。
+用 `cargo xtask quick` 做快速检查，提交前在对应平台运行 `cargo xtask verify`。准备发行时先按[依赖维护](docs/dependency-maintenance.md)切换到已发布的上游，再在干净的发行检出运行 `cargo xtask crate-check`。参数与验收范围见[工程手册](docs/engineering.md)。
 
 [Vault 格式与 Scope 语义](docs/vault-standard.md)和[工程架构](docs/vault-architecture.md)规定长期目标。源码实现见[单根 SQLite 工作区](docs/workspace-root.md)和[常驻查询与恢复实测](docs/workspace-resident.md)。现有库的目录约定见 [Markdown 文件布局](docs/vault-markdown.md)。
 

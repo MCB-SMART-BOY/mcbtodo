@@ -1,10 +1,10 @@
 # 发布准备
 
-确认版本、目标平台、源码提交和许可证。按[贡献流程](contribution.md)核对第三方来源与通知，检查标签对应的源码、样例、夹具和归档不含个人数据。核对核心与 SDK 示例的锁文件从 crates.io 解析已发布的 Meros 模块，运行依赖边界测试。CI 和独立解包构建均不得依赖其他仓库的本地检出或补丁。
+确认版本、目标平台、源码提交和许可证。按[贡献流程](contribution.md)核对第三方来源与通知，检查标签对应的源码、样例、夹具和归档不含个人数据。开发 CI 按[同级检出](../../CONTRIBUTING.md#在本地运行)运行依赖边界测试。[正式发行](../../docs/dependency-maintenance.md)前先发布配套上游，将外部路径依赖及对应锁记录切换到 crates.io，复核发行来源和摘要。正式发行验收与独立解包构建均不得依赖其他仓库的本地检出或补丁。
 
 发行说明列出破坏性变更、实际可读输入、切换条件、恢复与尚未覆盖的场景。试验结果与设计目标另列。持久格式变更须用发行产物验证当前格式的读写、恢复及对未知格式的拒绝。
 
-1. 从干净、准确的发行检出运行 `cargo xtask ci`。依据[发行说明](../../distro/README.md)检查包清单、必要输入、元数据、LICENSE 与通知。用 `cargo xtask crate-check --publish-dry-run` 打包并解包编译，核对每份归档的提交、路径、干净状态、清单和许可，再预演发布。普通 CI 用 `cargo xtask crate-check`，省去发布预演。
+1. 从干净、准确的发行检出运行 `cargo xtask ci`。依据[发行说明](../../distro/README.md)检查包清单、必要输入、元数据、LICENSE 与通知。用 `cargo xtask crate-check --publish-dry-run` 打包并解包编译，核对每份归档的提交、路径、干净状态、清单和许可，再预演发布。普通分支和 PR 走开发检查。手动或版本标签触发的 Linux CI 另执行 `cargo xtask crate-check`。
 2. Linux 上运行 `cargo xtask release-check --sandbox`，核对解包后的核心程序、架构、systemd 单元、校验和及实际运行结果。按需执行 `cargo xtask source-archive`。记录源码包所用的准确标签。
 3. 用 `cargo xtask publish-plan` 查看 Cargo 依赖顺序。中途核对可用 `cargo xtask publish-plan --from NAME`。排除仓库自用的 xtask。预演时注明哪些依赖尚未公开。
 4. 在 Linux 的 x86_64 和 aarch64 上分别运行 `cargo xtask linux-dist --out-dir target/dist`。检查核心与 SDK 的来源清单、解包后的沙箱、独立消费程序的真实提交与回执。Windows 和 macOS 的两种架构另验 `cargo xtask portable-dist --out-dir target/dist`。用 SDK 启动解包后的核心子进程，在临时目录验证 SQLite 建库、跨窗口更新与重启。Windows 样本使用本地 NTFS 卷。分别记录 SDK 行为与实际窗口验证结果。在每个已有正式标签的干净检出上执行，目标目录须尚不存在。打标签前可将 `--out-dir target/dist` 改成 `--check` 预演，临时文件会在检查结束后丢弃。

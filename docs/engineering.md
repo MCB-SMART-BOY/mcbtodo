@@ -25,11 +25,11 @@ cargo xtask bench --list
 | 独立客户端如何检查 | Linux 上运行 `cargo xtask check-clients` | SDK 示例、Android 原生桥接、GPUI 宿主和合成测试键盘各按独立清单与锁文件检查。只有测试键盘启用平台回调生成器的 `ime-fixture` 特性。真服务联调用 `cargo xtask smoke sdk`。签名校验、离线写入、前后台、旋转和冷启动见[Android 独立设备验收](android-device.md) |
 | 是否可以评审 | `cargo xtask verify` | 工作区全目标 Clippy、测试及固定 Markdown 输入通过。Linux 另跑单根跨日和重启演练 |
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP |
-| 开发树的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
+| 发行候选的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
 | 生成 Linux 核心和 SDK | `cargo xtask linux-dist --out-dir target/dist` | 在干净的核心版本标签上构建，核对包内服务、沙箱、SDK 源码与解包后的独立消费者，生成来源清单和摘要 |
 | 核心系统包 | `cargo xtask core-packages --core-tag v0.11.0 --core-dir target/dist --out-dir target/system` | 使用与标签匹配的[核心归档、来源清单和校验文件](../distro/README.md#linux-组合包)，生成并解包验证 DEB 和 RPM |
 | 生成 Linux 组合归档 | [双标签命令](../distro/README.md#linux-组合包) | 核对标签提交、架构、SDK、IPC、程序摘要与文件归属 |
-| 准备 Cargo 包 | `cargo xtask crate-check` | 在干净检出中打包、解包编译，检查来源、元数据与许可。[发布工作流](../.github/workflows/release-preparation.yml)加 `--publish-dry-run` 预演，不会上传。单独复查已有归档用 `cargo xtask verify-crate-packages` |
+| 准备 Cargo 包 | `cargo xtask crate-check` | 按[发行依赖要求](dependency-maintenance.md)准备干净检出，打包、解包编译并检查来源、元数据与许可。[发布工作流](../.github/workflows/release-preparation.yml)加 `--publish-dry-run` 预演，不会上传。单独复查已有归档用 `cargo xtask verify-crate-packages` |
 
 macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设置、离线读取与能力诊断检查，Linux 专属验收另行执行。
 
