@@ -23,7 +23,7 @@ use std::{
 mod backup;
 mod failure;
 use backup::Trace;
-pub use backup::export_gpui;
+pub use backup::{export_gpui, guard_new_vault};
 pub use failure::Failure;
 
 type Snapshot = fn(&WorkspacePaths, &Path) -> Result<()>;
@@ -555,6 +555,17 @@ impl Install {
                 setup.lock().context(Failure::SetupUnreadable)?;
                 None
             }
+        };
+        // Recheck on confirmation too. State may change while a review is open.
+        // Existing GPUI roots must remain accessible to reconcile pending IDs.
+        let _new_vault = if matches!(
+            operation,
+            Operation::Prepare { .. } | Operation::Import { .. } | Operation::Confirm { .. }
+        ) && !exists(&self.vault)?
+        {
+            Some(guard_new_vault(&self.paths)?)
+        } else {
+            None
         };
         match operation {
             Operation::Review {} => {

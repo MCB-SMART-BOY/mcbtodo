@@ -349,3 +349,51 @@ fn handoff_rejects_unknown_fields_without_echoing_input() {
         json!({"ok":false,"code":"migration_failed","stage":"migration"})
     );
 }
+
+#[test]
+fn missing_gpui_root_with_device_history_never_offers_a_new_install() {
+    use mcbtodo_platform::WorkspacePaths;
+
+    for (name, data) in [
+        ("desktop-daily-original", "private request\n"),
+        ("desktop-daily-original", ""),
+        ("workspace.json", "unreadable selection"),
+    ] {
+        let files = tempfile::tempdir().unwrap();
+        let paths = WorkspacePaths::from_home(files.path().to_owned());
+        paths.prepare_state().unwrap();
+        let state = paths.state_dir().join(name);
+        paths.write_state_file(&state, data.as_bytes()).unwrap();
+        for operation in [prepare(), import()] {
+            assert_eq!(
+                run(files.path(), operation),
+                json!({"ok":false,"code":"workspace_changed","stage":"setup"})
+            );
+        }
+        assert_eq!(fs::read(&state).unwrap(), data.as_bytes());
+        assert!(!paths.vault_root().exists());
+        assert!(!paths.data_dir().join("android-handoff").exists());
+    }
+}
+
+#[test]
+fn keep_the_review_if_an_earlier_workspace_surfaces_before_confirmation() {
+    use mcbtodo_platform::WorkspacePaths;
+
+    let files = tempfile::tempdir().unwrap();
+    let home = files.path();
+    let paths = WorkspacePaths::from_home(home.to_owned());
+    let original = home.join("workspace");
+    let before = mobile(&original, add(&list(&original), "保留记录"));
+    let review = ok(home, prepare());
+    let journal = paths.state_dir().join("desktop-daily-original");
+    paths.write_state_file(&journal, b"unconfirmed\n").unwrap();
+    assert_eq!(
+        run(home, confirm(&review)),
+        json!({"ok":false,"code":"workspace_changed","stage":"setup"})
+    );
+    assert!(!paths.vault_root().exists());
+    assert_eq!(ok(home, json!({"op":"review"})), review);
+    assert_eq!(list(&original), before);
+    assert_eq!(fs::read(journal).unwrap(), b"unconfirmed\n");
+}
