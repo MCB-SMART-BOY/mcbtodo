@@ -1,6 +1,14 @@
 # Android 签名覆盖验收
 
-[Android signed upgrade](../.github/workflows/android-device.yml) 只接受手动触发。选择已经审阅的提交，输入同仓签名 APK 的 GitHub release asset 数字 ID 和独立记录的 64 位十六进制 SHA-256。草稿候选和公开后的复测使用同一流程。只有下载步骤使用只读令牌请求 [GitHub Release 资产](https://docs.github.com/en/rest/releases/assets?apiVersion=2022-11-28)。若权限不足、资产不存在或摘要不匹配，任务会在启动模拟器之前失败。
+[Android signed upgrade](../.github/workflows/android-device.yml) 只在原仓库的 `main` 上手动触发。先核对主分支提交，再输入同仓签名 APK 的 GitHub release asset 数字 ID 和独立记录的 64 位十六进制 SHA-256。草稿候选和公开后的复测使用同一流程。若权限不足、资产不存在或摘要不匹配，任务会在启动模拟器之前失败。
+
+### 未发布附件的访问范围
+
+GitHub 对[草稿的可见性](https://docs.github.com/en/rest/releases/releases#list-releases)有额外限制。两条签名设备验收任务需要读取同仓未发布的 APK，使用 `contents: write` 的任务级授权。只在审核过的主分支手动运行。任务不会创建、修改或发布发行版。请勿为此提供个人令牌或签名密钥。
+
+这项权限覆盖整个任务，任务内的 Action 仍能使用 `github.token`。检出与上传证据只使用固定到完整提交的 GitHub 官方 Action，检出不保留凭据。请勿引入来源不明的 Action 或运行未经审核的提交。
+
+只有第一个下载脚本显式接收临时令牌。它在运行仓库代码之前向固定仓库的[附件接口](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)发送 GET 请求，逐份核对摘要。签名包只在本次运行器的私有目录内传递。后续 Rust 驱动拒绝带有令牌环境变量的进程，测试证据不含 APK。
 
 每条任务使用新的 GitHub 托管 Ubuntu 24.04 环境和独立的 Android 35 x86_64 虚拟设备。驱动只接受固定仓库、手动工作流和[托管运行器环境](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)。专用临时目录、空闲端口、唯一的 emulator-5554、QEMU 属性、本次生成的 AVD 名或专属标识必须全部通过检查。连接后按 adb transport ID 发送操作。该命令不提供本机设备入口。
 

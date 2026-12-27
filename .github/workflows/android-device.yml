@@ -17,7 +17,11 @@ permissions:
 
 jobs:
   upgrade:
-    if: github.repository == 'MCB-SMART-BOY/mcbtodo'
+    # Draft assets need push access. Keep the APKs on this runner and never
+    # hand them to another job via a public artifact, cache or release.
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'MCB-SMART-BOY/mcbtodo' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     name: Signed Android ${{ matrix.old }} to GPUI on API 35
     runs-on: ubuntu-24.04
     timeout-minutes: 40
