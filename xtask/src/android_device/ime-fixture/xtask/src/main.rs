@@ -1,7 +1,7 @@
 //! Build a single-ABI, unsigned, testOnly input service. No install or signing commands.
 use std::{
     env,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
     process::Command,
@@ -121,11 +121,13 @@ fn build(abi: &str, sdk: &Path, output: &Path) -> Result<()> {
                 "compiled/xml_method.xml.flat",
             ]),
     )?;
-    let archive = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(dir.join("base.apk"))?;
-    let mut apk = ZipWriter::new_append(archive)?;
+    // Re-emit the SDK's ZIP headers together. Appending a new central directory
+    // to the untouched resource headers can produce inconsistent version fields.
+    let mut resources = ZipArchive::new(File::open(dir.join("base.apk"))?)?;
+    let mut apk = ZipWriter::new(File::create_new(dir.join("packed.apk"))?);
+    for i in 0..resources.len() {
+        apk.raw_copy_file(resources.by_index_raw(i)?)?;
+    }
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     apk.start_file("classes.dex", stored)?;
     apk.write_all(&dex)?;
@@ -133,7 +135,7 @@ fn build(abi: &str, sdk: &Path, output: &Path) -> Result<()> {
     apk.start_file(&library, stored)?;
     apk.write_all(&lib)?;
     apk.finish()?;
-    checked(sdk_tool("zipalign").args(["-P", "16", "4", "base.apk", "aligned.apk"]))?;
+    checked(sdk_tool("zipalign").args(["-P", "16", "4", "packed.apk", "aligned.apk"]))?;
     checked(sdk_tool("zipalign").args(["-c", "-P", "16", "4", "aligned.apk"]))?;
     let aligned = dir.join("aligned.apk");
     let zip = ZipArchive::new(File::open(&aligned)?)?;
