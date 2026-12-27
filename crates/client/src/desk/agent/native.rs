@@ -201,7 +201,19 @@ pub(super) fn run(
     let profile = &adapter.profile;
     let name = &adapter.name;
     let standard = profile.protocol == Protocol::Acp;
-    let selected = if standard {
+    let project = desk.agent_project();
+    if let Some(project) = project {
+        ensure!(
+            task.is_none()
+                && resource.is_none()
+                && access.send
+                && access.tools
+                && name == project.agent(),
+            "本机项目仅接受当前对话的本人提问"
+        );
+        project.verify(desk)?;
+    }
+    let selected = if standard || project.is_some() {
         None
     } else {
         let (label, personal) = adapter
@@ -238,7 +250,7 @@ pub(super) fn run(
             &serde_json::to_vec(&adapter.skills)?,
         )
     };
-    let trusted = if standard || task.is_some() || resource.is_some() {
+    let trusted = if project.is_some() || standard || task.is_some() || resource.is_some() {
         None
     } else {
         desk.trusted_agent_root(access)?
@@ -251,7 +263,9 @@ pub(super) fn run(
     } else {
         namespace
     };
-    let destination = if let Some(selected) = &selected {
+    let destination = if project.is_some() {
+        vec![]
+    } else if let Some(selected) = &selected {
         // Preserve existing Codex and OpenCode thread identities.
         serde_json::to_vec(&(
             cursor.root,
@@ -289,9 +303,13 @@ pub(super) fn run(
         Some(dir) => dir.path().join("agent"),
         None => paths.state_dir().join(format!("agent-{key}")),
     };
-    launch::private(&base)?;
+    if project.is_none() {
+        launch::private(&base)?;
+    }
     let path = paths.state_dir().join(format!("thread-{key}.json"));
-    let session: Option<String> = if resource.is_some() {
+    let session: Option<String> = if let Some(project) = project {
+        project.thread(key)
+    } else if resource.is_some() {
         None
     } else if task.is_some() {
         ensure!(!path.try_exists()?, "后台任务已有会话，禁止自动重发");
@@ -322,19 +340,30 @@ pub(super) fn run(
     } else {
         None
     };
-    let mut process = launch::start(
-        &base,
-        adapter,
-        selected.as_ref(),
-        access.tools,
-        trusted.as_ref().map(|(_, root)| root),
-        cli.as_ref().filter(|_| name != "codex"),
-        || {
-            // Another window may revoke a grant while the files are copied.
-            desk.turn.check()?;
-            desk.check_agent_rules(access)
-        },
-    )?;
+    let mut process = if let Some(project) = project {
+        desk.turn.check()?;
+        desk.verify_dispatch()?;
+        desk.check_agent_rules(access)?;
+        ensure!(
+            desk.identity()?.rights.contains(&Right::Tool),
+            "工具权限已撤销"
+        );
+        launch::project(project)?
+    } else {
+        launch::start(
+            &base,
+            adapter,
+            selected.as_ref(),
+            access.tools,
+            trusted.as_ref().map(|(_, root)| root),
+            cli.as_ref().filter(|_| name != "codex"),
+            || {
+                // Another window may revoke a grant while the files are copied.
+                desk.turn.check()?;
+                desk.check_agent_rules(access)
+            },
+        )?
+    };
     let input = process.child.stdin.take().context("未连接 Agent")?;
     let output = process.child.stdout.take().context("未连接 Agent")?;
     fcntl_setfl(&input, OFlags::NONBLOCK)?;
@@ -345,6 +374,7 @@ pub(super) fn run(
         model: None,
         desk,
         paths,
+        key,
         path,
         input,
         output,
@@ -368,6 +398,9 @@ pub(super) fn run(
     };
     io.publish();
     let result = match &selected {
+        None if profile.protocol == Protocol::Codex => {
+            codex::run(&mut io, session.as_deref(), &prompt, None)
+        }
         None => opencode::run_acp(
             &mut io,
             session.as_deref(),
@@ -402,6 +435,7 @@ pub(super) struct Bridge<'a> {
     model: Option<String>,
     desk: &'a Desk,
     paths: &'a WorkspacePaths,
+    key: Id,
     path: PathBuf,
     input: ChildStdin,
     output: ChildStdout,
@@ -423,8 +457,13 @@ impl Bridge<'_> {
     pub(super) fn ephemeral(&self) -> bool {
         self.resource.is_some()
     }
+    pub(super) fn direct(&self) -> bool {
+        self.desk.agent_project().is_some()
+    }
     pub(super) fn cwd(&self) -> &str {
-        "/work"
+        self.desk.agent_project().map_or("/work", |p| {
+            p.path().to_str().expect("reviewed UTF-8 directory")
+        })
     }
     pub(super) fn denied(&self) -> bool {
         self.denied
@@ -437,7 +476,7 @@ impl Bridge<'_> {
             self.name
         );
         if self.checked.elapsed() >= Duration::from_millis(500) {
-            if self.desk.agent_is_acp() {
+            if self.direct() || self.desk.agent_is_acp() {
                 self.desk.verify_dispatch()?;
             }
             if let Some(job) = self.task {
@@ -478,6 +517,9 @@ impl Bridge<'_> {
         );
         if self.resource.is_some() {
             return Ok(());
+        }
+        if let Some(project) = self.desk.agent_project() {
+            return project.remember_thread(self.key, id);
         }
         self.paths
             .write_state_file(&self.path, &serde_json::to_vec(id)?)
@@ -650,6 +692,9 @@ impl Bridge<'_> {
     }
     fn can_approve(&self) -> Result<()> {
         ensure!(self.access.tools, "当前配置或授权已关闭 tool，无法批准工具");
+        if self.direct() {
+            self.desk.verify_dispatch()?;
+        }
         self.desk.validate_active_service()?;
         self.desk.check_agent_rules(self.access)?;
         let info = self.desk.identity()?;

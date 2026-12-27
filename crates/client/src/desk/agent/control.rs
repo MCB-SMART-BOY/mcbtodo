@@ -14,6 +14,7 @@ struct Origin {
     session: Option<Id>,
     scope: Id,
     chat: Id,
+    project: Option<Id>,
 }
 
 impl Origin {
@@ -25,6 +26,7 @@ impl Origin {
             session: desk.session_id(),
             scope: desk.scope,
             chat: desk.conversation_id(),
+            project: desk.agent_project().map(|p| p.selection),
         }
     }
 }

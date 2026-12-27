@@ -44,7 +44,9 @@ mod agent;
 pub use agent::ResourceTurn;
 #[cfg(all(target_os = "linux", feature = "native-agent", feature = "host"))]
 pub use agent::background::{BackgroundJob, BackgroundState};
-pub use agent::{AgentApproval, AgentProgram, ModelService, QuestionProgress, VaultSkill};
+pub use agent::{
+    AgentApproval, AgentProgram, AgentProject, ModelService, QuestionProgress, VaultSkill,
+};
 mod batch;
 mod conversations;
 use conversations::Chats;
@@ -660,6 +662,7 @@ impl Desk {
         let mut prior = self.sessions.remove(&id).unwrap_or_default();
         std::mem::swap(&mut self.messages, &mut prior.messages);
         std::mem::swap(&mut self.chats, &mut prior.chats);
+        self.forget_project_agent();
         std::mem::swap(&mut self.agent, &mut prior.agent);
         std::mem::swap(&mut self.history, &mut prior.history);
         std::mem::swap(&mut self.writes, &mut prior.writes);
