@@ -12,7 +12,9 @@
 
 **[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.11.0)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.12.0) · [Android GPUI 工作台](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0) · [版本配对与升级](docs/release-0.11.md) · [English quick start](#english-quick-start)
 
-**核心 0.11.0、SDK 0.12.0 和 Desktop 0.12.0 使用工作区 IPC 12。** 核对两端 `--build-info` 中的 `workspace_contract` 均为 `segments-v2.plan-set-v1.vault-v1`。已有工作区请先停写、备份，按[本次发行说明](docs/release-0.11.md)核对数据格式。
+**开发主线** 使用核心 0.12.0、SDK 与 Desktop 0.13.0、IPC 13，契约为 `segments-v2.plan-set-v2.vault-v1.errors-v1`。这些版本尚未发行。构建时按[开发指南](CONTRIBUTING.md#在本地运行)并排检出 `libmeros`、`meros` 和 `mcbtodo`，先运行 `cargo metadata --locked --format-version 1` 和 `cargo xtask verify`。请勿混用不同契约的客户端与服务。查看[提交结果与核对方法](docs/error-contract.md)。
+
+**已发行的核心 0.11.0、SDK 0.12.0 和 Desktop 0.12.0 使用工作区 IPC 12。** 核对两端 `--build-info` 中的 `workspace_contract` 均为 `segments-v2.plan-set-v1.vault-v1`。已有工作区请先停写、备份，按[本次发行说明](docs/release-0.11.md)核对数据格式。
 
 在 Linux、macOS 和 Windows 上，选择对应架构的[核心和桌面包](distro/README.md#按平台安装)，使用同一套 SQLite 工作台。macOS 和 Windows 上，桌面通过私有管道访问配套核心，同一进程内的窗口可共享工作区。其他进程无法接入。三平台均可[离线升级、备份和恢复 SQLite 工作区](docs/migration.md)，Windows 仅支持本机 NTFS 卷。常驻服务和外部 Agent 限 Linux。
 
@@ -109,6 +111,8 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 日常排期直接使用工作台。在独立的 Markdown 工作区中，需要按条件运行脚本或调用 Agent 时，阅读[工作流的发布、授权、执行与恢复](docs/workflows.md)。关闭 TUI 后，Daemon 仍可处理计时、提醒和工作流。
 
 ## English quick start
+
+The development checkout requires sibling Git checkouts named `libmeros`, `meros` and `mcbtodo`. See [the paired revisions](.github/actions/checkout-meros/action.yml). Run `cargo metadata --locked --format-version 1` and `cargo xtask verify` from mcbtodo. Development core 0.12.0, SDK and Desktop 0.13.0 use IPC 13, incompatible with the published builds below.
 
 Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Use the SHA-256 listed in the release notes for MSI files or the corresponding `.sha256` file for archives. Core 0.11.0, SDK 0.12.0 and Desktop 0.12.0 require workspace IPC 12 and the `segments-v2.plan-set-v1.vault-v1` profile. Both IPC 11 previews are incompatible. Keep the original workspace and programs together for rollback. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Back up the workspace before upgrading. Older readers cannot open new execution records.
 

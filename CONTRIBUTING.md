@@ -4,19 +4,24 @@
 
 ## 单独开发桌面
 
-在 Linux 克隆 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)，在该仓库运行 `cargo build --locked`、`cargo test --locked` 和 `cargo tree --locked -e normal`。桌面从 crates.io 精确锁定 `mcbtodo-client`。独立构建与单元测试无需核心仓库。更新 SDK 时先发布对应版本，再在桌面仓库更新依赖和锁文件。
+在 Linux 克隆 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)，在该仓库运行 `cargo build --locked`、`cargo test --locked` 和 `cargo tree --locked -e normal`。当前开发版桌面使用同级 `mcbtodo/crates/client` 的 SDK 0.13.0。将桌面和下述三个源码检出放在同一父目录。
 
 真实窗口需要 Xvfb、图形依赖和配套核心程序。在[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)运行 `MCB_RUNTIME_DIR=/absolute/path/to/bin cargo test --locked --test gui -- --ignored --nocapture --test-threads=1 --skip native_models --skip measure_frames`。验收解包产物时另设 `MCB_TEST_DESKTOP_BINARY` 指向桌面程序。
 
 ## 在本地运行
 
-使用最新 stable Rust、Cargo 与 C 编译工具链。[工具链配置](rust-toolchain.toml)跟随 stable 通道。已用 rustup 的开发者可运行 `rustup update stable` 更新工具链。工程工具、测试替身和基准使用 Rust，通过 `cargo xtask` 统一调用。构建使用 crates.io 发布的 [Meros](https://github.com/MCB-SMART-BOY/meros)，按 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock) 核对 facade、DAG 和特性。从仓库根目录运行单根 SQLite 工作区的进程测试。
+使用最新 stable Rust、Cargo 与 C 编译工具链。[工具链配置](rust-toolchain.toml)跟随 stable 通道。已用 rustup 的开发者可运行 `rustup update stable` 更新工具链。工程工具、测试替身和基准使用 Rust，通过 `cargo xtask` 统一调用。开发时将 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 0.2.0、[meros](https://github.com/MCB-SMART-BOY/meros) 0.5.0（含 meros-dag 0.2.0）和 mcbtodo 三个 Git 检出并排放置，目录名分别为 `libmeros`、`meros`、`mcbtodo`。[CI 的检出步骤](.github/actions/checkout-meros/action.yml)记录上游提交。清单中相对路径与版本同时生效，缺少同级目录会使解析失败。从仓库根目录运行单根 SQLite 工作区的进程测试。
 
 ```sh
+cargo metadata --locked --format-version 1 --all-features > /dev/null
+cargo xtask verify
+cargo xtask check-clients
 cargo test --locked -p mcbtodo --test workspace_root
 cargo test --locked -p mcbtodo-client --test sdk_daily
 cargo xtask smoke sdk
 ```
+
+完整依赖解析会检查同级源码和锁文件。`--no-deps` 不能证明依赖可用。常规开发只需源码检出。准备发行时依次核验 libmeros、Meros 和 meros-dag 的注册表版本，再运行 `cargo xtask crate-check` 与 `cargo xtask release-check --sandbox`。上游尚未发布时，正式验收应失败，不允许回退到旧包。
 
 修改 [Rust SDK](docs/client-sdk.md) 时，单独检查 [外部消费者](examples/sdk-daily/Cargo.toml) 的锁文件和默认依赖。Linux 上的 `verify` 和 `ci` 会在独立 Cargo 工作区内运行它，验证两窗提交、丢失回复、计划、授权和撤权。额外的双向混版演练需要显式指定可信的 P1 核心程序，详见 SDK 手册。
 

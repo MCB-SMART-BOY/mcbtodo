@@ -103,7 +103,7 @@ SQLite 连接调用 `daily_week`，传 `{"date":"2026-12-24"}` 或 `{}`。周一
 | `inbox` | `id`、`present`。以布尔值指定是否放入收件箱 |
 | `done`、`reopen` | `items` 为工作 UUID 数组。完成或重开各自独占一次请求 |
 
-同一请求中的变更整批提交。结果含决议游标、事件与解锁项。丢失应答时保留原始 `request` 并原样重试，也可用 `mcbtodo workspace receipt 请求UUID` 查原始回执。不要用同一个请求编号替换内容。新请求遇到过期游标时，要先取最新事实再做决定。此工具拒绝跨范围目标、管理范围、资源写入、原始撤回和直接写计划记录。
+同一请求中的变更整批提交。结果含决议游标、事件与解锁项。丢失应答时保留原始 `request`，用相同身份、工作区和范围执行 `mcbtodo workspace receipt 请求UUID` 查询原始回执。无可见回执不能证明提交失败，禁止自动重发。不要用同一个请求编号替换内容。新请求遇到过期游标时，要先取最新事实再做决定。此工具拒绝跨范围目标、管理范围、资源写入、原始撤回和直接写计划记录。
 
 ## 独立的 Markdown Vault
 
@@ -123,6 +123,8 @@ SQLite 连接调用 `daily_week`，传 `{"date":"2026-12-24"}` 或 `{}`。周一
 2. `daily_show` 的 `target` 接受 UUID 或唯一标题。已有工作写入时把 `data.item.id`、`data.revision` 作为 `id`、`expected_revision`。分页版本不能替代文档修订。转入笔记用 `list_inbox` 中的 UUID 和修订。
 3. `daily_preview_schedule` 再加 `start` 和 `end`，移动还要传 `original`。预览不会占位。授权连接用相同输入调用 `daily_schedule` 或 `daily_move`。重叠只提醒，提交时重新计算。
 4. 用 `daily_done` 的 `unlocked` 报告本次解锁。反悔时先看 `daily_preview_undo` 的 `undo.field` 和目标值，再把 `undo.proof` 作为 `daily_undo` 的 `proof`。单项撤回仅能恢复最近一次符合条件的操作。
+
+工具执行错误返回 `isError: true`。读取 `structuredContent` 中的 `outcome`、`code`、`action`，并处理可选的 `reason`、`scope`、`plan_id`、`request_id`、`field` 和一基 `row`。未知工具或未授权的目录项返回 JSON-RPC -32602。SQLite 成功时保留原始回执。Markdown 修改回执还给出 `outcome=confirmed`、`action=refresh` 或 `none` 及可选 `projection_warning`。详见[错误与核对](error-contract.md)。
 
 遇到 `isError` 先停止依赖该结果的操作。修订过期先重读，说明差异，再请用户确认。缺少回执先核实，尤其避免重复创建工作、捕获笔记或新增时段。
 

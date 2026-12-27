@@ -1,6 +1,6 @@
 # 用 Rust SDK 接入单根工作区
 
-> SDK 0.12.0 与核心 0.11.0 要求 [IPC 12](release-0.11.md) 和 `workspace_contract = segments-v2.plan-set-v1.vault-v1`。IPC 9、10 及两种 IPC 11 预览均不能混用。替换或撤排一段工作时须提供原起止时间，见 [SDK 说明](../crates/client/README.md)。
+> 开发版 SDK 0.13.0 与核心 0.12.0 要求 [IPC 13](error-contract.md) 和 `workspace_contract = segments-v2.plan-set-v2.vault-v1.errors-v1`，不可混用旧端。替换或撤排一段工作时须提供原起止时间，见 [SDK 说明](../crates/client/README.md)。
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
@@ -10,11 +10,11 @@
 
 Linux、macOS 和 Windows 上均可使用 `desk::workspace::Migration::plan` 预览旧工作区或备份。先显示来源、`destination()` 和可选的未加密冷备份路径 `backup()`。用户首次确认后调用 `prepare`，向用户显示 `Prepared::review`。核对时 SDK 使用配套核心的 `user list`、`grants`、`session list` 和 `whoami` 读取新副本，检查所有者、根管理资格、失效凭据以及根与游标。再次确认后才调用 `Prepared::connect`。若其他进程占用目标路径或修改了默认工作区，重新核对选择。保留原目录和旧程序，详见[升级与恢复](migration.md)。
 
-请在 [crates.io](https://crates.io/crates/mcbtodo-client) 核对可用的 SDK 版本。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
+开发时按[同级源码布局](../CONTRIBUTING.md#在本地运行)检出项目。在相邻应用的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.12.0"
+mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.13.0" }
 ```
 
 SDK 公开 `SDK_VERSION`、`WORKSPACE_IPC` 和 `WORKSPACE_CONTRACT`。本地命令探测和服务连接都使用同一契约。服务的构建号只供诊断，握手仍校验能力、票据、工作区类型与身份。每次操作继续约束根和世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
@@ -69,7 +69,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `confirm_grant` | 用完整基线提交授权或撤销 | 管理会话或具备相应 Delegate 的普通会话。未知时重读授权快照并核对实际权限 |
 | `changes` | 按提交分页读取变化数量和直接修改的工作项 ID | 仅使用管理凭据的根范围会话。每页 1 至 128 笔，不向 SDK 公开含验证信息的原始日志 |
 
-工作区 IPC 12 中，`Identity::is_owner()` 表示当前连接已获管理权。目录条目 `AccessUser::is_owner()` 和 `ScopeMember::owner` 表示用户持有有效的根管理授权，可能来自多条个人或团队路径。普通票据始终保持普通权限，即使目录中同一用户已经具有管理资格。客户端应按当前连接检查操作权限。
+工作区 IPC 13 中，`Identity::is_owner()` 表示当前连接已获管理权。目录条目 `AccessUser::is_owner()` 和 `ScopeMember::owner` 表示用户持有有效的根管理授权，可能来自多条个人或团队路径。普通票据始终保持普通权限，即使目录中同一用户已经具有管理资格。客户端应按当前连接检查操作权限。
 
 在根 Scope 上，用 `Right::Manage` 单独授权，或与 `Right::Delegate` 一起授权。管理凭据可以通过 `review_grant` 的 `via` 参数选择本人持有、可委托且完整覆盖所需权限的父授权。省略 `via` 时生成独立授权。签发管理票据使用 `Workspace::issue_ticket(user, path, true)`，普通票据使用 `Workspace::open_session(user, path)`。管理权限变更后，重新读取会话和授权列表。
 

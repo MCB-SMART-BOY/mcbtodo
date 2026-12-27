@@ -12,6 +12,6 @@ runs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: MCB-SMART-BOY/meros
-        ref: f22307b8a10d19131031d324f9487e885cd88b52
+        ref: 064ea64e8e6741dd28ad2b7adbf0da5e61d683bf
         path: meros
         persist-credentials: false
