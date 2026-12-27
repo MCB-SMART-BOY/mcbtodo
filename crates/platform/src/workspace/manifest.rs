@@ -86,6 +86,13 @@ pub fn manifest_text(control: &Path) -> Result<(Id, String)> {
     Ok((id, text))
 }
 
+/// Only a manifest with a supported source fingerprint qualifies.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error(
+    "earlier SQLite format. Stop the old service and run `mcbtodo upgrade SOURCE NEW_ROOT` with a new directory"
+)]
+pub struct UpgradeRequired;
+
 pub fn read_manifest(control: &Path) -> Result<Id> {
     let (id, text) = manifest_text(control)?;
     if text != manifest_for(id, CURRENT_CONTRACT) {
@@ -95,9 +102,7 @@ pub fn read_manifest(control: &Path) -> Result<Id> {
                 .any(|source| text == manifest_for(id, source)),
             "unknown workspace format or contract"
         );
-        anyhow::bail!(
-            "earlier SQLite format. Stop the old service and run `mcbtodo upgrade SOURCE NEW_ROOT` with a new directory"
-        );
+        anyhow::bail!(UpgradeRequired);
     }
     Ok(id)
 }

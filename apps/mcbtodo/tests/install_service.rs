@@ -60,8 +60,10 @@ fn installed_daemon_writes_user_unit_without_a_checkout() -> Result<()> {
     fs::write(&unit, "[Service]\nExecStart=/custom/mcbtodo-daemon\n")?;
     let output = install(Some(&config))?;
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("already exists"));
-    assert!(String::from_utf8_lossy(&output.stderr).contains(executable.to_str().unwrap()));
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains("service unit differs"));
+    assert!(!diagnostic.contains(executable.to_str().unwrap()));
+    assert!(!diagnostic.contains("/custom/"));
     assert_eq!(
         fs::read_to_string(&unit)?,
         "[Service]\nExecStart=/custom/mcbtodo-daemon\n"
