@@ -86,7 +86,7 @@ pub struct EditReceipt {
     pub conflicts: Vec<crate::CalendarItem>,
     pub preview: bool,
     pub changed: bool,
-    pub projection_updated: bool,
+    pub projection_warning: Option<crate::ProjectionWarning>,
 }
 
 /// The preimage digest pins the change even if the current bytes recur.

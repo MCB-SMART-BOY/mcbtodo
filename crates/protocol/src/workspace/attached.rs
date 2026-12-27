@@ -222,7 +222,10 @@ pub(super) fn exchange(
 pub fn serve_attached(
     root: &Path,
     identity: (Id, Id),
-    mut dispatch: impl FnMut(Caller, Command) -> Option<Result<Reply, (Option<FailureCode>, String)>>,
+    mut dispatch: impl FnMut(
+        Caller,
+        Command,
+    ) -> Option<Result<Reply, (Option<FailureCode>, Option<FailureReason>)>>,
 ) -> Result<(), ProtocolError> {
     let key = secret();
     let mut input = io::stdin().lock();
@@ -241,10 +244,7 @@ pub fn serve_attached(
         let id = request_id(&operation);
         let response = dispatch(caller, operation)
             .ok_or_else(|| ProtocolError::OutcomeUnknown("workspace needs recovery".into()))?
-            .map_err(|(code, detail)| match code {
-                Some(code) => Failure::rejected(code, id, detail),
-                None => Failure::unknown(FailureCode::Unavailable, id, detail),
-            });
+            .map_err(|(code, reason)| Failure::from_owner(id, code, reason));
         write_result(&mut out, response)?;
     }
     Ok(())

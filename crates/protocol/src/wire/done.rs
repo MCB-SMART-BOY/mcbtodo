@@ -41,7 +41,7 @@ fn complete_receipt_or_error_across_utf8_frame_boundaries() {
         completed: true,
         event_id: Some(Uuid::nil()),
         unlocked: vec![item],
-        projection_updated: true,
+        projection_warning: None,
     });
     let mut bytes = vec![];
     write_done(&mut bytes, receipt.clone()).unwrap();
@@ -72,7 +72,7 @@ fn lost_batch_continuation_reports_unknown_after_one_write() {
                     event_id: Some(Uuid::nil()),
                 }],
                 unlocked: vec![],
-                projection_updated: true,
+                projection_warning: None,
             }),
         )
         .unwrap();

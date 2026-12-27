@@ -35,6 +35,14 @@ pub enum Purpose<'a> {
     Workspace(Option<&'a Path>),
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum UnitError {
+    #[error("cannot read the service unit")]
+    Read(#[source] std::io::Error),
+    #[error("service unit differs from the expected mcbtodo serve template")]
+    Mismatch,
+}
+
 pub struct Inspection {
     pub path: PathBuf,
     pub state: Result<State>,
@@ -150,7 +158,7 @@ fn nixos_target(core: &Path, link: &Path) -> Option<PathBuf> {
 }
 
 fn check_file(path: &Path, core: &Path) -> Result<()> {
-    let meta = fs::symlink_metadata(path)?;
+    let meta = fs::symlink_metadata(path).map_err(UnitError::Read)?;
     let mask = (meta.is_file() && meta.len() == 0)
         || fs::read_link(path).is_ok_and(|p| p == Path::new("/dev/null"));
     ensure!(!mask, "{UNIT} is masked");
@@ -158,20 +166,40 @@ fn check_file(path: &Path, core: &Path) -> Result<()> {
     // Never follow a user link, block on a FIFO or print private unit arguments.
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let len = expected.len() as u64;
-    let mut bytes = Vec::new();
-    ensure!(
-        meta.is_file()
-            && meta.len() == len
-            && open(path, flags, Mode::empty()).is_ok_and(|fd| fs::File::from(fd)
-                .take(len + 1)
-                .read_to_end(&mut bytes)
-                .is_ok())
-            && bytes == expected.as_bytes(),
-        "{} already exists. Expected {} serve. Review the mcbtodo serve unit without overwriting it",
-        path.display(),
-        core.display()
-    );
+    ensure!(meta.is_file() && meta.len() == len, UnitError::Mismatch);
+    let fd = open(path, flags, Mode::empty()).map_err(|e| UnitError::Read(e.into()))?;
+    check_contents(fs::File::from(fd), expected.as_bytes())?;
     Ok(())
+}
+
+fn check_contents(reader: impl Read, expected: &[u8]) -> Result<(), UnitError> {
+    let mut bytes = Vec::new();
+    reader
+        .take(expected.len() as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(UnitError::Read)?;
+    if bytes != expected {
+        return Err(UnitError::Mismatch);
+    }
+    Ok(())
+}
+
+#[test]
+fn unit_read_failure_is_distinct_from_a_template_mismatch() {
+    let fail = std::io::empty().chain(BrokenReader);
+    struct BrokenReader;
+    impl Read for BrokenReader {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(ErrorKind::PermissionDenied.into())
+        }
+    }
+    assert!(
+        matches!(check_contents(fail, b"unit"), Err(UnitError::Read(e)) if e.kind() == ErrorKind::PermissionDenied)
+    );
+    assert!(matches!(
+        check_contents(&b"edit"[..], b"unit"),
+        Err(UnitError::Mismatch)
+    ));
 }
 
 fn property<'a>(state: &'a str, name: &str) -> Result<&'a str> {
@@ -308,7 +336,7 @@ pub fn inspect(home: &Path, core: &Path, purpose: Purpose<'_>) -> Inspection {
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
                 other => {
                     path = candidate;
-                    other.context("cannot inspect systemd unit")?;
+                    other.map_err(UnitError::Read)?;
                     found = true;
                     break;
                 }

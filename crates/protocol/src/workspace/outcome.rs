@@ -1,7 +1,8 @@
 //! Operation-specific response validation shared by the SDK and workspace transports.
 use super::{Command, Id, ProtocolError};
 use super::{Cursor, Reply};
-pub use mcbtodo_domain::workspace::service::FailureCode;
+use mcbtodo_domain::workspace::service::OperationEffect;
+pub use mcbtodo_domain::workspace::service::{FailureCode, FailureReason};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -23,7 +24,7 @@ enum Decision {
 }
 
 /// Only a definite rejection matching this request proves non-admission.
-/// Classification and SDK messages use the code, never the private diagnostic.
+/// Host diagnostics must never enter local, attached or remote frames.
 #[derive(Error, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[error("{code}")]
@@ -31,7 +32,7 @@ pub struct Failure {
     pub code: FailureCode,
     pub request_id: Option<Id>,
     decision: Decision,
-    detail: String,
+    pub reason: Option<FailureReason>,
 }
 
 impl std::fmt::Debug for Failure {
@@ -40,33 +41,48 @@ impl std::fmt::Debug for Failure {
             .field("code", &self.code)
             .field("request_id", &self.request_id)
             .field("decision", &self.decision)
+            .field("reason", &self.reason)
             .finish_non_exhaustive()
     }
 }
 
 impl Failure {
-    pub fn rejected(code: FailureCode, request_id: Option<Id>, detail: impl Into<String>) -> Self {
+    pub fn rejected(code: FailureCode, request_id: Option<Id>) -> Self {
         Self {
             code,
             request_id,
             decision: Decision::Rejected,
-            detail: detail.into(),
+            reason: None,
         }
     }
 
-    pub fn unknown(code: FailureCode, request_id: Option<Id>, detail: impl Into<String>) -> Self {
+    pub fn unknown(code: FailureCode, request_id: Option<Id>) -> Self {
         Self {
             code,
             request_id,
             decision: Decision::Unknown,
-            detail: detail.into(),
+            reason: None,
         }
     }
 
-    /// Preserve the decision and retry key without exposing host diagnostics.
-    pub fn redacted(mut self) -> Self {
-        self.detail = self.code.to_string();
+    pub fn with_reason(mut self, reason: FailureReason) -> Self {
+        self.reason = Some(reason);
         self
+    }
+
+    /// The owner checks for uncertain commit *before* mapping the result.
+    /// Untyped errors never prove that no write took place.
+    pub fn from_owner(
+        id: Option<Id>,
+        code: Option<FailureCode>,
+        reason: Option<FailureReason>,
+    ) -> Self {
+        let Some(code) = code else {
+            return Self::unknown(FailureCode::Unavailable, id);
+        };
+        let mut failure = Self::rejected(code, id);
+        failure.reason = reason.filter(|r| r.code() == code);
+        failure
     }
 
     /// Only for failures while reading/authenticating the incoming request.
@@ -78,7 +94,7 @@ impl Failure {
             }
             _ => FailureCode::InvalidRequest,
         };
-        Self::rejected(code, None, error.to_string())
+        Self::rejected(code, None)
     }
 }
 
@@ -108,7 +124,11 @@ pub(super) fn validate(
 ) -> Result<Reply, ExchangeError> {
     let expected = request_id(command);
     let reply = response.map_err(|failure| {
-        if failure.request_id != expected {
+        if failure.request_id != expected
+            || failure
+                .reason
+                .is_some_and(|r| r.code() != failure.code || failure.decision != Decision::Rejected)
+        {
             ExchangeError::Unknown(ProtocolError::Workspace("unrelated rejection".into()))
         } else if failure.decision == Decision::Rejected
             && failure.code != FailureCode::ReplyTooLarge
@@ -148,33 +168,18 @@ pub(super) fn validate(
 }
 
 impl ExchangeError {
-    /// Report ambiguous writes with the relevant receipt or review instructions.
+    /// Low-level callers retain evidence without embedding UI advice.
     pub fn into_protocol_error(self, command: &Command) -> ProtocolError {
-        let error = match self {
-            Self::NotSent(error) => return error,
-            // Setup must distinguish a responding owner on another root from
-            // a missing listener, without inspecting its diagnostic text.
-            Self::Rejected(failure) if failure.code == FailureCode::RootChanged => {
-                return failure.into();
-            }
-            Self::Rejected(failure) => return ProtocolError::Workspace(failure.detail),
-            Self::Unknown(ProtocolError::WorkspaceFailure(failure)) => {
-                ProtocolError::Workspace(failure.detail)
-            }
-            Self::Unknown(error) => error,
-        };
-        use mcbtodo_domain::workspace::service::OperationEffect;
-        match command.policy().effect {
-            OperationEffect::ReadOnly => error,
-            OperationEffect::Receipt(id) => ProtocolError::OutcomeUnknown(format!(
-                "{error}. Check receipt {id} or retry the identical request"
-            )),
-            OperationEffect::Plan => ProtocolError::OutcomeUnknown(format!(
-                "{error}. Check plan list and show before retrying"
-            )),
-            OperationEffect::Administration => ProtocolError::OutcomeUnknown(format!(
-                "{error}. Inspect grants, users or audit before retrying"
-            )),
+        match self {
+            Self::NotSent(error) => error,
+            Self::Rejected(failure) => failure.into(),
+            Self::Unknown(source) => match command.policy().effect {
+                OperationEffect::ReadOnly => source,
+                effect => ProtocolError::WorkspaceUnknown {
+                    effect,
+                    source: Box::new(source),
+                },
+            },
         }
     }
 }
@@ -217,34 +222,43 @@ fn scoped_recovery_distinguishes_receipts_plans_and_administration() {
         base: base.clone(),
         actions: vec![],
     });
-    let advice = |operation| {
-        let ProtocolError::OutcomeUnknown(message) = lost(operation) else {
-            panic!("expected reconciliation advice");
+    let effect = |operation| {
+        let ProtocolError::WorkspaceUnknown { effect, .. } = lost(operation) else {
+            panic!("expected unknown write");
         };
-        message
+        effect
     };
-    assert!(advice(write.clone()).contains(&format!("Check receipt {id}")));
+    assert_eq!(effect(write.clone()), OperationEffect::Receipt(id));
     let publish = plan(PlanRequest::Apply {
         id,
         proof: String::new(),
     });
-    assert!(advice(publish).contains("Check plan list and show"));
+    assert_eq!(effect(publish), OperationEffect::Plan);
     for operation in [Admin::Revoke { id }, Admin::Users] {
         let edit = Command::AdminAt {
             base: base.clone(),
             operation,
         };
-        assert!(advice(edit).contains("Inspect grants, users or audit"));
+        assert_eq!(effect(edit), OperationEffect::Administration);
     }
-    let rejected = Failure::rejected(FailureCode::PermissionDenied, Some(id), "denied");
+    let rejected = Failure::rejected(FailureCode::PermissionDenied, Some(id));
     let result = validate(&write, None, Err(rejected)).unwrap_err();
     assert!(matches!(
         result.into_protocol_error(&write),
-        ProtocolError::Workspace(_)
+        ProtocolError::WorkspaceFailure(f) if f.code == FailureCode::PermissionDenied
     ));
     assert!(matches!(
         ExchangeError::NotSent(ProtocolError::Workspace("offline".into()))
             .into_protocol_error(&write),
         ProtocolError::Workspace(_)
     ));
+}
+
+#[test]
+fn admission_never_serializes_host_diagnostics() {
+    let error = ProtocolError::Workspace("private-path-123".into());
+    let value = serde_json::to_value(Failure::admission(error)).unwrap();
+    assert!(value.get("detail").is_none(), "diagnostic field escaped");
+    assert_eq!(value["decision"], "rejected");
+    assert_eq!(value["code"], "invalid_request");
 }

@@ -99,9 +99,107 @@ pub struct NoteRevision {
     pub included: bool,
 }
 
+/// One-based row in this preview, never a durable identity or permission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanIssue {
+    pub row: Option<usize>,
+    pub reason: PlanIssueReason,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanIssueReason {
+    #[error("与原值相同，请调整或跳过")]
+    NoChange,
+    #[error("同一项工作有重复改动，请保留一项")]
+    DuplicateField,
+    #[error("同一时段被多次修改")]
+    DuplicateInterval,
+    #[error("同一工作的多条时段变更请一起勾选或取消")]
+    PartialIntervals,
+    #[error("原时段已变化，请按最新日程重新安排")]
+    IntervalChanged,
+    #[error("请同时选择前置项或调整依赖")]
+    PrerequisiteUnselected,
+    #[error("工作或前置项已移出当前范围，请重新拟定计划")]
+    OutsideScope,
+    #[error("至少选择一项改动")]
+    EmptySelection,
+    #[error("范围资料已变化，请重新阅读并起草计划")]
+    NotesChanged,
+    #[error("依赖形成环路，请检查前置项")]
+    Cycle,
+    #[error("改动不满足当前工作约束，请重新核对")]
+    Invalid,
+    #[error("已保存，请重新打开计划后核对")]
+    Unavailable,
+    #[error("时区已变化，请重新拟定排期")]
+    TimezoneChanged,
+    #[error("工作已变化，请重新查看或跳过此项")]
+    RevisionChanged,
+    #[error("新建工作已被修改")]
+    CreatedChanged,
+    #[error("新建工作已有后续事件")]
+    CreatedHistory,
+    #[error("另一份已提交计划引用了新建工作")]
+    CreatedReferenced,
+    #[error("新建工作已存在其他关系")]
+    CreatedRelations,
+    #[error("新建工作或依赖已加入集合")]
+    CreatedCollected,
+    #[serde(other)]
+    #[error("出现无法识别的阻断项，请重新核对")]
+    Unknown,
+}
+
+impl PlanIssueReason {
+    pub fn at(self, row: usize) -> PlanIssue {
+        PlanIssue {
+            row: Some(row),
+            reason: self,
+        }
+    }
+}
+
+impl From<PlanIssueReason> for PlanIssue {
+    fn from(reason: PlanIssueReason) -> Self {
+        Self { row: None, reason }
+    }
+}
+
+impl std::fmt::Display for PlanIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(n) = self.row {
+            write!(f, "第 {n} 项 · ")?;
+        }
+        self.reason.fmt(f)
+    }
+}
+
+/// Advisory only. The location refers to the reviewed work, never a hidden peer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanConflict {
+    pub row: Option<usize>,
+    pub work: Option<Id>,
+    pub hidden: bool,
+    pub detail: String,
+}
+
+impl std::fmt::Display for PlanConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(work) = self.work {
+            write!(f, "{work} · ")?;
+        }
+        if let Some(n) = self.row {
+            write!(f, "第 {n} 行 · ")?;
+        }
+        f.write_str(&self.detail)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayPlan {
-    /// Keep historical record encodings (and their proofs) byte-for-byte.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis: Option<Box<PlanBasis>>,
     pub id: Id,
@@ -110,11 +208,31 @@ pub struct DayPlan {
     pub proof: String,
     pub rows: Vec<PlanRow>,
     /// Advisory overlap notices. Only issues block a decision.
-    pub conflicts: Vec<String>,
-    pub issues: Vec<String>,
+    pub conflicts: Vec<PlanConflict>,
+    pub issues: Vec<PlanIssue>,
 }
 
 impl DayPlan {
+    /// Approval covers intent and validation, excluding translations, UI
+    /// labels, and the proof itself. Callers must bind the actual revisions
+    /// and calendar observations alongside this value.
+    pub fn approval(&self) -> impl Serialize + '_ {
+        let rows: Vec<_> = self
+            .rows
+            .iter()
+            .map(|r| (r.id, r.selected, &r.edit))
+            .collect();
+        (
+            "plan-v2",
+            self.id,
+            self.status,
+            &self.source,
+            &self.basis,
+            rows,
+            &self.issues,
+        )
+    }
+
     pub fn choices(&self) -> Vec<PlanChoice> {
         self.rows
             .iter()

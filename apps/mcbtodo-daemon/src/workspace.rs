@@ -11,7 +11,9 @@ use mcbtodo_platform::{WorkspacePaths, local_transport::UnixSocketConnection};
 use mcbtodo_ports::transport::{LocalConnection, LocalPeer};
 use mcbtodo_protocol::{
     ProtocolError,
-    workspace::{Failure, FailureCode, read_authorized, request_id, secret, write_result},
+    workspace::{
+        Failure, FailureCode, FailureReason, read_authorized, request_id, secret, write_result,
+    },
 };
 use rustix::net::{Shutdown, shutdown};
 use std::{
@@ -136,9 +138,12 @@ fn decision(
             .err()
             .unwrap_or_else(|| anyhow::anyhow!("unknown commit outcome")));
     }
-    Ok(reply.map_err(|e| match e.downcast_ref::<FailureCode>() {
-        Some(&code) => Failure::rejected(code, id, e.to_string()),
-        None => Failure::unknown(FailureCode::Unavailable, id, format!("{e:#}")),
+    Ok(reply.map_err(|e| {
+        Failure::from_owner(
+            id,
+            e.downcast_ref::<FailureCode>().copied(),
+            e.downcast_ref::<FailureReason>().copied(),
+        )
     }))
 }
 
@@ -259,7 +264,6 @@ fn local_exchange(
         request,
         dispatch,
         UnixSocketConnection::set_deadline,
-        std::convert::identity,
     )
 }
 
@@ -268,7 +272,6 @@ fn respond<S: io::Write>(
     request: Result<(Caller, Command), ProtocolError>,
     dispatch: &impl Fn(Caller, Command) -> Result<Result<Reply, Failure>>,
     set_deadline: impl FnOnce(&mut S, Instant),
-    map_failure: impl FnOnce(Failure) -> Failure,
 ) -> Result<()> {
     let result = match request {
         Ok((caller, command)) => dispatch(caller, command)?,
@@ -281,7 +284,7 @@ fn respond<S: io::Write>(
         Err(error) => Err(Failure::admission(error)),
     };
     set_deadline(stream, Instant::now() + TRANSFER);
-    if write_result(stream, result.map_err(map_failure)).is_err() {
+    if write_result(stream, result).is_err() {
         eprintln!("mcbtodo serve: could not send workspace result");
     }
     Ok(())
@@ -344,7 +347,7 @@ fn uncertain_write_closes_the_whole_service_and_returns_no_rejection_frame() -> 
                 .contains("unknown commit outcome")
         );
         assert!(
-            matches!(client.join().unwrap(),Err(ProtocolError::OutcomeUnknown(msg)) if msg.contains(&request_id.to_string()))
+            matches!(client.join().unwrap(),Err(ProtocolError::WorkspaceUnknown{effect:mcbtodo_domain::workspace::service::OperationEffect::Receipt(id), ..}) if id == request_id)
         );
         Ok(())
     })?;

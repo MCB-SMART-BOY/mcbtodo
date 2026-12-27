@@ -41,6 +41,16 @@ pub struct Unlocked {
     pub title: String,
 }
 
+/// Secondary status after publication. No warning authorizes resubmission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectionWarning {
+    Pending,
+    RefreshFailed,
+    InvalidGraph,
+    StoreUnavailable,
+}
+
 /// Feedback for this submission only. A retry never replays an old unlock.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DoneReceipt {
@@ -50,7 +60,7 @@ pub struct DoneReceipt {
     pub completed: bool,
     pub event_id: Option<Id>,
     pub unlocked: Vec<Unlocked>,
-    pub projection_updated: bool,
+    pub projection_warning: Option<crate::ProjectionWarning>,
 }
 
 /// Upper bound on nonblank input lines, before resolving duplicate targets.
@@ -71,7 +81,7 @@ pub struct DoneBatchReceipt {
     pub items: Vec<DoneItem>,
     /// Direct successors that became actionable and remain so after the batch.
     pub unlocked: Vec<Unlocked>,
-    pub projection_updated: bool,
+    pub projection_warning: Option<crate::ProjectionWarning>,
 }
 
 /// Namespace used to derive the executable Task created from an Inbox entry.

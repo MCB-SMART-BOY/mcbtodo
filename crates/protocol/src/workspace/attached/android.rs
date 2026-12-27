@@ -69,7 +69,10 @@ impl Attached {
         open: impl FnOnce(&Path) -> Result<((Id, Id), D), ProtocolError> + Send + 'static,
     ) -> Result<Self, ProtocolError>
     where
-        D: FnMut(Caller, Command) -> Option<Result<Reply, (Option<FailureCode>, String)>>,
+        D: FnMut(
+            Caller,
+            Command,
+        ) -> Option<Result<Reply, (Option<FailureCode>, Option<FailureReason>)>>,
     {
         let endpoint = endpoint(socket, root)?;
         let mut owners = OWNERS
@@ -138,17 +141,18 @@ fn execute(
     identity: (Id, Id),
     key: &str,
     mut frame: &[u8],
-    dispatch: &mut impl FnMut(Caller, Command) -> Option<Result<Reply, (Option<FailureCode>, String)>>,
+    dispatch: &mut impl FnMut(
+        Caller,
+        Command,
+    )
+        -> Option<Result<Reply, (Option<FailureCode>, Option<FailureReason>)>>,
 ) -> Result<Response, ProtocolError> {
     let response = match read_authorized(&mut frame, root, identity, key) {
         Ok((caller, command)) => {
             let id = request_id(&command);
             dispatch(caller, command)
                 .ok_or_else(|| ProtocolError::OutcomeUnknown("workspace needs recovery".into()))?
-                .map_err(|(code, detail)| match code {
-                    Some(code) => Failure::rejected(code, id, detail),
-                    None => Failure::unknown(FailureCode::Unavailable, id, detail),
-                })
+                .map_err(|(code, reason)| Failure::from_owner(id, code, reason))
         }
         Err(ProtocolError::WorkspaceFailure(failure)) => Err(failure),
         Err(error) => return Err(error),

@@ -43,6 +43,35 @@ pub struct Capabilities {
     pub operations: Vec<Capability>,
 }
 
+/// Public business reasons disclose no document, credential or service detail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureReason {
+    #[error("plan proof expired")]
+    StalePlanProof,
+    #[error("expected revision changed")]
+    StaleVersion,
+    #[error("plan already decided")]
+    PlanDecided,
+    #[error("review blocking plan issues")]
+    PlanBlocked,
+    #[error("use the reviewed plan operation")]
+    PlanRequired,
+    #[error("review in the original time zone")]
+    PlanTimezoneMismatch,
+}
+
+impl FailureReason {
+    pub fn code(self) -> FailureCode {
+        match self {
+            Self::PlanRequired | Self::PlanTimezoneMismatch => FailureCode::InvalidRequest,
+            Self::PlanBlocked | Self::PlanDecided | Self::StalePlanProof | Self::StaleVersion => {
+                FailureCode::Conflict
+            }
+        }
+    }
+}
+
 /// Stable error categories. A code alone never proves whether a write landed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]

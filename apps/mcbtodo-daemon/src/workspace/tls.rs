@@ -61,13 +61,9 @@ impl Listener {
         let conn = ServerConnection::new(Arc::clone(&self.config))?;
         let mut stream = StreamOwned::new(conn, socket);
         let request = read_remote_authorized(&mut stream, identity);
-        respond(
-            &mut stream,
-            request,
-            dispatch,
-            |tls, expires| tls.sock.set_deadline(expires),
-            Failure::redacted,
-        )?;
+        respond(&mut stream, request, dispatch, |tls, expires| {
+            tls.sock.set_deadline(expires)
+        })?;
         if !stream.conn.is_handshaking() {
             stream.conn.send_close_notify();
             let _ = stream.flush();

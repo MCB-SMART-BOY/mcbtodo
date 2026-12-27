@@ -19,7 +19,7 @@ use mcbtodo_domain::{
         service::{Command, Reply},
     },
 };
-pub use outcome::{ExchangeError, Failure, FailureCode, request_id};
+pub use outcome::{ExchangeError, Failure, FailureCode, FailureReason, request_id};
 pub use remote::DeadlineTcp;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -120,17 +120,12 @@ fn read_call(
         None => call.root.is_empty() && call.identity == Some(identity),
     };
     if !matches_root {
-        return Err(Failure::rejected(
-            FailureCode::RootChanged,
-            id,
-            "workspace root or epoch changed. Reconnect explicitly",
-        )
-        .into());
+        return Err(Failure::rejected(FailureCode::RootChanged, id).into());
     }
     let caller = call
         .access
         .authenticate(local.map(|(_, key)| key), identity)
-        .map_err(|e| Failure::rejected(FailureCode::Authentication, id, e.to_string()))?;
+        .map_err(|_| Failure::rejected(FailureCode::Authentication, id))?;
     Ok((caller, call.operation))
 }
 
@@ -156,11 +151,7 @@ fn write_limited_result(
                 Err(f) => f.request_id,
                 _ => None,
             };
-            let failure = Failure::unknown(
-                FailureCode::ReplyTooLarge,
-                id,
-                "workspace reply exceeds 65 MiB",
-            );
+            let failure = Failure::unknown(FailureCode::ReplyTooLarge, id);
             wire::write(writer, &Err::<Reply, _>(failure))
         }
         other => other,
@@ -373,15 +364,14 @@ mod tests {
     fn public_failures_keep_decisions_and_request_ids_without_host_diagnostics() {
         let request_id = Some(Id::new_v4());
         for failure in [
-            Failure::rejected(FailureCode::PermissionDenied, request_id, "private detail"),
-            Failure::unknown(FailureCode::Unavailable, request_id, "private detail"),
+            Failure::rejected(FailureCode::PermissionDenied, request_id),
+            Failure::unknown(FailureCode::Unavailable, request_id),
         ] {
-            let before = serde_json::to_value(&failure).unwrap();
-            let after = serde_json::to_value(failure.redacted()).unwrap();
-            assert_ne!(before["detail"], after["detail"]);
-            for key in ["code", "decision", "request_id"] {
-                assert_eq!(before[key], after[key]);
-            }
+            let value = serde_json::to_value(&failure).unwrap();
+            assert_eq!(value["request_id"], request_id.unwrap().to_string());
+            assert_eq!(value["code"], serde_json::to_value(failure.code).unwrap());
+            assert!(value.get("detail").is_none());
+            assert!(value.get("decision").is_some());
         }
     }
 
@@ -455,8 +445,8 @@ mod tests {
                 }
                 drop(peer);
                 assert!(
-                    matches!(sent.join().unwrap(), Err(ProtocolError::OutcomeUnknown(msg))
-                    if msg.contains(&request_id.to_string()))
+                    matches!(sent.join().unwrap(), Err(ProtocolError::WorkspaceUnknown{effect: mcbtodo_domain::workspace::service::OperationEffect::Receipt(id), ..})
+                    if id == request_id)
                 );
             });
         }

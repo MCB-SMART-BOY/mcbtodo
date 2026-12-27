@@ -2,7 +2,7 @@
 //! the Linux service. Only the verified desktop has the other pipe endpoints.
 use anyhow::{Result, ensure};
 use mcbtodo_application::workspace::{Resident, Workspace};
-use mcbtodo_domain::workspace::service::FailureCode;
+use mcbtodo_domain::workspace::service::{FailureCode, FailureReason};
 use std::path::Path;
 
 pub(super) fn run(root: &Path) -> Result<()> {
@@ -19,7 +19,12 @@ pub(super) fn run(root: &Path) -> Result<()> {
         if resident.uncertain() {
             return None;
         }
-        Some(result.map_err(|e| (e.downcast_ref::<FailureCode>().copied(), format!("{e:#}"))))
+        Some(result.map_err(|e| {
+            (
+                e.downcast_ref::<FailureCode>().copied(),
+                e.downcast_ref::<FailureReason>().copied(),
+            )
+        }))
     })?;
     Ok(())
 }

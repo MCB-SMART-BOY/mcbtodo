@@ -122,7 +122,7 @@ fn unknown_is_never_local_retry() {
         send(Ok(Reply::Receipt(test.receipt()))).unwrap(),
         Reply::Receipt(test.receipt())
     );
-    let fail = |id| send(Err(Failure::rejected(FailureCode::Conflict, id, "test")));
+    let fail = |id| send(Err(Failure::rejected(FailureCode::Conflict, id)));
     assert!(
         matches!(fail(Some(test.id)), Err(ExchangeError::Rejected(f)) if f.code == FailureCode::Conflict && f.request_id == Some(test.id))
     );
@@ -236,7 +236,7 @@ fn missing_admin_or_preview_replies_do_not_misreport_reads_as_writes() {
         attempt(&Command::Admin(Admin::AddUser {
             name: "demo".into()
         })),
-        ProtocolError::OutcomeUnknown(_)
+        ProtocolError::WorkspaceUnknown { .. }
     ));
     let Command::Scoped { operation, .. } = Example::new().command() else {
         unreachable!()
