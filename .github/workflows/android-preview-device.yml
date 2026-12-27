@@ -1,0 +1,116 @@
+name: Android signed preview transfer
+
+on:
+  workflow_dispatch:
+    inputs:
+      preview_3_asset_id:
+        description: Original signed preview 0.2.1 APK (code 3), acceptance draft asset ID
+        type: string
+        required: true
+      preview_4_asset_id:
+        description: Original signed preview 0.3.0-rc.1 APK (code 4), acceptance draft asset ID
+        type: string
+        required: true
+      preview_5_asset_id:
+        description: Signed 0.3.0-migration.1 export-only preview APK (code 5), release asset ID
+        type: string
+        required: true
+      preview_5_sha256:
+        description: SHA-256 of the signed preview export APK, 64 hex digits
+        type: string
+        required: true
+      asset_id:
+        description: Signed GPUI 0.12.0 production APK (code 5), release asset ID
+        type: string
+        required: true
+      sha256:
+        description: SHA-256 of the signed production APK, 64 hex digits
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  transfer:
+    if: github.repository == 'MCB-SMART-BOY/mcbtodo'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      OLD_VERSION: preview
+      PREVIEW_3_ID: ${{ inputs.preview_3_asset_id }}
+      PREVIEW_4_ID: ${{ inputs.preview_4_asset_id }}
+      PREVIEW_5_ID: ${{ inputs.preview_5_asset_id }}
+      PREVIEW_5_SHA: ${{ inputs.preview_5_sha256 }}
+      ASSET_ID: ${{ inputs.asset_id }}
+      EXPECTED_SHA256: ${{ inputs.sha256 }}
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      # Keep RELEASE_TOKEN in the download step, before repository code or SDK tools run.
+      - name: Stage four same-repository release assets without publishing the old previews
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for id in "$PREVIEW_3_ID" "$PREVIEW_4_ID" "$PREVIEW_5_ID" "$ASSET_ID"; do
+            [[ "$id" =~ ^[1-9][0-9]{0,18}$ ]]
+          done
+          for sha in "$PREVIEW_5_SHA" "$EXPECTED_SHA256"; do
+            [[ "$sha" =~ ^[0-9a-fA-F]{64}$ ]]
+          done
+          token="$RELEASE_TOKEN"
+          unset RELEASE_TOKEN
+          umask 077
+          dir="$RUNNER_TEMP/mcbtodo-android-preview"
+          mkdir -m 700 "$dir"
+          stage_preview_asset() {
+            local asset="$1" name="$2" digest="$3"
+            printf 'header = "Authorization: Bearer %s"\n' "$token" |
+              curl --disable --config - --fail --silent --show-error --location --retry 3 \
+                --proto '=https' --proto-redir '=https' --max-filesize 536870912 \
+                --header 'Accept: application/octet-stream' \
+                "https://api.github.com/repos/MCB-SMART-BOY/mcbtodo/releases/assets/$asset" \
+                --output "$dir/$name"
+            printf '%s  %s\n' "$digest" "$dir/$name" | sha256sum --check -
+          }
+          stage_preview_asset "$PREVIEW_3_ID" preview-3.apk 72bd70fe2a68e0ad29c81b8fcc9533c6b61dad9b9db6db79ba0b1c147fb480cb
+          stage_preview_asset "$PREVIEW_4_ID" preview-4.apk b37689bbd3a2e57e6e7739f525c49d5815e52733ccd2fee56729abe18ed7fcbf
+          stage_preview_asset "$PREVIEW_5_ID" preview-5.apk "$PREVIEW_5_SHA"
+          stage_preview_asset "$ASSET_ID" candidate.apk "$EXPECTED_SHA256"
+          unset token
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the Android SDK and offline text recognition
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "build-tools;37.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
+          sudo chown "$USER" /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+      - name: Test the preview transfer driver without a device
+        run: |
+          cargo +stable test --locked -p mcbtodo-xtask --bin xtask android_device::
+      - name: Exercise preview 3 to 4 to 5, SAF export and new GPUI import on API 35
+        timeout-minutes: 18
+        run: |
+          cargo +stable xtask android-device --old preview \
+            --asset-id "$ASSET_ID" --sha256 "$EXPECTED_SHA256"
+      - name: Retain only synthetic screen evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-preview-transfer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mcbtodo-android-preview/evidence/
+          if-no-files-found: warn
+          retention-days: 14
