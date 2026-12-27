@@ -536,6 +536,8 @@ fn daily_tools_require_explicit_local_write_authority_and_exact_inputs() {
 fn rejects_invalid_arguments_and_unsupported_requests() {
     let mut unsupported = modern(json!(4), "server/discover", json!({}));
     unsupported["params"]["_meta"][PROTOCOL_VERSION] = json!("1900-01-01");
+    let mut malformed = modern(json!(8), "server/discover", json!({}));
+    malformed["params"]["_meta"][PROTOCOL_VERSION] = json!("PRIVATE_METADATA\nfile:///example");
     let responses = exchange(&[
         call(1, "calendar_day", json!({"date": "2026-02-30"})),
         call(2, "list_projects", json!({"path": "/tmp"})),
@@ -545,14 +547,18 @@ fn rejects_invalid_arguments_and_unsupported_requests() {
         json!({"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "list_projects"}}),
         call(6, "list_tasks", json!({"project_id": null})),
         call(7, "calendar_day", json!({"date": "0000-01-01"})),
+        malformed,
     ]);
-    assert_eq!(responses.len(), 7);
+    assert_eq!(responses.len(), 8);
     for index in [0, 1, 5, 6] {
         assert_eq!(responses[index]["result"]["isError"], true);
     }
     assert_eq!(responses[2]["error"]["code"], -32602);
     assert_eq!(responses[3]["error"]["code"], -32022);
+    assert_eq!(responses[3]["error"]["data"]["requested"], "1900-01-01");
     assert_eq!(responses[4]["error"]["code"], -32602);
+    assert_eq!(responses[7]["error"]["code"], -32602);
+    assert!(!responses[7].to_string().contains("PRIVATE_METADATA"));
 }
 
 #[test]

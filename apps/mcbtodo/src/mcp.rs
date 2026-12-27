@@ -249,6 +249,10 @@ impl Server<'_> {
                 );
             };
             if version != VERSION {
+                // Only a version identifier belongs in the requested field.
+                if mcbtodo_domain::time::parse_date(version).is_err() {
+                    return rpc_error(id, -32602, "Expected a YYYY-MM-DD protocol version");
+                }
                 return json!({"jsonrpc": "2.0", "id": id, "error": {
                     "code": -32022, "message": "Unsupported protocol version",
                     "data": {"supported": [VERSION], "requested": version}

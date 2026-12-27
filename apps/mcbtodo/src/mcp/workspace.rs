@@ -546,7 +546,7 @@ fn describe(error: WorkspaceError) -> Failure {
     let (action, advice) = match error.recovery() {
         Some(OperationEffect::Receipt(_)) => (
             "check_receipt",
-            "Check the original request receipt under the same identity and scope. A missing receipt is inconclusive.",
+            "Use mcbtodo workspace receipt with the request UUID, original identity, workspace and scope. A missing receipt is inconclusive.",
         ),
         Some(OperationEffect::Plan) if error.plan_id.is_some() => (
             "check_plan",
@@ -606,6 +606,53 @@ fn describe(error: WorkspaceError) -> Failure {
         }
     }
     failure
+}
+
+#[cfg(test)]
+#[test]
+fn uncertain_plan_checks_the_original_decision_or_draft_once() {
+    let id = Id::new_v4();
+    let scope = Id::new_v4();
+    for (name, args, action, key) in [
+        (
+            "daily_plan_apply",
+            json!({"id":id,"proof":"PRIVATE_PROOF"}),
+            "check_plan",
+            Some(id),
+        ),
+        (
+            "daily_plan_draft",
+            json!({"edits":[{"action":"clear_due","id":id,"expected_revision":"a".repeat(64)}]}),
+            "check_plans",
+            None,
+        ),
+    ] {
+        let mut sends = 0;
+        let result = proposal(name, args.as_object().unwrap(), Some(scope), |_| {
+            sends += 1;
+            Err(anyhow::anyhow!("PRIVATE_DETAIL").context(WorkspaceError {
+                phase: Phase::Unknown,
+                cause: ClientError::Timeout,
+                code: None,
+                reason: None,
+                effect: OperationEffect::Plan,
+                scope: Some(scope),
+                plan_id: key,
+                request_id: None,
+            }))
+        })
+        .unwrap_err()
+        .result();
+        assert_eq!(sends, 1);
+        assert_eq!(result["isError"], true);
+        let error = &result["structuredContent"];
+        assert_eq!(error["outcome"], "unknown");
+        assert_eq!(error["code"], "timeout");
+        assert_eq!(error["action"], action);
+        assert_eq!(error["scope"], json!(scope));
+        assert_eq!(error.get("plan_id").cloned(), key.map(|id| json!(id)));
+        assert!(!result.to_string().contains("PRIVATE_"));
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

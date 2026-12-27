@@ -457,8 +457,13 @@ fn query_work_items(
             .map(|value| value.as_str().ok_or_else(|| Failure::invalid(key)))
             .transpose()
     };
-    let query = work_query::parse(string("preset")?, string("query_json")?)
-        .map_err(|_| Failure::from("Supply one valid preset or a bounded version 1 query_json."))?;
+    let query = work_query::parse(string("preset")?, string("query_json")?).map_err(|error| {
+        if error.is::<work_query::InvalidDateRange>() {
+            Failure::invalid("query_json")
+        } else {
+            Failure::from("Supply one valid preset or a bounded version 1 query_json.")
+        }
+    })?;
     let as_of = string("as_of")?
         .map(DateTime::parse_from_rfc3339)
         .transpose()
@@ -474,7 +479,7 @@ fn query_work_items(
                 "Narrow the query or select fewer fields.",
             )
         } else if error.is::<work_query::InvalidDateRange>() {
-            Failure::invalid("as_of")
+            Failure::invalid("query_json")
         } else {
             Failure::read_failed()
         }
@@ -508,7 +513,7 @@ fn graph_error(error: &anyhow::Error, draft: Option<&graph_diff::Draft>) -> Opti
     // Expose only a row supplied in this request, never a Vault UUID. A
     // downstream blocked row need not itself belong to the cycle.
     let units = draft.map_or(&[][..], |d| d.units.as_slice());
-    let row = |unit: &Id| units.iter().rposition(|u| u.id == *unit);
+    let row = |unit: &Id| units.iter().position(|u| u.id == *unit);
     let (code, advice, index) = match error.downcast_ref::<mcbtodo_domain::GraphError>()? {
         Cycle { witness, .. } => (
             "cycle",
@@ -529,7 +534,15 @@ fn graph_error(error: &anyhow::Error, draft: Option<&graph_diff::Draft>) -> Opti
         DuplicateUnit(unit) => (
             "duplicate_unit",
             "Use a distinct UUID for each new work unit.",
-            row(unit),
+            // The second occurrence duplicates a draft row. A single
+            // occurrence collides with an existing Vault document.
+            units
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.id == *unit)
+                .nth(1)
+                .map(|(i, _)| i)
+                .or_else(|| row(unit)),
         ),
         DuplicateEdge { unit, .. } => ("duplicate_edge", "List each prerequisite once.", row(unit)),
     };
@@ -550,4 +563,20 @@ fn optional_id(arguments: &Map<String, Value>, name: &str) -> Option<Option<Id>>
 
 fn parse_day(date: &str) -> Option<NaiveDate> {
     parse_date(date).ok()
+}
+
+#[cfg(test)]
+#[test]
+fn uncertain_proposal_keeps_only_its_reconciliation_key() {
+    let id = Id::new_v4();
+    let error = anyhow::anyhow!("PRIVATE_STORE_PATH").context(proposal::SubmissionUnknown(id));
+    let response = submission_error(error).result();
+    assert_eq!(response["isError"], true);
+    assert_eq!(
+        response["structuredContent"],
+        json!({
+            "outcome":"unknown","code":"proposal_unconfirmed","action":"check_proposal","request_id":id
+        })
+    );
+    assert!(!response.to_string().contains("PRIVATE_STORE_PATH"));
 }
