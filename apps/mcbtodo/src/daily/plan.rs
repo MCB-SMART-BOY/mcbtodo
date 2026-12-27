@@ -135,11 +135,16 @@ fn options(mut command: String, zone: Option<chrono_tz::Tz>, scope: Option<Id>) 
     command
 }
 
+fn review_hint(id: Id, invocation: &str) -> String {
+    format!("With the original identity, review the differences with {invocation} plan show {id}.")
+}
+
 fn stale(id: Id, invocation: &str) -> Failure {
     Failure::remote(
         ErrorCode::StalePlanProof,
         format!(
-            "The plan or its work changed. Review the new differences with {invocation} plan show {id}."
+            "The plan or its work changed. {}",
+            review_hint(id, invocation)
         ),
     )
 }
@@ -356,9 +361,8 @@ pub(super) fn run(
                 Some(ErrorCode::StaleRevision | ErrorCode::StalePlanProof)
             )
         {
-            err.message.push_str(&format!(
-                ". With the original identity review the differences with {check} plan show {id}."
-            ));
+            err.message.push_str(". ");
+            err.message.push_str(&review_hint(id, check));
         }
         if err.code == Some(ErrorCode::OutcomeUnknown) {
             let command = reviewed.map_or_else(

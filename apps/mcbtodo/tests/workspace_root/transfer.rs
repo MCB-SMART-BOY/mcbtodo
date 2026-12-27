@@ -196,18 +196,25 @@ fn same_draft_needs_a_fresh_preview_after_recovery() -> Result<()> {
             "--vault", "copy", "plan", "apply", key, "--proof", proof, "--json",
         ]
     };
-    let stale = mcb(home).args(apply(proof)).output()?;
-    assert_eq!(stale.status.code(), Some(4), "{stale:?}");
-    let error = String::from_utf8_lossy(&stale.stderr);
-    assert!(stale.stdout.is_empty() && error.starts_with("mcbtodo: stale_plan_proof:"));
-    assert!(
-        error.contains(" --vault \"${VAULT_PATH:?") && error.contains(&format!("plan show {key}"))
-    );
-    assert!(!error.contains("copy") && !error.contains(proof));
-    assert_eq!(
-        json(home, &["--vault", "copy", "workspace", "head"])?,
-        restored["head"]
-    );
+    let revise = [
+        "--vault", "copy", "plan", "revise", key, "--proof", proof, "--only", "1", "--json",
+    ];
+    for args in [apply(proof).as_slice(), revise.as_slice()] {
+        let stale = mcb(home).args(args).output()?;
+        assert_eq!(stale.status.code(), Some(4), "{stale:?}");
+        let error = String::from_utf8_lossy(&stale.stderr);
+        assert!(stale.stdout.is_empty() && error.starts_with("mcbtodo: stale_plan_proof:"));
+        assert!(
+            error.contains(" --vault \"${VAULT_PATH:?")
+                && error.contains(&format!("plan show {key}"))
+        );
+        assert!(error.contains("original identity"), "{error}");
+        assert!(!error.contains("copy") && !error.contains(proof));
+        assert_eq!(
+            json(home, &["--vault", "copy", "workspace", "head"])?,
+            restored["head"]
+        );
+    }
     let reviewed = json(home, &["--vault", "copy", "plan", "show", key, "--json"])?;
     assert_eq!(reviewed["status"], "draft");
     assert_eq!(reviewed["rows"], draft["rows"]);
