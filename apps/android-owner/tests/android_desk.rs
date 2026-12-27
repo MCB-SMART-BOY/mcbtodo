@@ -17,12 +17,12 @@ use mcbtodo_domain::{
     Id,
     workspace::{
         Action,
-        service::{Command, FailureCode, Reply},
+        service::{Command, FailureCode, FailureReason, Reply},
     },
 };
 use mcbtodo_protocol::{
     ProtocolError,
-    workspace::{Access, Attached, ExchangeError, request_id, request_typed},
+    workspace::{Access, Attached, ExchangeError, Failure, request_id, request_typed},
 };
 use std::{fs, sync::mpsc, time::Duration};
 
@@ -45,7 +45,10 @@ fn backup_uses_the_live_owner_and_restores_only_the_captured_work() -> Result<()
     let captured = desk.view.cursor.clone();
     let journal = paths.state_dir().join("desktop-daily-other-window");
     paths.write_state_file(&journal, b"unresolved\n")?;
-    assert_eq!(backup()?["ok"], false);
+    assert_eq!(
+        backup()?,
+        json!({"ok":false, "stage":"ledger", "code":"pending"})
+    );
     assert!(!home.join("workspace.out.tar").exists());
     paths.write_state_file(&journal, b"")?;
     let result = backup()?;
@@ -74,7 +77,10 @@ fn backup_uses_the_live_owner_and_restores_only_the_captured_work() -> Result<()
     assert_eq!(restored.view.rows[0].item.title, "已入快照");
     drop(desk);
     fs::remove_file(home.join("workspace.out.tar"))?;
-    assert_eq!(backup()?["ok"], false);
+    assert_eq!(
+        backup()?,
+        json!({"ok":false, "stage":"owner", "code":"owner_unavailable"})
+    );
     assert!(!home.join("workspace.out.tar").exists());
     Ok(())
 }
@@ -258,7 +264,12 @@ fn restart_checks_only_the_original_receipt_even_when_it_is_missing() -> Result<
         let observed_open = |inject: bool| -> Result<Desk> {
             let tx = tx.clone();
             let _owner = Attached::start_in_process(&paths.socket_path(), &root, move |dir| {
-                let error = |e: anyhow::Error| ProtocolError::Workspace(format!("{e:#}"));
+                let error = |_: anyhow::Error| {
+                    ProtocolError::WorkspaceFailure(Failure::rejected(
+                        FailureCode::Unavailable,
+                        None,
+                    ))
+                };
                 let store = Workspace::open(dir).map_err(error)?;
                 let identity = (store.head().root, store.head().epoch);
                 let mut resident = Resident::new(store, 64).map_err(error)?;
@@ -280,14 +291,17 @@ fn restart_checks_only_the_original_receipt_even_when_it_is_missing() -> Result<
                                         Ok(Reply::Receipt(_))
                                     ));
                                 }
-                                return Some(Err((None, "injected unknown outcome".to_owned())));
+                                return Some(Err((None, None)));
                             }
                         }
                     }
                     let result = resident.handle_as(caller, command);
                     (!resident.uncertain()).then(|| {
                         result.map_err(|e| {
-                            (e.downcast_ref::<FailureCode>().copied(), format!("{e:#}"))
+                            (
+                                e.downcast_ref::<FailureCode>().copied(),
+                                e.downcast_ref::<FailureReason>().copied(),
+                            )
                         })
                     })
                 }))

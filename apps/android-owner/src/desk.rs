@@ -8,9 +8,12 @@ use mcbtodo_client::{
     },
     host::{WorkspacePaths, location, workspace_id},
 };
-use mcbtodo_domain::workspace::service::FailureCode;
+use mcbtodo_domain::workspace::service::{FailureCode, FailureReason};
 use mcbtodo_platform::private_file::open_private_file;
-use mcbtodo_protocol::{ProtocolError, workspace::Attached};
+use mcbtodo_protocol::{
+    ProtocolError,
+    workspace::{Attached, Failure},
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -117,11 +120,17 @@ fn attach(paths: &WorkspacePaths, root: &Path) -> Result<Attached> {
         &paths.socket_path(),
         root,
         move |root| {
-            let err = |e: anyhow::Error| ProtocolError::Workspace(format!("{e:#}"));
+            let err = |e: anyhow::Error| {
+                let code = e
+                    .downcast_ref::<FailureCode>()
+                    .copied()
+                    .unwrap_or(FailureCode::Unavailable);
+                ProtocolError::WorkspaceFailure(Failure::rejected(code, None))
+            };
             let workspace = Workspace::open(root).map_err(err)?;
             let identity = (workspace.head().root, workspace.head().epoch);
             if identity.0 != expected {
-                return Err(ProtocolError::Workspace("workspace root changed".into()));
+                return Err(Failure::rejected(FailureCode::RootChanged, None).into());
             }
             let resident = Resident::new(workspace, 64).map_err(err)?;
             let owner = super::backup::live::register(root, resident).map_err(err)?;
@@ -131,10 +140,7 @@ fn attach(paths: &WorkspacePaths, root: &Path) -> Result<Attached> {
                 let mut resident = match owner.try_lock() {
                     Ok(resident) => resident,
                     Err(std::sync::TryLockError::WouldBlock) => {
-                        return Some(Err((
-                            Some(FailureCode::Unavailable),
-                            "正在备份工作区，请稍后再试".into(),
-                        )));
+                        return Some(Err((Some(FailureCode::Unavailable), None)));
                     }
                     Err(std::sync::TryLockError::Poisoned(_)) => return None,
                 };
@@ -142,10 +148,12 @@ fn attach(paths: &WorkspacePaths, root: &Path) -> Result<Attached> {
                 if resident.uncertain() {
                     return None;
                 }
-                Some(
-                    result
-                        .map_err(|e| (e.downcast_ref::<FailureCode>().copied(), format!("{e:#}"))),
-                )
+                Some(result.map_err(|e| {
+                    (
+                        e.downcast_ref::<FailureCode>().copied(),
+                        e.downcast_ref::<FailureReason>().copied(),
+                    )
+                }))
             }))
         },
     )?)
