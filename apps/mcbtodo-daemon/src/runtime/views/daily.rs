@@ -291,7 +291,7 @@ impl Runtime {
 fn daily_error_code(error: &DailyError) -> ErrorCode {
     match error {
         DailyError::Missing | DailyError::MissingEntry(_) => ErrorCode::NotFound,
-        DailyError::Ambiguous(_) | DailyError::AmbiguousEntry(_) => ErrorCode::Conflict,
+        DailyError::Ambiguous(_) => ErrorCode::Conflict,
         DailyError::Stale => ErrorCode::StaleRevision,
         DailyError::Invalid(_) => ErrorCode::InvalidRequest,
         DailyError::Calendar => ErrorCode::Internal,

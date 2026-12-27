@@ -448,33 +448,33 @@ impl Server {
                     verify,
                     ticket,
                 }),
-                Err(error) => Dispatch::one(Response::Error {
+                Err(_) => Dispatch::one(Response::Error {
                     code: ErrorCode::ServiceUnavailable,
-                    message: error.to_string(),
+                    message: "Vault service unavailable".into(),
                 }),
             },
             #[cfg(feature = "meros-graph")]
             Request::Edit { edit } => match self.runtime.begin_edit(edit) {
                 Ok((timezone, ticket)) => Dispatch::Later(Pending::Edit { timezone, ticket }),
-                Err(error) => Dispatch::one(Response::Error {
+                Err(_) => Dispatch::one(Response::Error {
                     code: ErrorCode::ServiceUnavailable,
-                    message: error.to_string(),
+                    message: "Vault service unavailable".into(),
                 }),
             },
             #[cfg(feature = "meros-graph")]
             Request::DoneBatch { targets } => match self.runtime.begin_done_batch(targets) {
                 Ok((timezone, ticket)) => Dispatch::Later(Pending::DoneBatch { timezone, ticket }),
-                Err(error) => Dispatch::one(Response::Error {
+                Err(_) => Dispatch::one(Response::Error {
                     code: ErrorCode::ServiceUnavailable,
-                    message: error.to_string(),
+                    message: "Vault service unavailable".into(),
                 }),
             },
             #[cfg(feature = "meros-graph")]
             Request::Done { target, revision } => match self.runtime.begin_done(target, revision) {
                 Ok((timezone, ticket)) => Dispatch::Later(Pending::Done { timezone, ticket }),
-                Err(error) => Dispatch::one(Response::Error {
+                Err(_) => Dispatch::one(Response::Error {
                     code: ErrorCode::ServiceUnavailable,
-                    message: error.to_string(),
+                    message: "Vault service unavailable".into(),
                 }),
             },
             #[cfg(feature = "meros-graph")]
@@ -916,28 +916,22 @@ fn write_reply(
 ) -> Response {
     let error = match result {
         Ok(document) => return written(document, true),
-        Err(WriteError::BatchUncertain(err)) => {
-            eprintln!("mcbtodo serve: result of {label} {id} is unknown: {err:#}");
+        Err(WriteError::BatchUncertain(_) | WriteError::FilingUncertain { .. }) => {
+            eprintln!("mcbtodo serve: Vault publication outcome unknown");
             return Response::Error {
-                code: ErrorCode::Internal,
-                message: "Vault write may have completed. Check the Vault before retrying.".into(),
+                code: ErrorCode::OutcomeUnknown,
+                message: "Vault write may have completed. Check the saved state.".into(),
             };
         }
-        Err(WriteError::PublishedButNotSynced { document, source }) => {
+        Err(WriteError::PublishedButNotSynced { document, .. }) => {
             if document.id != id {
-                eprintln!(
-                    "mcbtodo serve: syncing related document {}: {source}",
-                    document.id
-                );
+                eprintln!("mcbtodo serve: related document sync failed");
                 return Response::Error {
-                    code: ErrorCode::Internal,
-                    message: format!(
-                        "Task {} is visible but its durability is uncertain. The Inbox assignment was not saved. Reopen the Inbox before retrying.",
-                        document.id
-                    ),
+                    code: ErrorCode::OutcomeUnknown,
+                    message: "A related task is visible but its durability is uncertain. Reopen the Inbox and verify the task.".into(),
                 };
             }
-            eprintln!("mcbtodo serve: syncing published {label} {id}: {source}");
+            eprintln!("mcbtodo serve: published document sync failed");
             return written(document, false);
         }
         Err(error) => error,
@@ -962,8 +956,10 @@ fn write_reply(
         {
             (ErrorCode::Conflict, "Vault is busy".into())
         }
-        WriteError::InvalidDocument(_)
-        | WriteError::InvalidWorkItemTransition { .. }
+        WriteError::InvalidDocument(_) => {
+            (ErrorCode::InvalidRequest, "invalid Markdown update".into())
+        }
+        WriteError::InvalidWorkItemTransition { .. }
         | WriteError::UnsupportedWorkItemField { .. } => {
             (ErrorCode::InvalidRequest, error.to_string())
         }
@@ -972,7 +968,7 @@ fn write_reply(
             (ErrorCode::NotFound, error.to_string())
         }
         _ => {
-            eprintln!("mcbtodo serve: creating {label} {id}: {error:#}");
+            eprintln!("mcbtodo serve: Vault publication failed");
             (
                 ErrorCode::Internal,
                 format!("could not save {label} to the Vault"),

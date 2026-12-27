@@ -30,10 +30,8 @@ pub enum DailyError {
     Missing,
     #[error("{0}")]
     MissingEntry(&'static str),
-    #[error("Multiple matches. Use one of these UUIDs:\n{0}")]
-    AmbiguousEntry(String),
-    #[error("Multiple work units match. Use a UUID from these candidates:\n{0}")]
-    Ambiguous(String),
+    #[error("Multiple matches. Inspect each candidate by UUID before choosing:\n{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))]
+    Ambiguous(Box<[Id]>),
     #[error("The workspace changed. Restart this query from the first page")]
     Stale,
     #[error("{0}")]
@@ -426,7 +424,6 @@ impl Index {
         let Some(index) = index else {
             // Write preflight can see edits the read index has not observed.
             return Self::unique(
-                vault,
                 vault
                     .work_units()
                     .filter(|u| u.title == target)
@@ -434,33 +431,18 @@ impl Index {
             );
         };
         Self::unique(
-            vault,
             index
                 .get_or_insert_with(|| Names::from_vault(vault))
                 .exact(target),
         )
     }
 
-    fn unique(vault: &Vault, mut found: impl Iterator<Item = Id>) -> Result<Id, DailyError> {
+    fn unique(mut found: impl Iterator<Item = Id>) -> Result<Id, DailyError> {
         let id = found.next().ok_or(DailyError::Missing)?;
         let Some(second) = found.next() else {
             return Ok(id);
         };
-        let candidates = [id, second]
-            .into_iter()
-            .chain(found)
-            .take(5)
-            .map(|id| {
-                let item = summary(vault, id);
-                let context: String = format!("{} / {}", item.project, item.task)
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(128)
-                    .collect();
-                format!("{id}  {context}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let candidates = [id, second].into_iter().chain(found).take(5).collect();
         Err(DailyError::Ambiguous(candidates))
     }
 

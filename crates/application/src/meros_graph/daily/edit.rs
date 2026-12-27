@@ -40,7 +40,7 @@ fn unique<'a>(
         .0;
     if let Some((second, _)) = matches.next() {
         return Err(WriteError::InvalidDocument(
-            DailyError::AmbiguousEntry(format!("{first}\n{second}")).into(),
+            DailyError::Ambiguous(Box::new([first, second])).into(),
         ));
     }
     Ok(first)

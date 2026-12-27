@@ -845,7 +845,9 @@ mod daily {
         assert!(
             message.contains(MAPPING)
                 && message.contains(TRANSLATION)
-                && message.contains("Rust OS / 内存管理")
+                && !message.contains("Rust OS")
+                && !message.contains("内存管理")
+                && !message.contains("新版")
         );
         fs::remove_file(&other)?;
         assert_eq!(page(&mut server, new_title)?.total, 2);
@@ -1241,4 +1243,28 @@ fn confirmed_feedback_survives_a_failed_projection_without_private_diagnostics()
         assert_eq!(warning, Some(ProjectionWarning::InvalidGraph));
     }
     Ok(())
+}
+
+#[test]
+fn private_write_causes_do_not_cross_the_socket_or_hide_publication_uncertainty() {
+    let private = || anyhow::anyhow!("private-title /private/path");
+    for (error, expected) in [
+        (
+            WriteError::InvalidDocument(private()),
+            ErrorCode::InvalidRequest,
+        ),
+        (
+            WriteError::BatchUncertain(private()),
+            ErrorCode::OutcomeUnknown,
+        ),
+    ] {
+        let response = write_reply(Err(error), "work", Uuid::new_v4(), |_, _| {
+            panic!("no confirmed document")
+        });
+        let Response::Error { code, message } = response else {
+            panic!("expected failure")
+        };
+        assert_eq!(code, expected);
+        assert!(!message.contains("private"));
+    }
 }
