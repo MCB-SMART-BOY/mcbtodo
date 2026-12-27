@@ -14,6 +14,10 @@ pub enum ClientError {
     Timeout,
     #[error("unsupported workspace protocol or capability")]
     Incompatible,
+    #[error(
+        "earlier SQLite format. Stop the old service and run `mcbtodo upgrade SOURCE NEW_ROOT` with a new directory"
+    )]
+    UpgradeRequired,
     #[error("invalid or closed workspace session")]
     Authentication,
     #[error("access denied in the selected scope")]
@@ -63,6 +67,7 @@ impl ClientError {
             Self::Unavailable => "unavailable",
             Self::Timeout => "timeout",
             Self::Incompatible => "incompatible",
+            Self::UpgradeRequired => "upgrade_required",
             Self::Authentication => "authentication",
             Self::PermissionDenied => "permission_denied",
             Self::RootChanged => "root_changed",
@@ -90,7 +95,10 @@ impl ClientError {
             Self::ReceiptUnavailable => FailureCode::ReceiptUnavailable,
             Self::ReplyTooLarge => FailureCode::ReplyTooLarge,
             Self::Rejected => FailureCode::Rejected,
-            Self::ContextMismatch | Self::Timeout | Self::InvalidResponse => return None,
+            Self::UpgradeRequired
+            | Self::ContextMismatch
+            | Self::Timeout
+            | Self::InvalidResponse => return None,
         })
     }
 

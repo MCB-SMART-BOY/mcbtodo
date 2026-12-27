@@ -790,11 +790,11 @@ impl Desk {
             .transpose()?;
         if self.view.date != view.date {
             self.cancel();
-        } else if self.plan.as_ref().is_some_and(|old| {
-            fresh
-                .as_ref()
-                .is_none_or(|p| !operations::same_intent(old, p))
-        }) {
+        } else if self
+            .plan
+            .as_ref()
+            .is_some_and(|old| fresh.as_ref().is_none_or(|p| !same_plan_intent(old, p)))
+        {
             self.cancel();
             self.say("计划或相关工作已变化，请重新查看差异。");
         }

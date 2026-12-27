@@ -113,3 +113,66 @@ fn a_disconnected_patch_keeps_the_last_complete_version_for_retry() -> Result<()
     assert!(!cache.graph()[0].blocked && cache.graph()[1].blocked);
     peer.join().unwrap()
 }
+
+#[test]
+fn malformed_plan_row_is_an_invalid_read_or_an_unconfirmed_write() -> Result<()> {
+    use mcbtodo_client::{
+        ClientError, PlanIssueReason,
+        daemon_client::{self, TransportFailure},
+    };
+    use mcbtodo_domain::planning::{DayPlan, PlanRequest, PlanResponse, PlanStatus};
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    paths.initialize()?;
+    let listener = UnixListener::bind(paths.socket_path())?;
+    let id = Id::new_v4();
+    let show = PlanRequest::Show { id };
+    let apply = PlanRequest::Apply {
+        id,
+        proof: "seen".into(),
+    };
+    let expected = [
+        (show.clone(), PlanStatus::Draft),
+        (apply.clone(), PlanStatus::Applied),
+    ];
+    let peer = thread::spawn(move || -> Result<()> {
+        for (action, status) in expected {
+            let (mut stream, _) = listener.accept()?;
+            assert_eq!(
+                wire::read::<Request>(&mut stream)?,
+                Request::Planning { action }
+            );
+            let day = DayPlan {
+                id,
+                source: "private plan".into(),
+                status,
+                proof: "seen".into(),
+                basis: None,
+                rows: vec![],
+                conflicts: vec![],
+                issues: vec![PlanIssueReason::Invalid.at(1)],
+            };
+            wire::write(
+                &mut stream,
+                &Response::Planning(PlanResponse::Plan(Box::new(day))),
+            )?;
+        }
+        Ok(())
+    });
+    for (request, write) in [(show, false), (apply, true)] {
+        let error = daemon_client::plan(&paths, request).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<ClientError>(),
+            Some(&ClientError::InvalidResponse)
+        );
+        assert_eq!(
+            matches!(
+                daemon_client::transport_failure(&error),
+                Some(TransportFailure::OutcomeUnknown(_))
+            ),
+            write
+        );
+        assert!(!format!("{error:#}").contains("private plan"));
+    }
+    peer.join().unwrap()
+}

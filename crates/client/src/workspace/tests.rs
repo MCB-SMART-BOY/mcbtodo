@@ -240,3 +240,21 @@ fn local_plan_refusal_uses_typed_reason_not_the_outer_context() {
     assert_eq!(failure.recovery(), None);
     assert!(!format!("{error:#}").contains("host diagnostic"));
 }
+
+#[test]
+fn supported_legacy_manifest_is_a_preflight_stop_not_an_outage() -> Result<()> {
+    use mcbtodo_platform::workspace::manifest::UpgradeRequired;
+    let home = tempfile::tempdir()?;
+    let mut workspace = fixture(
+        home.path(),
+        Some(|_| Err(anyhow::Error::new(UpgradeRequired).context("private path"))),
+    );
+    let error = workspace.head().unwrap_err();
+    let failure = error.downcast_ref::<WorkspaceError>().unwrap();
+    assert_eq!(failure.phase, Phase::NotSent);
+    assert_eq!(failure.cause, crate::ClientError::UpgradeRequired);
+    assert_eq!(failure.cause.as_str(), "upgrade_required");
+    assert_eq!(failure.recovery(), None);
+    assert!(!format!("{error:#}").contains("private path"));
+    Ok(())
+}
