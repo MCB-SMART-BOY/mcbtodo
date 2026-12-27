@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use chrono::NaiveDate;
 use clap::{Args, Subcommand};
+mod execution;
 mod local;
 use mcbtodo_application::workspace::Workspace;
 pub(super) use mcbtodo_client::workspace::{Target, Workspace as Client};
@@ -40,6 +41,8 @@ impl ProjectDates {
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    #[command(flatten)]
+    Execution(execution::Edit),
     /// Create a root Scope in a new or empty directory. Print its cursor.
     Init { name: String },
     /// Select this existing SQLite root for subsequent launches on this device.
@@ -66,7 +69,7 @@ pub(super) enum Command {
     Show,
     /// Find the original result after a missing response. Repeat the original --scope.
     Receipt { request_id: Id },
-    /// Submit the exact JSON request on stdin. Use the original --scope on every attempt.
+    /// Submit the exact JSON request on stdin. Use the original --scope. Check receipt after an uncertain outcome.
     Apply,
     /// Create a child Scope, optionally with project attributes.
     Scope {
@@ -232,6 +235,7 @@ pub(super) fn run(
             || matches!(
                 command,
                 Command::Head
+                    | Command::Execution(_)
                     | Command::Receipt { .. }
                     | Command::Apply
                     | Command::Add { .. }
@@ -276,6 +280,12 @@ pub(super) fn run(
         drop(lock);
         return emit(cursor);
     }
+    let body = if let Command::Execution(edit) = &command {
+        scope.context("assign and run require an explicit --scope UUID")?;
+        edit.body()?
+    } else {
+        String::new()
+    };
     let mut client = client(paths, target, false, scope)?;
     let request = match command {
         Command::Apply => serde_json::from_slice::<Request>(&input(64 * 1024 * 1024)?)?,
@@ -303,7 +313,12 @@ pub(super) fn run(
             return Ok(());
         }
         command => {
-            let (base, action) = change(&mut client, command)?;
+            let (base, action) = match command {
+                Command::Execution(edit) => {
+                    edit.request(&mut client, scope.context("missing scope")?, body)?
+                }
+                _ => change(&mut client, command)?,
+            };
             Request {
                 base,
                 actions: vec![action],

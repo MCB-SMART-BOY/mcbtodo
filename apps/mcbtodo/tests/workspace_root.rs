@@ -1149,3 +1149,66 @@ fn segments_cli_add_exact_move_remove_and_restore_without_forking_work() -> Resu
     assert_eq!(show()?["block"], original["block"]);
     Ok(())
 }
+
+#[test]
+fn prepared_assignment_and_run_are_reviewable_without_a_write() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let initial = read(home, &["init", "Run"])?;
+    let scope = initial["root"].as_str().unwrap();
+    let item = read(home, &["add", "Verify independently"])?;
+    let work = id(&item);
+    let member = item["actor"]["user"].as_str().unwrap();
+    let run = "820e2dad-77e6-4d82-bd90-03bfc35ab287";
+    let prepare = |args: &[&str], body: &[u8]| -> Result<Value> {
+        let before = read(home, &["head"])?;
+        let cmd = [&["--scope", scope, "--prepare"][..], args].concat();
+        let req: Value = serde_json::from_slice(&output(home, &cmd, body)?)?;
+        assert_eq!(req["base"], before);
+        assert_eq!(read(home, &["head"])?, before);
+        assert_eq!(req["actions"].as_array().unwrap().len(), 1);
+        Ok(req)
+    };
+    let apply = |req: Value| -> Result<()> {
+        let receipt: Value = serde_json::from_slice(&output(
+            home,
+            &["--scope", scope, "apply"],
+            &serde_json::to_vec(&req)?,
+        )?)?;
+        assert_eq!(receipt["request_id"], req["request_id"]);
+        let key = req["request_id"].as_str().unwrap();
+        assert_eq!(read(home, &["--scope", scope, "receipt", key])?, receipt);
+        Ok(())
+    };
+    let request = prepare(&["assign", work, member], b"")?;
+    assert_eq!(
+        request["actions"][0]["assignment"]["executor"]["member"],
+        member
+    );
+    assert_eq!(request["actions"][0]["assignment"]["reviewer"], "me");
+    apply(request)?;
+    let start = prepare(&["run", "start", work, run], b"")?;
+    assert_eq!(start["actions"][0]["update"]["executor"]["member"], member);
+    apply(start)?;
+    let finish = ["run", "finish", work, run, "success"];
+    let request = prepare(&finish, "证据见报告".as_bytes())?;
+    assert_eq!(request["actions"][0]["update"]["result"], "证据见报告");
+    let invalid = |args: &[&str], bytes: &[u8]| {
+        reject(
+            home,
+            &[&["--scope", scope, "--prepare"][..], args].concat(),
+            bytes,
+        )
+    };
+    invalid(&finish, &vec![b'a'; 8193])?;
+    invalid(&finish, b"\0")?;
+    invalid(&["run", "stop", work, run], b" \n")?;
+    apply(request)?;
+    invalid(&["run", "review", work, run, "return"], b"")?;
+    invalid(&["run", "review", work, run, "approve"], &vec![b'a'; 4097])?;
+    apply(prepare(&["run", "review", work, run, "approve"], b"")?)?;
+    // Approval is not a completion.
+    let done = read(home, &["--scope", scope, "done", work])?;
+    assert_eq!(done["completed"], json!([work]));
+    Ok(())
+}
