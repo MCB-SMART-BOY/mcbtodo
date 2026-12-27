@@ -548,7 +548,7 @@ pub(in crate::tui::desk) fn receive(ui: &mut Ui, request: Option<Request>) {
             ui.feedback = Some(if ui.desk.write_status() == WriteStatus::Ready {
                 message.into()
             } else {
-                "正在核对回执，请勿重复提交".into()
+                crate::tui::desk::notice::write(&ui.desk)
             });
         }
     }

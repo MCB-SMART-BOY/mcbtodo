@@ -934,7 +934,7 @@ mod tests {
             reply: Some(req),
             error: Some(mcbtodo_client::desk::UnconfirmedPlan { id: None }.into()),
         });
-        assert!(ui.plan_warning && ui.composer.as_ref().unwrap().text.is_empty());
+        assert!(ui.plan_warning.is_some() && ui.composer.as_ref().unwrap().text.is_empty());
         assert!(items::activity::alert(&ui));
         ui.receive(Update {
             feedback: None,
@@ -943,7 +943,7 @@ mod tests {
             reply: Some(Submission::Text("/plan".into())),
             error: None,
         });
-        assert!(!ui.plan_warning);
+        assert!(ui.plan_warning.is_none());
     }
     #[test]
     fn long_requests_require_paging_and_a_new_request_resets_consent() {

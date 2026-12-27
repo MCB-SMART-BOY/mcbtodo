@@ -1,6 +1,7 @@
 use std::{cell::Cell, ops::Range};
 
 use crossterm::event::KeyCode;
+use mcbtodo_domain::planning::{DayPlan, PlanConflict, PlanIssue, PlanRow, PlanStatus};
 use ratatui::{
     Frame,
     buffer::CellWidth,
@@ -11,6 +12,68 @@ use ratatui::{
 };
 
 use super::theme::Theme;
+
+// Keep the preview that opened the confirmation. Polling may replace the
+// current plan, but must never silently replace what the user approved.
+#[derive(Default)]
+pub(super) struct ReviewedPlan(Option<Box<DayPlan>>);
+
+impl ReviewedPlan {
+    pub(super) fn open(plan: &DayPlan) -> Self {
+        Self(Some(Box::new(plan.clone())))
+    }
+
+    pub(super) fn permits(&self, plan: &DayPlan) -> bool {
+        self.0.as_ref().is_some_and(|seen| {
+            plan.status != PlanStatus::Undone
+                && plan.id == seen.id
+                && plan.status == seen.status
+                && !plan.proof.is_empty()
+                && plan.proof == seen.proof
+                && plan.rows == seen.rows
+                && plan.basis == seen.basis
+                && plan.issues.is_empty()
+                && seen.issues.is_empty()
+                && plan.rows.iter().any(|r| r.selected)
+        })
+    }
+}
+
+// Locations belong to the selected rows of this preview. Dropping an
+// inapplicable location never drops the blocking issue itself.
+fn selected(plan: &DayPlan, number: usize) -> Option<&PlanRow> {
+    plan.rows.get(number.checked_sub(1)?).filter(|r| r.selected)
+}
+
+pub(super) fn issue(plan: &DayPlan, mut item: PlanIssue) -> String {
+    item.row = item.row.filter(|&n| selected(plan, n).is_some());
+    item.to_string()
+}
+
+pub(super) fn conflict(plan: &DayPlan, notice: &PlanConflict) -> String {
+    let location = match (notice.row, notice.work) {
+        (Some(n), work)
+            if selected(plan, n).is_some_and(|row| work.is_none_or(|id| row.id == id)) =>
+        {
+            format!("第 {n} 项 · ")
+        }
+        (None, None) => String::new(),
+        (None, Some(id)) if plan.rows.iter().any(|r| r.selected && r.id == id) => {
+            format!("{id} · ")
+        }
+        _ => return "存在重叠，请重读计划核对位置".into(),
+    };
+    if notice.hidden {
+        return format!("{location}其他范围已占用");
+    }
+    let mut label = location;
+    let mut detail = notice.detail.chars();
+    append_review_line(&mut label, &detail.by_ref().take(512).collect::<String>());
+    if detail.next().is_some() {
+        label.push('…');
+    }
+    label
+}
 
 #[derive(Default)]
 pub(super) struct ReviewViewport(Cell<ScrollBounds>);

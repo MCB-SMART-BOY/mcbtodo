@@ -3,7 +3,10 @@ mod compare;
 use super::{AgentApproval, Field, Id, PENDING, PLAN, READY, TIMELINE, Theme, Ui};
 use super::{Page, calendar, items, library, palette};
 pub(super) use crate::tui::clipboard::copy_text;
-use crate::tui::{daily::escaped, review::wrapped_lines};
+use crate::tui::{
+    daily::escaped,
+    review::{conflict, issue, wrapped_lines},
+};
 use mcbtodo_domain::{
     planning::{DayPlan, PlanStatus},
     workspace::service::Row,
@@ -588,15 +591,15 @@ fn plan(frame: &mut Frame<'_>, area: Rect, ui: &Ui, theme: Theme) {
             },
         ));
     }
-    for text in &plan.issues {
+    for &item in &plan.issues {
         lines.push(Line::styled(
-            format!(" ! {}", compare::issue(text)),
+            format!(" ! {}", issue(plan, item)),
             theme.warning(),
         ));
     }
     for notice in &plan.conflicts {
         lines.push(Line::styled(
-            format!(" 同时段  {}", escaped(notice)),
+            format!(" 同时段  {}", conflict(plan, notice)),
             theme.secondary(),
         ));
     }
@@ -1092,16 +1095,30 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
             Span::styled(format!("{prefix}{}", escaped(error)), theme.warning()),
             hint,
         );
-    } else if let Some(pending) = ui.desk.pending_write() {
+    } else if ui.desk.write_needs_refresh() {
+        frame.render_widget(
+            Span::styled("已保存 · 请刷新，勿重复提交", theme.warning()),
+            hint,
+        );
+    } else if ui.desk.pending_write().is_some() {
         frame.render_widget(
             Span::styled(
-                format!("核对中 · {} · /write-status 查看", pending.id()),
+                format!(
+                    "勿重发 · Y 核对 · {}",
+                    super::notice::pending(ui.desk.pending_reason())
+                ),
                 theme.warning(),
             ),
             hint,
         );
-    } else if ui.desk.write_needs_refresh() {
-        frame.render_widget(Span::styled("已保存 · 视图待更新", theme.warning()), hint);
+    } else if ui.desk.write_cleanup_failed() && !ui.desk.confirm && ui.composer.is_none() {
+        frame.render_widget(
+            Span::styled(
+                "本机记录清理失败 · Y 查看回执 · 勿重复提交",
+                theme.warning(),
+            ),
+            hint,
+        );
     } else if ui.chat
         && !ui.busy
         && let Some(command) = ui

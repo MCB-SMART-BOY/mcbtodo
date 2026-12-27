@@ -214,7 +214,7 @@ fn block_identity_and_review_survive_a_dst_fold_and_reject_changed_previews() ->
         }],
         preview: true,
         changed: false,
-        projection_updated: false,
+        projection_warning: None,
         undo: None,
     };
     let Stage::Review(
@@ -319,7 +319,7 @@ fn completion_follows_only_a_real_unlock_from_the_receipt() {
             id,
             title: "发布".into(),
         }],
-        projection_updated: true,
+        projection_warning: None,
     };
     let mut p = panel(draft(Kind::Done, ""), Stage::Unlocked(receipt.clone()));
     assert!(p.project().text.contains("→ 发布"));
@@ -444,5 +444,89 @@ fn only_calendar_previews_wait_and_navigation_cancels_the_wait() -> Result<()> {
     assert!(state.pending_calendar_preview.is_none());
     assert!(matches!(state.overlay, Overlay::None));
     assert!(state.message.contains("selection changed"));
+    Ok(())
+}
+
+#[test]
+fn contract_daily_error_does_not_render_private_diagnostics() {
+    let mut p = panel(draft(Kind::Done, ""), Stage::Complete);
+    p.failed(
+        anyhow::Error::new(RemoteError {
+            code: ErrorCode::StaleRevision,
+            message: "PRIVATE_BODY".into(),
+        })
+        .context("PRIVATE_PATH"),
+    );
+    let text = p.project().text;
+    assert!(
+        text.contains("Rejected") && !text.contains("PRIVATE"),
+        "{text}"
+    );
+}
+
+#[test]
+fn contract_confirmed_warnings_preserve_done_and_edit_results_without_resubmission() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let mut vault = Workspace::daemon(chrono_tz::UTC, paths);
+    let mut state = State::new("2026-12-18".parse()?);
+    let id = Id::from_u128(7);
+    for (warning, label) in [
+        (ProjectionWarning::Pending, "Refresh pending"),
+        (ProjectionWarning::RefreshFailed, "View refresh failed"),
+        (
+            ProjectionWarning::StoreUnavailable,
+            "View store unavailable",
+        ),
+        (ProjectionWarning::InvalidGraph, "Dependency view invalid"),
+    ] {
+        let result = DoneReceipt {
+            id,
+            title: "任务".into(),
+            revision: "saved".into(),
+            completed: true,
+            event_id: Some(Id::new_v4()),
+            unlocked: vec![],
+            projection_warning: Some(warning),
+        };
+        state.overlay = Overlay::Daily(Box::new(panel(
+            draft(Kind::Done, ""),
+            Stage::Unlocked(result),
+        )));
+        let output = screen(&state, &vault, 86, 16);
+        assert!(
+            output.contains("Completed")
+                && output.contains(label)
+                && output.contains("do not resubmit"),
+            "{output}"
+        );
+        assert_eq!(
+            state.handle(KeyCode::Char('y').into(), &vault),
+            Action::Continue
+        );
+        state.edited(
+            &mut vault,
+            Kind::Rename,
+            EditReceipt {
+                id,
+                title: "任务".into(),
+                revision: "saved".into(),
+                undo: None,
+                date: None,
+                before: None,
+                after: None,
+                conflicts: vec![],
+                preview: false,
+                changed: true,
+                projection_warning: Some(warning),
+            },
+        );
+        assert!(matches!(state.overlay, Overlay::None));
+        assert!(
+            state.message.starts_with("Saved")
+                && state.message.contains(label)
+                && state.message.contains("do not resubmit")
+        );
+    }
     Ok(())
 }

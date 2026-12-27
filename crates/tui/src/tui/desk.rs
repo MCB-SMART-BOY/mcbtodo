@@ -12,7 +12,11 @@ use mcbtodo_domain::{Edit, Id, planning::PlanStatus, workspace::service::Row};
 #[cfg(test)]
 use mcbtodo_platform::TuiTheme;
 
-use super::{review::ReviewViewport, session, theme::Theme};
+use super::{
+    review::{ReviewViewport, ReviewedPlan},
+    session,
+    theme::Theme,
+};
 
 mod accounts;
 mod attachments;
@@ -25,6 +29,7 @@ mod inbox;
 mod items;
 mod library;
 mod navigation;
+pub(super) mod notice;
 mod palette;
 mod pointer;
 mod preferences;
@@ -357,8 +362,9 @@ impl Submission {
 
 struct Ui {
     desk: Desk,
+    reviewed: ReviewedPlan,
     closing: Option<String>,
-    plan_warning: bool,
+    plan_warning: Option<mcbtodo_client::desk::UnconfirmedPlan>,
     page: Page,
     items: Vec<usize>,
     day_count: usize,
@@ -436,8 +442,9 @@ impl Ui {
         let light = preferences.light().unwrap_or_default();
         Self {
             desk,
+            reviewed: ReviewedPlan::default(),
             closing: None,
-            plan_warning: false,
+            plan_warning: None,
             page: Page::Today,
             items: Vec::new(),
             day_count: 0,
@@ -587,11 +594,8 @@ impl Ui {
             .map(|run| run.id);
         let old_plan = self.desk.plan.as_ref().map(|p| p.id);
         let finished = update.reply.is_some();
-        let uncertain_plan = update
-            .error
-            .as_ref()
-            .is_some_and(|e| e.is::<mcbtodo_client::desk::UnconfirmedPlan>());
-        let error = update.error.map(|e| format!("{e:#}"));
+        let uncertain_plan = update.error.as_ref().and_then(notice::uncertain_plan);
+        let error = update.error.as_ref().map(notice::message);
         let sent = if finished { self.sent.take() } else { None };
         let (control, text) = match &update.reply {
             Some(Submission::Control(action)) => (Some(action), None),
@@ -672,10 +676,19 @@ impl Ui {
         if !finished && self.desk.write_status() != update.desk.write_status() {
             self.feedback = update.desk.write_notice().map(str::to_owned);
         }
+        if switching || !update.desk.confirm {
+            self.reviewed = ReviewedPlan::default();
+        } else if !self.desk.confirm
+            && finished
+            && error.is_none()
+            && let Some(plan) = &update.desk.plan
+        {
+            self.reviewed = ReviewedPlan::open(plan);
+        }
         self.desk = update.desk;
         if switching {
             self.reset_navigation();
-            self.plan_warning = false;
+            self.plan_warning = None;
         }
         if switching || thread_changed {
             self.attachments = Default::default();
@@ -697,17 +710,16 @@ impl Ui {
         } else if finished {
             self.busy = false;
             self.error = error;
-            if uncertain_plan {
-                self.plan_warning = true;
+            if uncertain_plan.is_some() {
+                self.plan_warning = uncertain_plan;
             } else if self.error.is_none()
-                && (matches!(
-                    control,
-                    Some(DeskAction::Plan(_) | DeskAction::PlanAt(_) | DeskAction::Review)
-                ) || text.is_some_and(|s| {
-                    matches!(s.split_whitespace().next(), Some("/plan" | "/review"))
-                }))
+                && (matches!(control, Some(DeskAction::Plan(_) | DeskAction::PlanAt(_)))
+                    || text.is_some_and(|s| s.split_whitespace().next() == Some("/plan")))
+                && self.plan_warning.is_some_and(|warning| {
+                    warning.id.is_none() || self.desk.plan.as_ref().map(|p| p.id) == warning.id
+                })
             {
-                self.plan_warning = false;
+                self.plan_warning = None;
             }
             if choosing || self.error.is_some() {
                 // Choosing a program or stopping a reply changes our local
@@ -768,7 +780,7 @@ impl Ui {
         if let Some(old) = sent {
             // Only plan publication is unknown. The adapter already replied,
             // so restoring the sent question would invite a duplicate turn.
-            if !uncertain_plan
+            if uncertain_plan.is_none()
                 && self.error.is_some()
                 && self.composer.as_ref().is_none_or(|d| d.text.is_empty())
             {
@@ -1424,13 +1436,12 @@ impl Ui {
                     self.viewport = Default::default();
                     Action::Draw
                 }
-                Enter
-                    if key.modifiers.contains(KeyModifiers::CONTROL)
-                        && key.kind == KeyEventKind::Press =>
+                Enter | Char('y')
+                    if key.kind == KeyEventKind::Press
+                        && self.can_confirm_plan()
+                        && (code == Enter && key.modifiers.contains(KeyModifiers::CONTROL)
+                            || code == Char('y') && key.modifiers.is_empty()) =>
                 {
-                    Action::control(DeskAction::Confirm)
-                }
-                Char('y') if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
                     Action::control(DeskAction::Confirm)
                 }
                 Esc | Char('n') => Action::control(DeskAction::Cancel),
@@ -1445,6 +1456,18 @@ impl Ui {
             return Action::Draw;
         }
         self.route(key)
+    }
+
+    fn can_confirm_plan(&self) -> bool {
+        self.desk.confirm
+            && self.plan_warning.is_none()
+            && self.offline.is_none()
+            && self
+                .desk
+                .plan
+                .as_ref()
+                .is_some_and(|plan| self.reviewed.permits(plan))
+            && self.desk.write_status() == mcbtodo_client::desk::WriteStatus::Ready
     }
 
     fn scope_index(&self, scope: Id) -> usize {
@@ -1590,6 +1613,12 @@ impl Ui {
                     self.error = Some("输入期间工作区有更新，请核对目标后再按 Enter".into());
                 }
                 Enter => match input.send(&self.desk) {
+                    Ok(Action::Send(Submission::Text(ref text)))
+                        if text.split_whitespace().next() == Some("/confirm")
+                            && !self.can_confirm_plan() =>
+                    {
+                        self.error = Some("请先重新核对计划，未提交".into());
+                    }
                     Ok(action) => return action,
                     Err(error) => self.error = Some(error.to_string()),
                 },

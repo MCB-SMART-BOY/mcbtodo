@@ -15,7 +15,7 @@ use mcbtodo_platform::WorkspacePaths;
 use super::{
     Action, FocusIdentity, Overlay, State, Workspace, calendar, calendar_focus,
     daily::{escaped, input_block},
-    review::ReviewViewport,
+    review::{ReviewViewport, ReviewedPlan},
 };
 
 mod screen;
@@ -70,6 +70,7 @@ pub(super) struct Panel {
     plans: Vec<PlanSummary>,
     list_row: usize,
     plan: Option<DayPlan>,
+    reviewed: ReviewedPlan,
     row: usize,
     page: Page,
     input: Option<Input>,
@@ -107,6 +108,7 @@ impl Panel {
             plans: vec![],
             list_row: 0,
             plan: None,
+            reviewed: ReviewedPlan::default(),
             row: 0,
             page: Page::Board,
             input: None,
@@ -137,7 +139,7 @@ impl Panel {
         if self.page != Page::Confirm || self.failure.is_some() || self.input.is_some() {
             return Action::Continue;
         }
-        let Some(plan) = self.plan.as_ref() else {
+        let Some(plan) = self.plan.as_ref().filter(|p| self.reviewed.permits(p)) else {
             return Action::Continue;
         };
         let id = plan.id;
@@ -381,6 +383,7 @@ impl Panel {
             match code {
                 KeyCode::Esc | KeyCode::Char('n') => {
                     self.page = Page::Detail;
+                    self.reviewed = ReviewedPlan::default();
                     self.viewport = ReviewViewport::default();
                 }
                 KeyCode::Char('y') if pressed => return Ok(Some(self.confirm_key())),
@@ -528,12 +531,14 @@ impl Panel {
             plan.rows.iter().any(|r| r.selected),
             "Include at least one row"
         );
+        self.reviewed = ReviewedPlan::open(plan);
         self.page = Page::Confirm;
         self.viewport = ReviewViewport::default();
         Ok(())
     }
 
     fn receive(&mut self, plan: DayPlan) {
+        self.reviewed = ReviewedPlan::default();
         self.row = if plan.status != PlanStatus::Draft {
             plan.rows.iter().position(|row| row.selected).unwrap_or(0)
         } else if self.page == Page::Board {
@@ -561,11 +566,7 @@ impl State {
         self.message.clear();
         let result = self.run_workbench(step, vault, paths);
         if let Err(error) = result {
-            let reason = error
-                .chain()
-                .map(|cause| escaped(&cause.to_string()))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let reason = super::daily::read_failure(&error);
             if let Overlay::Workbench(panel) = &mut self.overlay {
                 panel.failure = Some(reason);
                 panel.viewport = ReviewViewport::default();
@@ -631,7 +632,7 @@ impl State {
             let result = daemon_client::resolve_work(paths, query.trim_start_matches('#'))
                 .and_then(|item| panel.target(paths, item.id, None));
             if let Err(error) = result {
-                self.message = format!("无法定位工作 · {error}");
+                self.message = format!("无法定位工作 · {}", super::daily::read_failure(&error));
             }
             return Ok(());
         }
@@ -670,6 +671,8 @@ impl State {
                     .position(|row| Some(row.id) == id)
                     .unwrap_or(0);
                 panel.plan = None;
+                panel.input = None;
+                panel.target = None;
                 panel.page = Page::List;
             }
             Step::Append => {
@@ -690,19 +693,24 @@ impl State {
                     PlanRequest::Apply { .. } | PlanRequest::Undo { .. }
                 );
                 let show = matches!(*request, PlanRequest::Show { .. });
-                let response = daemon_client::plan(paths, *request);
-                let plan = response.map_err(|error| {
-                    if show {
-                        error
-                    } else if error
-                        .downcast_ref::<daemon_client::RemoteError>()
-                        .is_some_and(|e| !e.outcome_unknown())
-                    {
-                        error.context("Change declined. Press r to check the latest version.")
-                    } else {
-                        error.context("Result unknown. Check the plan before retrying")
+                let plan = match daemon_client::plan(paths, *request) {
+                    Ok(plan) => plan,
+                    Err(error) if show => return Err(error),
+                    Err(error) => {
+                        // A draft has no known ID. Refresh must read the list,
+                        // never replay the draft to discover its identity.
+                        if panel.plan.is_none() {
+                            panel.page = Page::List;
+                        }
+                        panel.reviewed = ReviewedPlan::default();
+                        panel.failure = Some(format!(
+                            "{}\nPress r to check the latest plan.",
+                            super::daily::write_failure(&error)
+                        ));
+                        panel.viewport = ReviewViewport::default();
+                        return Ok(());
                     }
-                })?;
+                };
                 if publish {
                     self.message = match plan.status {
                         PlanStatus::Applied => "Batch applied · u review undo · b workbench",

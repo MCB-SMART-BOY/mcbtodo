@@ -146,16 +146,11 @@ fn recovery(ui: &Ui, expanded: bool) -> String {
             chats.len(),
             chats.iter().map(|c| c.count).sum::<usize>()
         ),
-        if ui.offline.is_some() {
-            "工作区连接中断，请先重连。".into()
-        } else {
-            match desk.write_status() {
-                WriteStatus::Ready => "当前没有待确认的工作区写入。".into(),
-                WriteStatus::Pending(p) => format!("工作区写入回执待确认  {}", p.id()),
-                WriteStatus::SavedAwaitingRefresh => "写入已保存，仍需刷新。".into(),
-            }
-        },
+        notice::write(desk),
     ];
+    if ui.offline.is_some() {
+        lines.push("工作区连接中断，请先重连。".into());
+    }
     for notice in [desk.write_notice(), desk.conversation_warning()]
         .into_iter()
         .flatten()

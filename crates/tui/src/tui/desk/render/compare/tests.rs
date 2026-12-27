@@ -10,6 +10,18 @@ fn ctrl(ui: &mut Ui, key: crossterm::event::KeyCode) -> Action {
     ui.handle(Event::Key(KeyEvent::new(key, KeyModifiers::CONTROL)))
 }
 
+fn open_confirmation(ui: &mut Ui) {
+    let mut desk = ui.desk.clone();
+    desk.execute(DeskAction::Review).unwrap();
+    ui.receive(Update {
+        feedback: None,
+        version: ui.version + 1,
+        desk,
+        reply: Some(Submission::Control(DeskAction::Review)),
+        error: None,
+    });
+}
+
 #[test]
 fn board_and_cross_midnight_changes_use_their_own_times_and_reverse_for_withdrawal() {
     let mut ui = board();
@@ -55,7 +67,7 @@ fn board_and_cross_midnight_changes_use_their_own_times_and_reverse_for_withdraw
     }
     key(&mut ui, Esc);
     ui.desk.plan.as_mut().unwrap().status = PlanStatus::Applied;
-    ui.desk.confirm = true;
+    open_confirmation(&mut ui);
     let preview = screen(&ui, 132, 26);
     assert!(
         preview.contains("− 2026-12-19 23:45") && preview.contains("+ 2026-12-19 12:30"),
@@ -139,4 +151,134 @@ fn failed_edit_keeps_input_for_copy_without_overwriting_a_changed_shared_plan() 
     assert_eq!(ui.composer.as_ref().unwrap().text, "2026-12-21");
     key(&mut ui, Esc);
     assert!(ui.composer.is_none());
+}
+
+#[test]
+fn contract_issue_location_survives_rewording() {
+    let mut ui = board();
+    ctrl(&mut ui, Char('p'));
+    let plan = ui.desk.plan.as_mut().unwrap();
+    plan.rows[0].after = "1：没有实际改动".into();
+    plan.issues
+        .push(mcbtodo_domain::planning::PlanIssueReason::NoChange.at(1));
+    ui.detail = true;
+    let rendered = screen(&ui, 110, 28);
+    assert!(
+        rendered.contains("第 1 项") && rendered.contains("调整或跳过"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn contract_unknown_issue_cannot_submit_from_an_open_confirmation() {
+    let mut ui = board();
+    ctrl(&mut ui, Char('p'));
+    open_confirmation(&mut ui);
+    ui.desk
+        .plan
+        .as_mut()
+        .unwrap()
+        .issues
+        .push(serde_json::from_str(r#"{"row":0,"reason":"future_reason"}"#).unwrap());
+    let rendered = screen(&ui, 110, 28);
+    assert!(
+        rendered.contains("阻断项")
+            && !rendered.contains("第 0 项")
+            && !rendered.contains("确认提交"),
+        "{rendered}"
+    );
+    assert_eq!(key(&mut ui, Char('y')), Action::Draw);
+    assert_eq!(ctrl(&mut ui, Enter), Action::Draw);
+}
+
+#[test]
+fn contract_recheck_the_reviewed_rows_after_poll_before_either_confirm_key() {
+    for change in [
+        "identity",
+        "proof",
+        "selection",
+        "edit",
+        "status",
+        "labels only",
+    ] {
+        let mut ui = board();
+        open_confirmation(&mut ui);
+        let mut desk = ui.desk.clone();
+        let plan = desk.plan.as_mut().unwrap();
+        match change {
+            "identity" => plan.id = Id::new_v4(),
+            "proof" => plan.proof.push('!'),
+            "selection" => plan.rows[1].selected = true,
+            "edit" => plan.rows[0].edit = plan.rows[1].edit.clone(),
+            "status" => plan.status = PlanStatus::Applied,
+            _ => plan.conflicts.push(mcbtodo_domain::planning::PlanConflict {
+                row: Some(1),
+                work: Some(plan.rows[0].id),
+                hidden: false,
+                detail: "改写重叠提示 · 2 · no change".into(),
+            }),
+        }
+        ui.receive(Update {
+            version: 2,
+            desk,
+            feedback: None,
+            reply: None,
+            error: None,
+        });
+        let allow = change == "labels only";
+        assert_eq!(screen(&ui, 110, 28).contains("确认提交"), allow, "{change}");
+        for action in [key(&mut ui, Char('y')), ctrl(&mut ui, Enter)] {
+            assert_eq!(
+                action,
+                if allow {
+                    Action::control(DeskAction::Confirm)
+                } else {
+                    Action::Draw
+                },
+                "{change}"
+            );
+        }
+    }
+}
+
+#[test]
+fn contract_hidden_and_mismatched_overlaps_never_expose_the_peer_or_block_confirmation() {
+    use mcbtodo_domain::planning::PlanConflict;
+    let mut ui = board();
+    ctrl(&mut ui, Char('p'));
+    let plan = ui.desk.plan.as_mut().unwrap();
+    for (row, work, hidden) in [
+        (1, plan.rows[0].id, true),
+        (1, plan.rows[1].id, false),
+        (2, plan.rows[1].id, false),
+        (usize::MAX, plan.rows[0].id, false),
+    ] {
+        plan.conflicts.push(PlanConflict {
+            row: Some(row),
+            work: Some(work),
+            hidden,
+            detail: "PRIVATE_PEER\n09:01".into(),
+        });
+    }
+    for mode in [None, Some(Char('v')), Some(Char('w'))] {
+        if let Some(mode) = mode {
+            key(&mut ui, mode);
+        }
+        let frame = screen(&ui, 124, 42);
+        assert!(
+            frame.contains("第 1 项") && frame.contains("其他范围已占用"),
+            "{frame}"
+        );
+        assert!(
+            !frame.contains("PRIVATE") && !frame.contains("09:01") && !frame.contains("第 2 项")
+        );
+        if mode.is_some() {
+            key(&mut ui, Esc);
+        }
+    }
+    open_confirmation(&mut ui);
+    assert_eq!(
+        key(&mut ui, Char('y')),
+        Action::control(DeskAction::Confirm)
+    );
 }

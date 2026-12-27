@@ -6,7 +6,7 @@ use chrono_tz::Tz;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use mcbtodo_client::daemon_client::{self, Edit, EditReceipt, RemoteError};
 use mcbtodo_domain::{
-    CalendarKind, DoneReceipt, Id, Occurrence, TimeBlock, WorkUnitStatus,
+    CalendarKind, DoneReceipt, Id, Occurrence, ProjectionWarning, TimeBlock, WorkUnitStatus,
     edit::parse_block,
     time::{DateTimeSpan, Deadline, Span},
 };
@@ -168,6 +168,52 @@ pub(super) fn escaped(text: &str) -> String {
     let mut result = String::new();
     append_review_line(&mut result, text);
     result
+}
+
+fn refresh_notice(warning: ProjectionWarning) -> &'static str {
+    match warning {
+        ProjectionWarning::Pending => "Refresh pending",
+        ProjectionWarning::RefreshFailed => "View refresh failed",
+        ProjectionWarning::InvalidGraph => "Dependency view invalid",
+        ProjectionWarning::StoreUnavailable => "View store unavailable",
+    }
+}
+
+// Only for receipt-bearing Markdown operations. The wire layer wraps any
+// transport failure after it starts writing in OutcomeUnknown. An unrelated
+// reply or failed receipt validation has no transport code and is uncertain.
+pub(super) fn write_failure(error: &anyhow::Error) -> &'static str {
+    use daemon_client::{ErrorCode, TransportFailure};
+    if let Some(remote) = error.downcast_ref::<RemoteError>() {
+        return match remote.code {
+            ErrorCode::StalePlanProof => {
+                "Rejected. Plan proof expired. Reload the plan and review the changes."
+            }
+            ErrorCode::StaleRevision => "Rejected. Revision changed. Reload and review.",
+            ErrorCode::PermissionDenied => "Rejected. Check your access.",
+            ErrorCode::Conflict => "Rejected. Reload and check for conflicts.",
+            _ if remote.outcome_unknown() => {
+                "Outcome unknown. Check the Vault before any new submission."
+            }
+            _ => "Rejected. Check the request and reload.",
+        };
+    }
+    match daemon_client::transport_failure(error) {
+        Some(TransportFailure::PermissionDenied(_)) => "Not sent. Check local service access.",
+        Some(TransportFailure::TooLarge(_)) => "Not sent. Reduce the request size.",
+        Some(TransportFailure::Unavailable(_)) => "Not sent. Check mcbtodo serve.",
+        Some(TransportFailure::OutcomeUnknown(_)) | None => {
+            "Outcome unknown. Check the Vault before any new submission."
+        }
+    }
+}
+
+pub(super) fn read_failure(error: &anyhow::Error) -> String {
+    if error.is::<RemoteError>() || daemon_client::transport_failure(error).is_some() {
+        "Read failed. Check access and mcbtodo serve, then refresh.".into()
+    } else {
+        escaped(&error.to_string())
+    }
 }
 
 pub(super) fn span_label(span: DateTimeSpan, zone: Tz) -> String {
@@ -684,7 +730,7 @@ impl State {
             return;
         }
         if let Err(error) = self.run_daily(step, vault, paths) {
-            self.message = format!("{error:#}");
+            self.message = read_failure(&error);
         }
     }
 
@@ -890,32 +936,26 @@ impl State {
         self.calendar_focus = matches!(focus, FocusIdentity::Calendar { .. }).then_some(focus);
         vault.invalidate_daemon_views();
         self.restore_focus(vault, Some(focus));
-        let label = if !receipt.changed {
-            "Unchanged"
-        } else if !receipt.projection_updated {
-            "Saved · refresh pending"
+        let label = if receipt.changed { &label } else { "Unchanged" };
+        self.message = if let Some(warning) = receipt.projection_warning {
+            let result = if receipt.changed {
+                "Saved"
+            } else {
+                "Unchanged"
+            };
+            format!(
+                "{result} · {} · Refresh only, do not resubmit",
+                refresh_notice(warning)
+            )
         } else {
-            &label
+            format!("{label} · {}", escaped(&receipt.title))
         };
-        self.message = format!("{label} · {}", receipt.title);
     }
 }
 
 impl Panel {
     fn failed(&mut self, error: anyhow::Error) {
-        // A missing reply is not a rejection. Neither case allows an automatic retry.
-        let label = if error
-            .downcast_ref::<RemoteError>()
-            .is_none_or(RemoteError::outcome_unknown)
-        {
-            "Outcome unknown. Check the Vault before retrying."
-        } else {
-            "Rejected. Reload and reopen to review."
-        };
-        self.change(Stage::Failure(format!(
-            "{label}\n{}",
-            escaped(&format!("{error:#}"))
-        )));
+        self.change(Stage::Failure(write_failure(&error).into()));
     }
 
     pub(super) fn title(&self) -> &'static str {
@@ -1035,17 +1075,21 @@ impl Panel {
                 } else {
                     "Already done"
                 };
+                text.push_str(status);
+                if let Some(warning) = receipt.projection_warning {
+                    text.push_str(&format!(
+                        " · {}\nRefresh only, do not resubmit",
+                        refresh_notice(warning)
+                    ));
+                }
                 text.push_str(&format!(
-                    "{status}  {}\nUnlocked  {}",
+                    "\n{}\nUnlocked  {}",
                     escaped(&receipt.title),
                     receipt.unlocked.len()
                 ));
                 for next in &receipt.unlocked {
                     text.push_str("\n→ ");
                     append_review_line(&mut text, &next.title);
-                }
-                if !receipt.projection_updated {
-                    text.push_str("\nRefresh pending");
                 }
                 if receipt.unlocked.is_empty() {
                     ["Enter close  Esc back", "Enter  Esc"]

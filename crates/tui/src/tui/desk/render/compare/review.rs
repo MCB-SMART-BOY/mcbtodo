@@ -9,35 +9,17 @@ pub(in crate::tui::desk::render) fn confirmation(ui: &Ui, p: &DayPlan) -> &'stat
     }
 }
 pub(in crate::tui::desk::render) fn hint(ui: &Ui) -> &'static str {
-    match ui.desk.plan.as_ref().map(|p| confirmation(ui, p)) {
-        Some("撤回") => "Ctrl+Enter / y 确认整批撤回 · w 对照 · Esc 取消",
-        Some("撤销") => "Ctrl+Enter / y 确认撤销 · w 对照 · Esc 取消",
-        Some("重做") => "Ctrl+Enter / y 确认重做 · w 对照 · Esc 取消",
-        _ => "Ctrl+Enter / y 确认提交 · w 对照 · Esc 取消",
+    if !ui.can_confirm_plan() {
+        return "请先核对计划 · w 对照 · Esc 取消";
     }
-}
-
-pub(in crate::tui::desk::render) fn issue(text: &str) -> String {
-    let (line, why) = text.split_once(" · ").unwrap_or(("", text));
-    let label = match why {
-        "select at least one change" => "至少选择一项改动",
-        "time block changed. Specify the original interval to move it" => {
-            "原时段已变化，请按最新日程重新安排"
-        }
-        "multiple selections for the same field" => "同一项工作有重复改动，请保留一项",
-        "no change" => "与原值相同，请调整或跳过",
-        "more than 64 conflicts. Narrow the selection" => "重叠超过 64 处，请减少选中项",
-        "created work has event history" => "新建工作已有后续事件",
-        "created work changed since approval" => "新建工作已被修改",
-        "created work is referenced by another plan" => "另一份已提交计划引用了本次新建的工作",
-        "created work has other relations" => "新建工作存在本批次以外的关系",
-        "created work or dependency is collected" => "新建工作或依赖已加入集合",
-        _ => return escaped(text),
-    };
-    if line.is_empty() {
-        label.into()
-    } else {
-        format!("第 {} 项 · {label}", escaped(line))
+    match (
+        ui.desk.plan.as_ref().map(|p| p.status),
+        ui.desk.pending_redo(),
+    ) {
+        (Some(PlanStatus::Applied), _) => "Ctrl+Enter / y 确认整批撤回 · w 对照 · Esc 取消",
+        (_, Some(false)) => "Ctrl+Enter / y 确认撤销 · w 对照 · Esc 取消",
+        (_, Some(true)) => "Ctrl+Enter / y 确认重做 · w 对照 · Esc 取消",
+        _ => "Ctrl+Enter / y 确认提交 · w 对照 · Esc 取消",
     }
 }
 
@@ -134,7 +116,7 @@ pub(in crate::tui::desk::render) fn details(
         escaped(&p.source),
         p.id
     )];
-    rows.extend(p.issues.iter().map(|s| format!("! {}", issue(s))));
+    rows.extend(p.issues.iter().map(|&s| format!("! {}", issue(p, s))));
     rows.extend(
         mcbtodo_client::creation_graph(p)
             .into_iter()
@@ -162,7 +144,7 @@ pub(in crate::tui::desk::render) fn details(
     rows.extend(
         p.conflicts
             .iter()
-            .map(|s| format!("同时段  {}", escaped(s))),
+            .map(|s| format!("同时段  {}", conflict(p, s))),
     );
     let title = if ui.detail {
         " 完整计划 · ↑↓ 滚动 "

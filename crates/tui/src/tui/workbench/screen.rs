@@ -345,12 +345,12 @@ impl Panel {
             let mut lines: Vec<_> = plan
                 .issues
                 .iter()
-                .map(|s| format!("! Issue  {}", escaped(s)))
+                .map(|&s| format!("! Issue  {}", crate::tui::review::issue(plan, s)))
                 .collect();
             lines.extend(
                 plan.conflicts
                     .iter()
-                    .map(|s| format!("! Conflict  {}", escaped(s))),
+                    .map(|s| format!("! Conflict  {}", crate::tui::review::conflict(plan, s))),
             );
             if self.page == Page::Confirm {
                 lines.extend(
@@ -361,13 +361,17 @@ impl Panel {
                         .map(|(i, r)| difference(i, r, undo)),
                 );
                 (
-                    if undo {
+                    if !self.reviewed.permits(plan) {
+                        " Plan changed · Esc to review again "
+                    } else if undo {
                         " Undo batch? "
                     } else {
                         " Apply selected changes? "
                     },
                     lines.join("\n\n"),
-                    if undo {
+                    if !self.reviewed.permits(plan) {
+                        ["Esc cancel", "Esc", "Esc"]
+                    } else if undo {
                         [
                             "Ctrl+Enter / Ctrl+S / y undo batch  Esc cancel  ↑↓ scroll",
                             "y undo  Esc cancel",

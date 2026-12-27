@@ -13,7 +13,7 @@ use std::collections::HashSet;
 
 mod review;
 use review::confirmation;
-pub(super) use review::{details, hint, issue, sidebar};
+pub(super) use review::{details, hint, sidebar};
 #[cfg(test)]
 mod tests;
 
@@ -280,9 +280,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, ui: &Ui, p: &DayPlan, them
     lines.extend(
         p.conflicts
             .iter()
-            .map(|s| format!("同时段  {}", escaped(s))),
+            .map(|s| format!("同时段  {}", conflict(p, s))),
     );
-    lines.extend(p.issues.iter().map(|s| format!("! {}", review::issue(s))));
+    lines.extend(p.issues.iter().map(|&s| format!("! {}", issue(p, s))));
     ui.viewport.draw(
         frame,
         area,

@@ -1,7 +1,7 @@
 //! Inspection of shared execution, local conversations and the exact SDK
 //! receipt. Dismissing a marker can never reissue the original operation.
 use super::{Frame, Layout, Length, Min, Paragraph, Span, Theme, Ui, escaped, wrapped_lines};
-use crate::tui::desk::{Action, Desk, Id, Page, Submission};
+use crate::tui::desk::{Action, Desk, Id, Page, Submission, notice};
 use anyhow::{Result, ensure};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use mcbtodo_client::{Pending, desk::WriteStatus};
@@ -174,7 +174,8 @@ pub(in crate::tui::desk) fn input(ui: &mut Ui, event: Event) -> Action {
 }
 pub(in crate::tui::desk) fn alert(ui: &Ui) -> bool {
     ui.offline.is_some()
-        || ui.plan_warning
+        || ui.plan_warning.is_some()
+        || ui.desk.write_cleanup_failed()
         || ui.desk.write_status() != WriteStatus::Ready
         || ui.desk.conversation_warning().is_some()
         || ui.approval.is_some()
@@ -210,16 +211,16 @@ pub(in crate::tui::desk) fn draw(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
             d.view.cursor.seq
         ));
         lines.push(format!("账号  {}  {}", escaped(d.user_name()), d.user_id()));
-        if ui.plan_warning {
-            lines.push(
-                "计划回执待核对 · 在原范围用 /plan 重读计划并查看差异，切勿直接重发。".into(),
-            );
+        if let Some(warning) = ui.plan_warning {
+            let id = warning.id.map(|id| format!(" {id}")).unwrap_or_default();
+            lines.push(format!(
+                "计划回执待核对 · 在原范围用 /plan{id} 重读计划并查看差异，切勿直接重发。"
+            ));
         }
-        lines.push(match d.write_status() {
-            WriteStatus::Ready => "写入回执  没有待核对的请求".into(),
-            WriteStatus::SavedAwaitingRefresh => "写入已保存，等待刷新视图，请勿重复提交".into(),
-            WriteStatus::Pending(p) => format!("请求待核对  {}  ·  d 停止查询…", p.id()),
-        });
+        lines.push(notice::write(d));
+        if d.pending_write().is_some() {
+            lines.push("d 停止查询…".into());
+        }
         if let Some(id) = d.last_acknowledged_write() {
             lines.push(format!("最近已确认  {id}"));
         }

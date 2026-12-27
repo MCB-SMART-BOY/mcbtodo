@@ -74,7 +74,12 @@ fn sample_plan() -> DayPlan {
         source: "MCP".into(),
         proof: "reviewed".into(),
         issues: vec![],
-        conflicts: vec!["与会议重叠".into()],
+        conflicts: vec![mcbtodo_domain::planning::PlanConflict {
+            row: Some(1),
+            work: Some(Id::from_u128(42)),
+            hidden: false,
+            detail: "与会议重叠".into(),
+        }],
     }
 }
 
@@ -284,7 +289,9 @@ fn approval_is_bound_to_displayed_changes_and_undo_is_reversed() {
     );
     panel.failure = None;
     let mut stale = sample_plan();
-    stale.issues.push("Other writer changed this work".into());
+    stale
+        .issues
+        .push(mcbtodo_domain::planning::PlanIssueReason::RevisionChanged.at(1));
     panel.receive(stale);
     assert!(panel.key(KeyCode::Enter.into()).is_err());
 }
@@ -312,4 +319,28 @@ fn desktop_plan_confirmation_uses_the_displayed_proof_and_does_not_apply_on_repe
     let mut key = KeyEvent::from(KeyCode::Char('y'));
     key.kind = KeyEventKind::Repeat;
     assert_eq!(panel.key(key).unwrap(), Some(Action::Continue));
+}
+
+#[test]
+fn contract_markdown_rechecks_the_exact_preview_for_apply_and_undo() {
+    for status in [PlanStatus::Draft, PlanStatus::Applied] {
+        for mutate in 0..4 {
+            let mut p = Panel::new(board(), chrono_tz::UTC);
+            let mut plan = sample_plan();
+            plan.status = status;
+            p.receive(plan);
+            p.confirm().unwrap();
+            let changed = p.plan.as_mut().unwrap();
+            match mutate {
+                0 => changed.id = Id::new_v4(),
+                1 => changed.proof.clear(),
+                2 => changed.rows[0].selected = false,
+                _ => changed
+                    .issues
+                    .push(mcbtodo_domain::planning::PlanIssueReason::Unknown.into()),
+            }
+            assert_eq!(p.confirm_key(), Action::Continue);
+            assert_eq!(press(&mut p, KeyCode::Char('y')), Action::Continue);
+        }
+    }
 }

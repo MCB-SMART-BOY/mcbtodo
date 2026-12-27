@@ -1,7 +1,6 @@
 //! Only this module crosses the SDK boundary. No retry of a start or of a
 //! submission with a missing receipt, including after a worker interruption.
 use super::*;
-use mcbtodo_client::ClientError;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 mod timed;
@@ -381,48 +380,6 @@ fn begin(desk: &mut Desk, ids: &[Id]) -> Result<Vec<(Id, Id, Performer)>> {
     Ok(jobs)
 }
 
-fn finish_updates(desk: &mut Desk, updates: Vec<RunUpdate>) -> Result<()> {
-    ensure!(
-        desk.write_status() == WriteStatus::Ready,
-        "请先核对写入回执与执行中的工作"
-    );
-    let before = Seen::at(desk);
-    let result = desk.update_runs(updates.clone());
-    // A confirmed conflict rejected the finish. Preserve the timestamps and
-    // recheck every run before retrying once. Never retry an uncertain write,
-    // the start, a local computation or a model call.
-    if !matches!(
-        result
-            .as_ref()
-            .err()
-            .and_then(|e| e.downcast_ref::<ClientError>()),
-        Some(ClientError::Conflict)
-    ) || desk.write_status() != WriteStatus::Ready
-    {
-        return result;
-    }
-    desk.refresh().context("执行结束冲突，请刷新后核对")?;
-    ensure!(
-        before.user == desk.user_id()
-            && before.session == desk.session_id()
-            && before.scope == desk.scope
-            && before.cursor.root == desk.view.cursor.root
-            && before.cursor.epoch == desk.view.cursor.epoch
-            && desk.can_write_work()
-            && desk.write_status() == WriteStatus::Ready
-            && updates.iter().all(|update| {
-                let (RunUpdate::Finish { item, run, .. } | RunUpdate::Receive { item, run, .. }) =
-                    update
-                else {
-                    return false;
-                };
-                running(desk, *item, *run).is_ok_and(|r| r.started_by == before.user)
-            }),
-        "其他窗口更改了本次执行，请核对共享记录"
-    );
-    desk.update_runs(updates)
-}
-
 fn foreground(
     desk: &mut Desk,
     id: Id,
@@ -543,7 +500,8 @@ fn local(desk: &mut Desk, ids: &[Id]) -> Result<()> {
             })
             .collect()
     });
-    finish_updates(desk, updates).context("分析已结束，请核对写入回执")
+    desk.update_runs(updates)
+        .context("分析已结束，请核对写入回执")
 }
 
 // Only publish aggregate counts for visible peers with the same owner.
