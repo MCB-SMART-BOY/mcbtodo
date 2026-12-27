@@ -84,9 +84,9 @@ can still be open after all three actions.
 
 | Boundary | What the person sees | What the implementation checks |
 | --- | --- | --- |
-| Assignment | Executor and reviewer | Saving roles never launches the program. Starting a job checks readiness, the home scope and the responsible account. |
+| Assignment | Executor and reviewer | Arrow keys move a candidate. Space applies it to the role. Saving roles never launches the program. Starting a job checks readiness, the home scope and the responsible account. |
 | Chat | F1 shows the acting account, scope, chosen program, model when available, material and current input | Preview reads the current projection only. At dispatch, the worker checks recipient, access and attachment revisions again. Switching the program keeps the workspace identity. |
-| Timed question | Ctrl+T reviews a question with the assigned work and any selected skills | The window reserves the root, epoch, user, scope and conversation before recording a start. Cancellation can arrive between the start receipt and dispatch. |
+| Timed question | Ctrl+T opens the confirmation for the current question, work and selected skills. Esc returns to editing. | The window reserves the root, epoch, user, scope and conversation before recording a start. Cancellation can arrive between the start receipt and dispatch. |
 | Background job | A separate instruction and one destination per work item | Ctrl+G leaves the chat draft in its window. The job receives the selected work and reviewed inputs. Its text result is visible to readers of that work. |
 | Execution review | The initiating account can share a checked summary. The reviewer can accept or return the result. | A foreground `RunUpdate::Receive` records receipt. `RunUpdate::Deliver` shares the summary. Marking work complete is a separate action. |
 | Plan decision | Selection, exact edits and the reverse diff for undo | Compare the current intent with the reviewed snapshot, including identity, proof, source, basis, selection, edits and issues. A changed translation or advisory overlap alone preserves a valid review. |
