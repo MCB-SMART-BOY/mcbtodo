@@ -2,6 +2,7 @@
 //! No extracted paths are chosen by the document provider. Only regular files
 //! and directories under the core's expected layout enter a private scratch dir.
 use super::*;
+use crate::handoff::Failure;
 use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Seek},
@@ -126,16 +127,20 @@ pub(super) fn export(db: &Workspace, out: &Path) -> Result<String> {
 
 pub(crate) fn export_with(db: &Workspace, out: &Path, note: Option<&[u8]>) -> Result<String> {
     let parent = out.parent().context("missing parent")?;
-    let dir = tempfile::tempdir_in(parent)?;
+    let dir = tempfile::tempdir_in(parent).context(Failure::Archive)?;
     let backup = dir.path().join("backup");
-    let snapshot = db.backup(&backup)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    let snapshot = db.backup(&backup).context(Failure::Snapshot)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).context(Failure::Archive)?;
     let check = dir.path().join("extracted");
     let sha = pack(&backup, file.as_file_mut(), note, &check)?;
-    let restored = Workspace::restore(&check, &dir.path().join("verified"))?;
-    ensure!(snapshot == restored.snapshot, "backup verification failed");
-    file.as_file().sync_all()?;
-    file.persist(out)?;
+    let restored =
+        Workspace::restore(&check, &dir.path().join("verified")).context(Failure::Verification)?;
+    ensure!(snapshot == restored.snapshot, Failure::Verification);
+    file.as_file().sync_all().context(Failure::Publish)?;
+    file.persist(out).context(Failure::Publish)?;
+    File::open(parent)
+        .and_then(|dir| dir.sync_all())
+        .context(Failure::Sync)?;
     Ok(sha)
 }
 
@@ -147,22 +152,28 @@ pub(crate) fn pack(
     note: Option<&[u8]>,
     check: &Path,
 ) -> Result<String> {
-    {
-        let mut tar = tar::Builder::new(&mut *file);
-        tar.follow_symlinks(false);
-        if let Some(bytes) = note {
-            ensure!(bytes.len() as u64 <= MAX_RECORD, "handoff too large");
-            let mut header = tar::Header::new_ustar();
-            header.set_mode(0o600);
-            header.set_size(bytes.len() as u64);
-            header.set_cksum();
-            tar.append_data(&mut header, HANDOFF, bytes)?;
-        }
-        tar.append_dir_all("", backup)?;
-        tar.finish()?;
-    }
-    fs::DirBuilder::new().mode(0o700).create(check)?;
-    let (sha, read_back) = unpack(file, check)?;
-    ensure!(read_back.as_deref() == note, "handoff verification failed");
+    write_archive(backup, file, note).context(Failure::Archive)?;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(check)
+        .context(Failure::Verification)?;
+    let (sha, read_back) = unpack(file, check).context(Failure::Verification)?;
+    ensure!(read_back.as_deref() == note, Failure::Verification);
     Ok(sha)
+}
+
+fn write_archive(backup: &Path, file: &mut File, note: Option<&[u8]>) -> Result<()> {
+    let mut tar = tar::Builder::new(file);
+    tar.follow_symlinks(false);
+    if let Some(bytes) = note {
+        ensure!(bytes.len() as u64 <= MAX_RECORD, "handoff too large");
+        let mut header = tar::Header::new_ustar();
+        header.set_mode(0o600);
+        header.set_size(bytes.len() as u64);
+        header.set_cksum();
+        tar.append_data(&mut header, HANDOFF, bytes)?;
+    }
+    tar.append_dir_all("", backup)?;
+    tar.finish()?;
+    Ok(())
 }

@@ -1,9 +1,10 @@
 //! Android's GPUI host. The caller supplies its own app-private files directory.
 //! No HOME mutation, background service, network listener or external executable.
+#[cfg(any(target_os = "android", test))]
 use anyhow::{Result, ensure};
-use mcbtodo_platform::WorkspacePaths;
-use serde_json::{Value, json};
-use std::{fs, path::Path};
+#[cfg(any(target_os = "android", test))]
+use std::fs;
+use std::path::Path;
 
 mod backup;
 #[cfg(target_os = "android")]
@@ -32,48 +33,17 @@ fn check_fresh(files: &Path) -> Result<()> {
     Ok(())
 }
 
-// The SDK journal is device state, outside the portable workspace. Empty
-// ledgers mean resolved. Never turn an unreadable ledger into an empty one.
-fn export_ready(files: &Path) -> Result<()> {
-    ensure!(files.is_absolute() && files.is_dir() && !files.is_symlink());
-    let paths = WorkspacePaths::from_home(files.to_owned());
-    let state = paths.state_dir();
-    ensure!(!paths.data_dir().is_symlink() && !state.is_symlink());
-    if state.try_exists()? {
-        for entry in fs::read_dir(state)? {
-            let entry = entry?;
-            if entry
-                .file_name()
-                .as_encoded_bytes()
-                .starts_with(b"desktop-daily-")
-            {
-                ensure!(paths.read_state_file(&entry.path())?.is_empty());
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The native preview and GPUI must use the same validator and publication
-/// point. The running Desktop owns its snapshot and checks the SDK ledger.
+/// Run all requests through the same validator. The Activity provides no
+/// snapshot path, caller identity or arbitrary workspace command.
 pub fn handoff(files: &Path, request: &str) -> String {
-    let Ok(value) = serde_json::from_str::<Value>(request) else {
-        return json!({"ok":false, "error":"无法读取迁移请求。"}).to_string();
-    };
-    if value == json!({"op":"backup"}) {
-        return backup::export(files).unwrap_or_else(|_| {
-            json!({"ok":false,"error":"未能备份本机工作区。请先核对待处理操作，确认工作区已打开且存储空间充足，再重试。"})
-        }).to_string();
-    }
-    if value["op"] == "export_lab" && export_ready(files).is_err() {
-        return json!({"ok":false, "error":"Lab 有待核对的操作或状态目录无法读取。已停止迁出，请保留应用及数据。"}).to_string();
-    }
-    mcbtodo_mobile::handoff::dispatch(files, request)
+    mcbtodo_mobile::handoff::with_owner(files, request, backup::snapshot)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mcbtodo_platform::WorkspacePaths;
+    use serde_json::{Value, json};
 
     #[test]
     fn old_roots_or_import_progress_never_authorize_an_empty_store() -> Result<()> {
@@ -112,15 +82,31 @@ mod tests {
         paths.prepare_state()?;
         let journal = paths.state_dir().join("desktop-daily-fixture");
         paths.write_state_file(&journal, b"")?;
-        export_ready(home.path())?;
+        let export =
+            || serde_json::from_str::<Value>(&handoff(home.path(), r#"{"op":"export_lab"}"#));
+        let lock = mcbtodo_platform::private_file::open_private_file(
+            &paths.state_dir().join(".settings.lock"),
+        )?;
+        lock.lock()?;
+        assert_eq!(
+            export()?,
+            json!({"ok":false, "code":"busy", "stage":"setup"})
+        );
+        drop(lock);
         paths.write_state_file(&journal, b"pending\n")?;
-        let result: Value = serde_json::from_str(&handoff(home.path(), r#"{"op":"export_lab"}"#))?;
-        assert_eq!(result["ok"], false);
+        let result = export()?;
+        assert_eq!(
+            result,
+            json!({"ok":false, "code":"pending", "stage":"ledger"})
+        );
         assert!(!home.path().join("workspace.out.tar").exists());
         assert_eq!(fs::read(&journal)?, b"pending\n");
         fs::remove_file(&journal)?;
         fs::create_dir(&journal)?;
-        assert!(export_ready(home.path()).is_err());
+        assert_eq!(
+            export()?,
+            json!({"ok":false, "code":"state_unreadable", "stage":"ledger"})
+        );
         Ok(())
     }
 }

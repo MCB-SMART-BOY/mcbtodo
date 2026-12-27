@@ -97,33 +97,130 @@ fn is_digest(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+pub(super) fn try_setup(file: &File) -> Result<()> {
+    match file.try_lock() {
+        Ok(()) => Ok(()),
+        Err(fs::TryLockError::WouldBlock) => Err(Failure::SetupBusy.into()),
+        Err(e) => Err(e).context(Failure::SetupUnreadable),
+    }
+}
+
+// The journal is private device state. Keep the same lock as Desk from
+// inspection through capture, including Lab export. Never replay a request.
+pub(super) fn ledger(paths: &WorkspacePaths) -> Result<File> {
+    let state = paths.state_dir();
+    let lock =
+        open_private_file(&state.join(".settings.lock")).context(Failure::SetupUnreadable)?;
+    try_setup(&lock)?;
+    for entry in fs::read_dir(state).context(Failure::LedgerUnreadable)? {
+        let entry = entry.context(Failure::LedgerUnreadable)?;
+        if entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(b"desktop-daily-")
+        {
+            let record = paths
+                .read_state_file(&entry.path())
+                .context(Failure::LedgerUnreadable)?;
+            ensure!(record.is_empty(), Failure::Pending);
+        }
+    }
+    Ok(lock)
+}
+
+pub(super) fn capture(paths: &WorkspacePaths, setup: File, snapshot: Snapshot) -> Result<Value> {
+    let work = tempfile::tempdir_in(paths.data_dir()).context(Failure::SetupUnreadable)?;
+    let backup = work.path().join("backup");
+    let result = (|| {
+        let settings = ledger(paths)?;
+        let root = paths.vault_root();
+        ensure!(
+            root.symlink_metadata()
+                .context(Failure::WorkspaceChanged)?
+                .is_dir()
+                && mcbtodo_platform::workspace::location::resolve(paths, None)
+                    .context(Failure::WorkspaceChanged)?
+                    == root,
+            Failure::WorkspaceChanged
+        );
+        snapshot(paths, &backup)?;
+        drop(settings);
+        drop(setup);
+        export_gpui(paths.home_dir(), &backup)
+    })();
+    failure::finish(result, work.close())
+}
+
 /// Package a snapshot taken under the running GPUI owner's lock. Do not
 /// reopen its vault or include device state, live tokens or unapproved work.
 pub fn export_gpui(files: &Path, backup: &Path) -> Result<Value> {
-    let install = Install::open(files)?;
-    let lock = open_private_file(&install.data.join("state/android-open.lock"))?;
-    lock.try_lock()?;
+    let install = Install::open(files).context(Failure::Verification)?;
+    let lock = open_private_file(&install.paths.state_dir().join("android-open.lock"))
+        .context(Failure::Verification)?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => return Err(Failure::VerifyBusy.into()),
+        Err(e) => return Err(e).context(Failure::Verification),
+    }
     // Only the owner's temporary snapshot is an input. A path from an
     // Activity, a live vault or an unrelated workspace is never eligible.
-    let parent = backup.parent().context("missing snapshot parent")?;
+    let parent = backup.parent().context(Failure::Verification)?;
     ensure!(
-        parent.parent() == Some(&install.data)
+        parent.parent() == Some(&install.paths.data_dir())
             && parent != install.vault
             && parent != install.review
-            && parent != install.data.join("state")
+            && parent != install.paths.state_dir()
             && backup.file_name().is_some_and(|name| name == "backup")
-            && backup.canonicalize()? == backup,
-        "unexpected backup path"
+            && backup.canonicalize().context(Failure::Verification)? == backup,
+        Failure::Verification
     );
     let out = files.join("workspace.out.tar");
     ensure!(
-        metadata_if_present(&out)?.is_none_or(|meta| meta.is_file()),
-        "invalid private export"
+        metadata_if_present(&out)
+            .context(Failure::Publish)?
+            .is_none_or(|meta| meta.is_file()),
+        Failure::Publish
     );
-    let snapshot = Workspace::verify_backup(backup)?;
+    let snapshot = Workspace::verify_backup(backup).context(Failure::Verification)?;
+    let envelope = envelope(&install, &snapshot.cursor).context(Failure::WrongInstallation)?;
+    let scratch = tempfile::tempdir_in(install.paths.data_dir()).context(Failure::Archive)?;
+    let result = (|| {
+        let extracted = scratch.path().join("extracted");
+        let mut file = tempfile::NamedTempFile::new_in(files).context(Failure::Archive)?;
+        let sha256 = archive::pack(
+            backup,
+            file.as_file_mut(),
+            Some(&serde_json::to_vec(&envelope).context(Failure::Archive)?),
+            &extracted,
+        )?;
+        let restored = scratch.path().join("verified");
+        ensure!(
+            Workspace::restore(&extracted, &restored)
+                .context(Failure::Verification)?
+                .snapshot
+                == snapshot,
+            Failure::Verification
+        );
+        let db = Workspace::open(&restored).context(Failure::Verification)?;
+        envelope
+            .source
+            .verify_receipts(&db)
+            .context(Failure::Verification)?;
+        let count = db.current().context(Failure::Verification)?.items().count();
+        file.as_file().sync_all().context(Failure::Publish)?;
+        file.persist(out).context(Failure::Publish)?;
+        File::open(files)
+            .and_then(|dir| dir.sync_all())
+            .context(Failure::Sync)?;
+        Ok(json!({"ok":true, "count":count, "sha256":sha256}))
+    })();
+    failure::finish(result, scratch.close())
+}
+
+fn envelope(install: &Install, cursor: &Cursor) -> Result<Envelope> {
     ensure!(
         install.vault.symlink_metadata()?.is_dir()
-            && workspace_id(&install.vault)? == snapshot.cursor.root
+            && workspace_id(&install.vault)? == cursor.root
             && !exists(&install.input)?,
         "wrong or incomplete installation"
     );
@@ -155,7 +252,7 @@ pub fn export_gpui(files: &Path, backup: &Path) -> Result<Value> {
     let source = Source {
         package: Package::Gpui,
         selection: None,
-        cursor: snapshot.cursor.clone(),
+        cursor: cursor.clone(),
         decisions: Decisions {
             pending: None,
             retired: None,
@@ -166,30 +263,10 @@ pub fn export_gpui(files: &Path, backup: &Path) -> Result<Value> {
     source.validate_history()?;
     let mut envelope = Envelope {
         version: 1,
-        snapshot: snapshot.cursor.clone(),
+        snapshot: cursor.clone(),
         source,
         sha256: String::new(),
     };
     envelope.sha256 = envelope.checksum()?;
-    let scratch = tempfile::tempdir_in(&install.data)?;
-    let extracted = scratch.path().join("extracted");
-    let mut file = tempfile::NamedTempFile::new_in(files)?;
-    let sha256 = archive::pack(
-        backup,
-        file.as_file_mut(),
-        Some(&serde_json::to_vec(&envelope)?),
-        &extracted,
-    )?;
-    let restored = scratch.path().join("verified");
-    ensure!(
-        Workspace::restore(&extracted, &restored)?.snapshot == snapshot,
-        "backup changed"
-    );
-    let db = Workspace::open(&restored)?;
-    envelope.source.verify_receipts(&db)?;
-    let count = db.current()?.items().count();
-    file.as_file().sync_all()?;
-    file.persist(out)?;
-    File::open(files)?.sync_all()?;
-    Ok(json!({"ok":true, "count":count, "sha256":sha256}))
+    Ok(envelope)
 }

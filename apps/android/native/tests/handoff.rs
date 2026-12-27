@@ -334,3 +334,18 @@ fn oversized_journal_is_never_published_as_an_unreadable_review() {
     assert_eq!(list(&root), old);
     assert_eq!(ok(h, prepare())["status"], "review");
 }
+
+#[test]
+fn handoff_rejects_unknown_fields_without_echoing_input() {
+    let home = tempfile::tempdir().unwrap();
+    let rejected = run(home.path(), json!({"op":"review","token":"private"}));
+    assert_eq!(
+        rejected,
+        json!({"ok":false,"code":"invalid_request","stage":"request"})
+    );
+    let unavailable = run(home.path(), json!({"op":"review"}));
+    assert_eq!(
+        unavailable,
+        json!({"ok":false,"code":"migration_failed","stage":"migration"})
+    );
+}
