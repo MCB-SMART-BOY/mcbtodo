@@ -5,7 +5,7 @@ use anyhow::Context;
 use anyhow::Result;
 use clap::Subcommand;
 #[cfg(unix)]
-use mcbtodo_client::desk::{Desk, UnconfirmedPlan, WriteStatus};
+use mcbtodo_client::desk::{Desk, QuestionProgress, UnconfirmedPlan, WriteStatus};
 use mcbtodo_domain::Id;
 #[cfg(unix)]
 use mcbtodo_domain::workspace::access::Right;
@@ -269,11 +269,20 @@ fn interact(mut desk: Desk, events: bool) -> Result<()> {
             break;
         }
         let mut output = stream::Output::new(tty, events);
-        let result = if line.split_whitespace().next() == Some("/ask") {
+        let asking = line.split_whitespace().next() == Some("/ask");
+        let result = if asking {
+            // send_line can fail in the preflight before it enters the agent.
+            desk.reset_turn_progress();
             output.ask(&mut desk, &line, &lines)
         } else {
             desk.send_line(&line)
         };
+        let question = asking.then(|| desk.question_progress());
+        let question_status = question.map(|progress| match progress {
+            QuestionProgress::NotSent => "not_sent",
+            QuestionProgress::Unknown => "unknown",
+            QuestionProgress::Received => "received",
+        });
         let (status, pending) = match desk.write_status() {
             WriteStatus::Ready => ("ready", None),
             WriteStatus::SavedAwaitingRefresh => ("saved_awaiting_refresh", None),
@@ -290,7 +299,7 @@ fn interact(mut desk: Desk, events: bool) -> Result<()> {
                     output.finish(message);
                 } else {
                     emit(
-                        json!({"ok":pending.is_none().then_some(true),"write_status":status,"pending_request":pending,"code":desk.pending_reason().map(|e|e.as_str()),"cleanup_failed":desk.write_cleanup_failed(),"message":message,"agent":desk.agent_name(),"scope":desk.scope,"user":desk.user_id(),"cursor":desk.view.cursor,"plan":desk.plan.as_ref().map(|p|p.id)}),
+                        json!({"ok":pending.is_none().then_some(true),"write_status":status,"question_status":question_status,"pending_request":pending,"code":desk.pending_reason().map(|e|e.as_str()),"cleanup_failed":desk.write_cleanup_failed(),"message":message,"agent":desk.agent_name(),"scope":desk.scope,"user":desk.user_id(),"cursor":desk.view.cursor,"plan":desk.plan.as_ref().map(|p|p.id)}),
                     )?
                 }
             }
@@ -302,19 +311,30 @@ fn interact(mut desk: Desk, events: bool) -> Result<()> {
                         .downcast_ref::<UnconfirmedPlan>()
                         .and_then(|unknown| unknown.id);
                     emit(
-                        json!({"ok":null,"write_status":"plan_unconfirmed","plan":plan,"message":e.to_string()}),
+                        json!({"ok":null,"write_status":"plan_unconfirmed","question_status":question_status,"plan":plan,"message":e.to_string()}),
                     )?;
                 }
             }
-            Err(e) if tty => output.error(&format!("{e:#}")),
             Err(e) => {
                 let workspace = e.downcast_ref::<mcbtodo_client::workspace::WorkspaceError>();
                 let cause = workspace
                     .map(|error| error.cause)
                     .or_else(|| e.downcast_ref::<mcbtodo_client::ClientError>().copied());
-                let message = cause.map_or_else(|| format!("{e:#}"), |error| error.to_string());
+                let message = match question {
+                    Some(QuestionProgress::Unknown) => {
+                        "本轮回复未确认，请先核对工具和共享计划，切勿重复发送。".into()
+                    }
+                    Some(QuestionProgress::Received) => {
+                        "已收到本轮回复，后续操作失败，请核对共享计划。".into()
+                    }
+                    _ => cause.map_or_else(|| e.to_string(), |error| error.to_string()),
+                };
+                if tty {
+                    output.error(&message);
+                    continue;
+                }
                 emit(
-                    json!({"ok":false,"write_status":status,"pending_request":pending,
+                    json!({"ok":false,"write_status":status,"question_status":question_status,"pending_request":pending,
                     "phase":workspace.map(|error|error.phase.as_str()),"code":cause.map(|error|error.as_str()),
                     "reason":cause.and_then(|error|error.reason()),"error":message}),
                 )?;

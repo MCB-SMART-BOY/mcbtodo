@@ -23,6 +23,10 @@ pub(crate) fn fixture(provider: &str) -> Result<()> {
             ensure!(input == json!({"prompt":"read"}), "extra context");
             json!({"message":"/done"})
         }
+        "disconnect" => {
+            ensure!(input == json!({"prompt":"read"}), "extra context");
+            return Ok(());
+        }
         "writer" => {
             let zone = text(&input["timezone"])?;
             ensure!(
@@ -64,7 +68,7 @@ fn configure(ws: &Workspace) -> Result<()> {
     fs::copy("/proc/self/exe", &program)?;
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
     let mut profiles = json!({});
-    for name in ["reader", "writer", "pause"] {
+    for name in ["reader", "writer", "pause", "disconnect"] {
         profiles[name] =
             json!({"program":program,"args":["shell-fixture",name],"timeout_ms":10000});
     }
@@ -263,6 +267,16 @@ fn root_shell(ws: &Workspace, scope: &str, root: &str) -> Result<()> {
     turn(&mut console, &format!("/scope {root}"), true)?;
     let back = turn(&mut console, "/ask read", true)?;
     ensure!(back["scope"] == root && text(&back["message"])?.contains("/done"));
+    ensure!(
+        back["question_status"] == "received",
+        "missing reply evidence"
+    );
+    turn(&mut console, "/agent disconnect", true)?;
+    let lost = turn(&mut console, "/ask read", false)?;
+    ensure!(
+        lost["question_status"] == "unknown" && !lost.to_string().contains("/done"),
+        "an interrupted turn reused another reply"
+    );
     console.finish()
 }
 
@@ -325,7 +339,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
     t.lead.cli(&["edit", &t.item, "修订中"])?;
     let stale = turn(&mut console, "/ask --focus rewrite", false)?;
     ensure!(
-        text(&stale["error"])?.contains("/focus"),
+        stale["question_status"] == "not_sent",
         "silently retargeted an older prompt"
     );
     t.lead.cli(&["edit", &t.item, ITEM])?;

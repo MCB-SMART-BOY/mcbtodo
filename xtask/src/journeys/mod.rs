@@ -154,12 +154,7 @@ impl Workspace {
             if self.paths.socket_path().exists() {
                 match self.cli(&["next", "--ids"]) {
                     Ok(_) => return Ok(service),
-                    Err(e)
-                        if e.to_string().contains("require a Meros-enabled")
-                            || Instant::now() >= deadline =>
-                    {
-                        return Err(e);
-                    }
+                    Err(e) if Instant::now() >= deadline => return Err(e),
                     Err(_) => {}
                 }
             }
