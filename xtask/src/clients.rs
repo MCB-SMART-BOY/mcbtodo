@@ -8,6 +8,25 @@ const PLATFORM_DEX: &str = "mcbtodo-android-platform-dex";
 pub(crate) fn check(root: &Path) -> Result<()> {
     let native = root.join("apps/android/native");
     let keyboard = root.join("xtask/src/android_device/ime-fixture");
+    // Each standalone workspace owns its lock. A --no-deps probe can
+    // succeed with a missing transitive checkout.
+    for dir in [
+        root,
+        native.as_path(),
+        keyboard.as_path(),
+        &root.join("examples/sdk-daily"),
+        &root.join("apps/android-owner"),
+    ] {
+        run(cargo(dir)
+            .args([
+                "metadata",
+                "--locked",
+                "--all-features",
+                "--format-version",
+                "1",
+            ])
+            .stdout(std::process::Stdio::null()))?;
+    }
     // Keep test-only platform entry points out of the application build.
     for target in [
         None,
