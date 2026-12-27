@@ -2,6 +2,7 @@
 //! Granting write access is a local launch decision, never a tool parameter.
 use super::Failure;
 use crate::planning::{self, Caller};
+use mcbtodo_client::ClientError;
 use mcbtodo_client::daemon_client::{self, Edit, ErrorCode, RemoteError, TransportFailure};
 use mcbtodo_client::workspace::Phase;
 use mcbtodo_domain::{
@@ -392,7 +393,14 @@ impl Tool {
                 Phase::NotSent
             };
             match daemon_client::transport_failure(&error) {
-                Some(TransportFailure::OutcomeUnknown(_)) => json!("outcome_unknown"),
+                // A mismatched receipt is a known cause, even though the
+                // write itself cannot be confirmed. Never parse the message.
+                Some(TransportFailure::OutcomeUnknown(_)) => json!(
+                    error
+                        .downcast_ref::<ClientError>()
+                        .copied()
+                        .map_or("outcome_unknown", ClientError::as_str)
+                ),
                 Some(TransportFailure::PermissionDenied(_)) => {
                     return Failure::new(
                         phase,
