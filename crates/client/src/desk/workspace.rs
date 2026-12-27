@@ -220,7 +220,7 @@ fn check_preparation(kind: Kind, result: std::process::Output) -> Result<Vec<u8>
         Some(LocalFailure::SourceUnavailable) if kind == Kind::Upgrade => {
             bail!(LocalFailure::SourceUnavailable)
         }
-        _ => bail!("{}", String::from_utf8_lossy(&result.stderr).trim()),
+        _ => Err(anyhow::Error::msg(result.status).context(SetupIssue::PreparationUnconfirmed)),
     }
 }
 
@@ -239,6 +239,8 @@ pub enum SetupIssue {
     MissingCredential,
     #[error("workspace root or epoch changed")]
     RootChanged,
+    #[error("workspace preparation was not confirmed. Check the destination before trying again")]
+    PreparationUnconfirmed,
     #[error("upgrade source unavailable")]
     SourceUnavailable,
     #[error("another workspace owner is active")]
@@ -255,6 +257,14 @@ impl SetupIssue {
     pub fn classify(error: &anyhow::Error) -> Option<Self> {
         if let Some(issue) = error.downcast_ref::<Self>() {
             return Some(*issue);
+        }
+        if error.is::<mcbtodo_platform::workspace::manifest::UpgradeRequired>()
+            || matches!(
+                error.downcast_ref::<crate::ClientError>(),
+                Some(crate::ClientError::Incompatible | crate::ClientError::UpgradeRequired)
+            )
+        {
+            return Some(Self::Incompatible);
         }
         if let Some(core) = error.downcast_ref::<crate::host::CoreError>() {
             use crate::host::CoreError;
@@ -593,7 +603,9 @@ mod tests {
                 stderr: b"unrelated: another workspace owner".to_vec(),
                 stdout: vec![],
             };
-            SetupIssue::classify(&check_preparation(kind, output).unwrap_err())
+            let error = check_preparation(kind, output).unwrap_err();
+            assert!(!format!("{error:#}").contains("unrelated"));
+            SetupIssue::classify(&error)
         };
         assert_eq!(
             issue(Kind::Upgrade, 66),
@@ -601,10 +613,13 @@ mod tests {
         );
         for kind in [Kind::Empty, Kind::Backup, Kind::Upgrade] {
             assert_eq!(issue(kind, 69), Some(SetupIssue::OwnerBusy));
-            assert_eq!(issue(kind, 75), None);
-            assert_eq!(issue(kind, 1), None);
+            assert_eq!(issue(kind, 75), Some(SetupIssue::PreparationUnconfirmed));
+            assert_eq!(issue(kind, 1), Some(SetupIssue::PreparationUnconfirmed));
         }
-        assert_eq!(issue(Kind::Backup, 66), None);
+        assert_eq!(
+            issue(Kind::Backup, 66),
+            Some(SetupIssue::PreparationUnconfirmed)
+        );
     }
 
     #[test]

@@ -269,6 +269,53 @@ mod tests {
         })))
     }
     #[test]
+    fn advisory_conflicts_and_unknown_blockers_have_distinct_effects() {
+        let ctx = context();
+        let id = PlanId(Id::new_v4());
+        let Reply::Plan(PlanResponse::Plan(mut day)) =
+            plan(id, planning::PlanStatus::Draft, "proof")
+        else {
+            unreachable!()
+        };
+        let decode =
+            |day| PlanReview::decode(ctx, id, TimeZone::UTC, Reply::Plan(PlanResponse::Plan(day)));
+        day.conflicts.push(crate::PlanConflict {
+            row: Some(1),
+            work: Some(day.rows[0].id),
+            hidden: true,
+            detail: "overlap".into(),
+        });
+        let reviewed = decode(day.clone()).unwrap();
+        assert_eq!(reviewed.conflicts(), day.conflicts);
+        assert!(reviewed.request(ctx, PlanStatus::Applied).is_ok());
+        day.issues
+            .push(serde_json::from_str(r#"{"row":1,"reason":"future"}"#).unwrap());
+        let blocked = decode(day.clone()).unwrap();
+        assert_eq!(blocked.issues(), &[crate::PlanIssueReason::Unknown.at(1)]);
+        assert_eq!(
+            blocked.request(ctx, PlanStatus::Applied),
+            Err(ClientError::Reason(crate::FailureReason::PlanBlocked))
+        );
+        for row in [0, 2] {
+            day.issues[0].row = Some(row);
+            assert!(matches!(
+                decode(day.clone()),
+                Err(ClientError::InvalidResponse)
+            ));
+        }
+        day.issues.clear();
+        day.conflicts[0].work = Some(Id::new_v4());
+        assert!(matches!(
+            decode(day.clone()),
+            Err(ClientError::InvalidResponse)
+        ));
+        day.status = planning::PlanStatus::Applied;
+        assert!(
+            matches!(outcome(id, PlanStatus::Applied, Ok(Reply::Plan(PlanResponse::Plan(day)))), PlanOutcome::OutcomeUnknown {id: original, reason: ClientError::InvalidResponse, ..} if original == id)
+        );
+    }
+
+    #[test]
     fn plan_confirmation_reuses_proof_only_for_the_reviewed_context() {
         let ctx = context();
         let id = PlanId(Id::new_v4());

@@ -220,9 +220,10 @@ impl DeskAction {
     }
 }
 
-// Mirror DayPlan::approval, comparing typed edit intent and proof. Advisory
-// overlaps and presentation fields do not invalidate a reviewed decision.
-pub(super) fn same_intent(a: &DayPlan, b: &DayPlan) -> bool {
+/// Compare the intent covered by DayPlan::approval together with its proof.
+/// Advisory overlaps and presentation fields do not invalidate a decision.
+/// Check the scope, day, current blockers and authorization separately.
+pub fn same_plan_intent(a: &DayPlan, b: &DayPlan) -> bool {
     a.id == b.id
         && a.status == b.status
         && a.proof == b.proof
@@ -274,7 +275,7 @@ impl Desk {
             self.scope == review.scope
                 && self.view.date == review.date
                 && self.zone == review.zone
-                && same_intent(&review.plan, current)
+                && same_plan_intent(&review.plan, current)
                 && crate::plans::valid_locations(current),
             crate::ClientError::Reason(FailureReason::StalePlanProof)
         );

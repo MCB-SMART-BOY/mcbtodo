@@ -139,6 +139,9 @@ impl WorkspaceError {
 
     #[cfg(feature = "terminal")]
     pub(super) fn connect(self, error: anyhow::Error) -> Self {
+        if error.is::<mcbtodo_platform::workspace::manifest::UpgradeRequired>() {
+            return self.not_sent(ClientError::UpgradeRequired);
+        }
         let cause = error
             .downcast_ref::<ClientError>()
             .copied()

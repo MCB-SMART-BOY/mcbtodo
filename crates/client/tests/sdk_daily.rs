@@ -528,6 +528,8 @@ fn service_build_is_diagnostic_and_cannot_override_the_contract() {
         (9, None),
         (11, None),
         (11, Some("segments-v2.plan-set-v1")),
+        (12, Some("segments-v2.plan-set-v1.vault-v1")),
+        (ipc, Some("segments-v2.plan-set-v1.vault-v1")),
         (ipc, None),
         (ipc, Some("segments-v2.plan-set-v1")),
         (ipc, Some("unknown")),

@@ -80,7 +80,10 @@ fn planning(paths: &WorkspacePaths, action: PlanRequest) -> Result<PlanResponse>
 
 fn invalid_reply(write: bool) -> anyhow::Error {
     if write {
-        ProtocolError::OutcomeUnknown(crate::ClientError::InvalidResponse.to_string()).into()
+        anyhow::Error::new(ProtocolError::OutcomeUnknown(
+            crate::ClientError::InvalidResponse.to_string(),
+        ))
+        .context(crate::ClientError::InvalidResponse)
     } else {
         crate::ClientError::InvalidResponse.into()
     }
