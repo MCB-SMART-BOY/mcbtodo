@@ -31,4 +31,4 @@ SDK 不再导出 `CORE_VERSION`。外部程序使用 `WORKSPACE_IPC`、`SDK_VERS
 
 ## 复验
 
-[混合版本测试](../apps/mcbtodo/tests/sdk_mixed.rs)检查不同契约的双向拒绝，以及同一会话跨核心更新后的回执和去重。用 [Linux 打包流程](../distro/README.md#linux-组合包)复验正式发行件及独立升级。临时补丁构建只用于测试，不能上传为发行件。
+[0.8.0 的混合版本测试](https://github.com/MCB-SMART-BOY/mcbtodo/blob/1e782c84d405013072c53289b67ca7e3e43bec10/apps/mcbtodo/tests/sdk_mixed.rs)检查不同契约的双向拒绝，以及同一会话跨核心更新后的回执和去重。用 [Linux 打包流程](../distro/README.md#linux-组合包)复验正式发行件及独立升级。临时补丁构建只用于测试，不能上传为发行件。
