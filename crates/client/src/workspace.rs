@@ -2,6 +2,10 @@
 //! These preserve attribution, events, proofs and cursor envelopes. Session
 //! verifiers are private to the owner, including on local fallback.
 mod access;
+mod assigned;
+pub use mcbtodo_domain::workspace::service::{
+    AssignedRun, AssignedRunStatus, RunOperation, RunReceipt,
+};
 mod failure;
 pub use failure::{FailureCode, FailureReason, OperationEffect, Phase, WorkspaceError};
 mod plans;
