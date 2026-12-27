@@ -81,6 +81,14 @@ pub(crate) fn select(
     Ok(())
 }
 
+#[derive(Debug)]
+pub(crate) struct InvalidRow(pub usize);
+impl std::fmt::Display for InvalidRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Row {}", self.0)
+    }
+}
+
 pub(crate) fn edits(raw: &Value, caller: Caller) -> Result<Vec<Edit>> {
     let rows = raw.as_array().context("Expected an array of edits")?;
     ensure!(
@@ -93,7 +101,7 @@ pub(crate) fn edits(raw: &Value, caller: Caller) -> Result<Vec<Edit>> {
             row.as_object()
                 .context("Expected an edit object")
                 .and_then(|fields| edit(fields.clone(), caller))
-                .with_context(|| format!("Row {}", index + 1))
+                .with_context(|| InvalidRow(index + 1))
         })
         .collect()
 }

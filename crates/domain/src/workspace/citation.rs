@@ -38,7 +38,7 @@ impl Relation {
                     }),
                 "invalid external citation binding",
             ),
-            _ => Err(Invalid("relation kind and binding mismatch")),
+            _ => Err(Invalid::Rule("relation kind and binding mismatch")),
         }
     }
 }
@@ -69,7 +69,7 @@ impl Facts {
                     "relation removal differs from history",
                 )?;
             }
-            _ => return Err(Invalid("expected a relation change")),
+            _ => return Err(Invalid::Rule("expected a relation change")),
         }
         self.apply(change);
         Ok(())

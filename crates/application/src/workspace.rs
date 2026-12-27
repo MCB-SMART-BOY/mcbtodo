@@ -279,10 +279,12 @@ impl Resident {
         {
             // The action type and explicit home are independent of live targets.
             for action in &req.actions {
+                if matches!(action, Action::RecordPlan { .. }) {
+                    return Err(FailureCode::InvalidRequest).context(FailureReason::PlanRequired);
+                }
                 if matches!(
                     action,
-                    Action::RecordPlan { .. }
-                        | Action::Access { .. }
+                    Action::Access { .. }
                         | Action::RenameScope { .. }
                         | Action::Unlink { .. }
                         | Action::Cite { .. }
@@ -308,7 +310,7 @@ impl Resident {
                 if (req.base.root, req.base.epoch) != (head.root, head.epoch) {
                     return Err(FailureCode::RootChanged).context("foreign workspace or epoch");
                 }
-                return Err(FailureCode::Conflict).context("stale workspace cursor");
+                return Err(FailureCode::Conflict).context(FailureReason::StaleVersion);
             }
         }
         Ok(match command {

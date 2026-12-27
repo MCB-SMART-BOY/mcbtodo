@@ -364,7 +364,7 @@ impl Facts {
             let p = self
                 .grants
                 .get(&parent)
-                .ok_or(Invalid("missing parent grant"))?;
+                .ok_or(Invalid::Rule("missing parent grant"))?;
             check(
                 self.users.contains_key(&g.issuer)
                     && match p.subject {
@@ -464,7 +464,7 @@ impl Facts {
             return Ok(id);
         }
         let mut managers = self.users.keys().copied().filter(|u| self.is_manager(*u));
-        let user = managers.next().ok_or(Invalid("no root manager"))?;
+        let user = managers.next().ok_or(Invalid::Rule("no root manager"))?;
         check(
             managers.next().is_none(),
             "multiple managers without local binding: choose --manager USER",
@@ -605,7 +605,7 @@ impl Facts {
         c: &Change,
         actor: Option<&Attribution>,
     ) -> Valid<(Effect, Retired)> {
-        let a = actor.ok_or(Invalid("authenticated access decision required"))?;
+        let a = actor.ok_or(Invalid::Rule("authenticated access decision required"))?;
         let manager = self.manager_actor(a);
         check(
             manager || matches!(c, Change::Grant(g) if self.delegated_by(a, g)),
@@ -700,7 +700,7 @@ impl Facts {
                 self.lineage(g, true, None)?;
                 Effect::Granted(g.id)
             }
-            _ => return Err(Invalid("invalid access change")),
+            _ => return Err(Invalid::Rule("invalid access change")),
         };
 
         let retired = self.retiring(c);

@@ -494,7 +494,7 @@ mod daily {
         let Reply::One(Response::Done(receipt)) = first.try_recv()? else {
             panic!("missing commit")
         };
-        assert!(receipt.completed && receipt.projection_updated);
+        assert!(receipt.completed && receipt.projection_warning.is_none());
         assert_eq!(receipt.unlocked.len(), 1);
         assert_eq!(receipt.unlocked[0].id.to_string(), TRANSLATION);
         let Reply::One(Response::Done(again)) = retry.try_recv()? else {
@@ -587,7 +587,7 @@ mod daily {
         let Reply::One(Response::DoneBatch(receipt)) = submitted.try_recv()? else {
             panic!("no batch receipt")
         };
-        assert!(receipt.projection_updated);
+        assert!(receipt.projection_warning.is_none());
         assert_eq!(receipt.items.len(), 2);
         assert_eq!(receipt.items[0].id.to_string(), MAPPING);
         assert_eq!(receipt.items[1].id.to_string(), SPEC);
@@ -1215,4 +1215,30 @@ mod daily {
         assert_eq!(c.total, 1);
         Ok(())
     }
+}
+
+#[cfg(feature = "meros-graph")]
+#[test]
+fn confirmed_feedback_survives_a_failed_projection_without_private_diagnostics() -> Result<()> {
+    use mcbtodo_application::meros_graph::{MerosGraphError, PublishedCommand};
+    use mcbtodo_domain::ProjectionWarning;
+    let (_dir, mut server, zone, _) = fixture()?;
+    let request = Uuid::new_v4();
+    let published = |detail: &str| {
+        Arc::new(PublishedCommand {
+            feedback: request,
+            update: Err(MerosGraphError::Mismatch(detail.into())),
+            owner_wait_ns: 0,
+            write_ns: 0,
+            writes: Default::default(),
+        })
+    };
+    for detail in ["private-path", "private-title"] {
+        let (receipt, warning) = server
+            .runtime
+            .finish_command(zone, Ok(Ok(published(detail))))?;
+        assert_eq!(receipt, request);
+        assert_eq!(warning, Some(ProjectionWarning::InvalidGraph));
+    }
+    Ok(())
 }

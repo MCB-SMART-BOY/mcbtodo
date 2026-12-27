@@ -262,3 +262,13 @@ fn admission_never_serializes_host_diagnostics() {
     assert_eq!(value["decision"], "rejected");
     assert_eq!(value["code"], "invalid_request");
 }
+
+#[test]
+fn mismatched_reason_does_not_establish_a_rejection() {
+    let failure = Failure::rejected(FailureCode::PermissionDenied, None)
+        .with_reason(FailureReason::StalePlanProof);
+    assert!(matches!(
+        validate(&Command::Head, None, Err(failure)),
+        Err(ExchangeError::Unknown(_))
+    ));
+}

@@ -144,8 +144,7 @@ impl Resident {
                 | Action::Reopen { .. },
             ] => None,
             _ => {
-                return Err(FailureCode::InvalidRequest)
-                    .context("use a shared plan for multiple edits");
+                return Err(FailureCode::InvalidRequest).context(FailureReason::PlanRequired);
             }
         };
         let state = self.workspace.current()?;
@@ -308,8 +307,7 @@ impl Resident {
                 self.actor(),
                 actions,
                 zone.name(),
-                &changes,
-                &collisions,
+                "daily-v2",
             ))?));
             let proof = format!("{}.{digest}", request.request_id);
             if preview_only || confirm.as_deref() != Some(&proof) {
@@ -317,7 +315,7 @@ impl Resident {
                     request_id: request.request_id,
                     base: request.base,
                     changes,
-                    conflicts: collisions,
+                    conflicts: collisions.iter().map(ToString::to_string).collect(),
                     proof,
                     schedule,
                 })));
@@ -397,7 +395,7 @@ impl Resident {
                 // target, and let clients continue to advance their board cursor.
                 let mut plan = record.plan.clone();
                 plan.conflicts.clear();
-                plan.issues = vec!["工作或前置项已移出当前范围，请重新拟定计划。".into()];
+                plan.issues = vec![PlanIssueReason::OutsideScope.into()];
                 plan.proof = hex::encode(Sha256::digest(serde_json::to_vec(&(
                     self.workspace.head().root,
                     self.workspace.head().epoch,
@@ -485,15 +483,14 @@ impl Resident {
             PlanRequest::Revise { id, proof, rows } => {
                 let (record, preview) = self.inspect(scope, id)?;
                 if record.plan.status != PlanStatus::Draft {
-                    return Err(FailureCode::Conflict).context("only drafts can be revised");
+                    return Err(FailureCode::Conflict).context(FailureReason::PlanDecided);
                 }
                 if record.timezone != zone.name() {
                     return Err(FailureCode::InvalidRequest)
-                        .with_context(|| format!("revise this plan in {}", record.timezone));
+                        .context(FailureReason::PlanTimezoneMismatch);
                 }
                 if preview.plan.proof != proof {
-                    return Err(FailureCode::Conflict)
-                        .context("stale plan proof. Review the new differences");
+                    return Err(FailureCode::Conflict).context(FailureReason::StalePlanProof);
                 }
                 let source = record.plan.source.clone();
                 let basis = record.plan.basis.clone();
@@ -559,7 +556,7 @@ impl Resident {
                 return Err(FailureCode::PermissionDenied).context("请先取得范围资料读取权限");
             }
             if state.note_basis(scope).as_ref() != Some(bound) {
-                return Err(FailureCode::Conflict).context("范围资料已变化，请重新阅读并起草计划");
+                return Err(FailureCode::Conflict).context(FailureReason::StaleVersion);
             }
         }
         let mut resolve = |s: &mut String| -> Result<Id> {
@@ -612,8 +609,7 @@ impl Resident {
             } else {
                 let (key, rev) = target(&mut edit)?;
                 if rev.take().is_some_and(|v| v != head.digest) {
-                    return Err(FailureCode::Conflict)
-                        .context("stale expected_revision. Refresh workspace");
+                    return Err(FailureCode::Conflict).context(FailureReason::StaleVersion);
                 }
                 let id = resolve(key)?;
                 if let Edit::Dependency { prerequisite, .. } = &mut edit {
@@ -664,7 +660,7 @@ impl Resident {
             (record.plan.status, status),
             (PlanStatus::Draft, PlanStatus::Applied) | (PlanStatus::Applied, PlanStatus::Undone)
         ) {
-            return Err(FailureCode::Conflict).context("plan already decided");
+            return Err(FailureCode::Conflict).context(FailureReason::PlanDecided);
         }
         let Preview {
             mut plan,
@@ -673,12 +669,10 @@ impl Resident {
         } = preview;
         let mut record = record.clone();
         if plan.proof != proof {
-            return Err(FailureCode::Conflict)
-                .context("stale plan proof. Review the new differences");
+            return Err(FailureCode::Conflict).context(FailureReason::StalePlanProof);
         }
         if !plan.issues.is_empty() {
-            return Err(FailureCode::Conflict)
-                .with_context(|| format!("cannot decide plan: {}", plan.issues.join(", ")));
+            return Err(FailureCode::Conflict).context(FailureReason::PlanBlocked);
         }
         plan.proof.clear();
         plan.conflicts.clear();
@@ -693,10 +687,8 @@ impl Resident {
         self.save_proposal(actions, record)?;
         Ok(match self.inspect(scope, id) {
             Ok((_, preview)) => preview.plan,
-            Err(error) => {
-                saved.issues.push(format!(
-                    "Decision saved. Reopen before the next review: {error}"
-                ));
+            Err(_) => {
+                saved.issues.push(PlanIssueReason::Unavailable.into());
                 saved
             }
         })
@@ -761,15 +753,13 @@ impl Resident {
                     let mut labels = Vec::new();
                     for dep in requires {
                         if dep.starts_with('@') {
-                            let &(number, prerequisite, selected) =
+                            let &(_, prerequisite, selected) =
                                 local.get(dep).with_context(|| {
                                     format!("row {} · unknown prerequisite {dep}", i + 1)
                                 })?;
                             if row.selected && !selected {
-                                plan.issues.push(format!(
-                                    "第 {} 行需要第 {number} 行 {dep}，请同时选中或修改依赖",
-                                    i + 1
-                                ));
+                                plan.issues
+                                    .push(PlanIssueReason::PrerequisiteUnselected.at(i + 1));
                             }
                             blocked = true;
                             labels.push(dep.clone());
@@ -804,9 +794,9 @@ impl Resident {
                 }
                 let w = item(id)?;
                 row.title.clone_from(&w.title);
-                let mut issue = |why: &str| {
+                let mut issue = |why: PlanIssueReason| {
                     if row.selected {
-                        plan.issues.push(format!("{} · {why}", i + 1))
+                        plan.issues.push(why.at(i + 1))
                     }
                 };
                 let (field, key, action, undo) = match &row.edit {
@@ -874,10 +864,10 @@ impl Resident {
                 };
                 if row.selected {
                     if !fields.insert((id, field, key)) {
-                        issue("multiple selections for the same field")
+                        issue(PlanIssueReason::DuplicateField)
                     }
                     if action == undo {
-                        issue("no change")
+                        issue(PlanIssueReason::NoChange)
                     }
                     actions.push(action);
                     inverse.push(undo);
@@ -895,7 +885,7 @@ impl Resident {
         }
         if plan.status != PlanStatus::Undone {
             if actions.is_empty() && plan.status == PlanStatus::Draft {
-                plan.issues.push("select at least one change".into())
+                plan.issues.push(PlanIssueReason::EmptySelection.into())
             }
             if plan.issues.is_empty() {
                 let valid = if plan.status == PlanStatus::Applied {
@@ -909,7 +899,7 @@ impl Resident {
                     state.plan(&req, &BTreeMap::new(), None, 0).map(|_| ())
                 };
                 if let Err(e) = valid {
-                    plan.issues.push(e.to_string())
+                    plan.issues.push(e.issue().into())
                 }
             }
             if plan.issues.is_empty()
@@ -936,8 +926,7 @@ impl Resident {
             && let Some(basis) = &plan.basis
             && state.note_basis(record.scope).as_ref() != Some(basis)
         {
-            plan.issues
-                .push("范围资料已变化，请重新阅读并起草计划。".into());
+            plan.issues.push(PlanIssueReason::NotesChanged.into());
         }
         let payload = serde_json::to_vec(&(
             head.root,
@@ -945,7 +934,7 @@ impl Resident {
             record.seq,
             record.scope,
             &record.timezone,
-            &plan,
+            plan.approval(),
             inputs,
             edges,
             overlaps,
@@ -969,7 +958,7 @@ fn conflicts(
     scope: Id,
     strict: bool,
     targets: &[segments::Target],
-) -> (Vec<String>, Vec<(Id, TimeBlock)>) {
+) -> (Vec<PlanConflict>, Vec<(Id, TimeBlock)>) {
     let moves: BTreeMap<_, _> = actions
         .iter()
         .filter_map(|a| match a {
@@ -1033,20 +1022,30 @@ fn conflicts(
                 }
                 if notices.len() > NOTICE_LIMIT {
                     result.truncate(NOTICE_LIMIT - 1);
-                    result.push("还有同时段工作，已省略其余提示。可并行安排。".into());
+                    result.push(PlanConflict {
+                        work: None,
+                        row: None,
+                        hidden: false,
+                        detail: "还有同时段工作，已省略其余提示。可并行安排。".into(),
+                    });
                     return;
                 }
-                let prefix = number.map_or_else(|| id.to_string(), |n| format!("{id} · 第 {n} 行"));
-                if hidden {
-                    result.push(format!("{prefix} · 其他范围已占用"));
+                let detail = if hidden {
+                    "其他范围已占用".into()
                 } else {
                     let label = if state.includes(Some(scope), other) {
                         format!("{} ({other})", w.title)
                     } else {
                         "其他范围已占用".to_owned()
                     };
-                    result.push(format!("{prefix} · {label} {}", interval(Some(slot), zone)));
-                }
+                    format!("{label} {}", interval(Some(slot), zone))
+                };
+                result.push(PlanConflict {
+                    work: Some(id),
+                    row: number,
+                    hidden,
+                    detail,
+                });
             };
             match moves.get(&other) {
                 Some(blocks) => blocks.iter().copied().for_each(&mut visit),

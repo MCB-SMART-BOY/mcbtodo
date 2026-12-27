@@ -5,7 +5,7 @@ use super::*;
 mod daily;
 use chrono_tz::Tz;
 #[cfg(feature = "meros-graph")]
-use mcbtodo_domain::time::DateSpan;
+use mcbtodo_domain::{ProjectionWarning, time::DateSpan};
 use mcbtodo_vault::{CaptureMode, PersistedDocument, WatchChange};
 #[cfg(feature = "meros-graph")]
 use {
@@ -215,7 +215,7 @@ impl Runtime {
         &mut self,
         timezone: Tz,
         reply: Result<Result<Arc<PublishedCommand<T>>, WriteError>, RuntimeError>,
-    ) -> Result<(T, bool), WriteError> {
+    ) -> Result<(T, Option<ProjectionWarning>), WriteError> {
         let published = match reply {
             Ok(Ok(p)) => Arc::into_inner(p).expect("daemon owns command receipt"),
             Ok(Err(error)) => {
@@ -230,26 +230,28 @@ impl Runtime {
             }
         };
         let projected = match published.update {
-            Ok(CommandUpdate::Unchanged) => true,
+            Ok(CommandUpdate::Unchanged) => None,
             Ok(CommandUpdate::Views(update)) => {
                 let window = self
                     .active_views
                     .as_ref()
                     .expect("window at dispatch")
                     .window;
-                !matches!(
+                matches!(
                     self.install(timezone, window, *update, false),
                     Reply::One(Response::Error { .. })
                 )
+                .then_some(ProjectionWarning::RefreshFailed)
             }
             Ok(CommandUpdate::Reminders(update)) => {
                 self.active_views = None;
                 self.publish_snapshot(Some(update.source_revision), Some(update.reminders));
-                true
+                None
             }
             Err(err) => {
+                let warning = err.warning();
                 self.failed_view(err.into());
-                false
+                Some(warning)
             }
         };
         Ok((published.feedback, projected))
@@ -315,7 +317,23 @@ impl Runtime {
                 self.handle_owner_error(err)
             }
         }
-        let message = format!("{error:#}");
+        let message = {
+            #[cfg(feature = "meros-graph")]
+            if let Some(err) = error.downcast_ref::<MerosGraphError>() {
+                format!(
+                    "refresh {:?} ({})",
+                    err.warning(),
+                    err.code().unwrap_or("graph")
+                )
+            } else {
+                "refresh failed".to_owned()
+            }
+            #[cfg(not(feature = "meros-graph"))]
+            {
+                let _ = error;
+                "refresh failed".to_owned()
+            }
+        };
         if self.last_vault_error.as_ref() != Some(&message) {
             self.vault_watch_version = Uuid::new_v4();
             eprintln!("mcbtodo serve: refreshing Vault views: {message}");

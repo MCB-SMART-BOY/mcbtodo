@@ -143,6 +143,7 @@ pub(super) struct Preview {
     pub guards: BTreeSet<Id>,
     pub graph: Option<mcbtodo_domain::DependencyPlan>,
     pub graph_ns: u64,
+    pub(super) overlaps: Vec<(Id, Id, Option<DateTimeSpan>, DateTimeSpan)>,
     pub signature: BTreeMap<Id, String>,
 }
 impl Preview {
@@ -159,11 +160,7 @@ impl Preview {
                 .iter()
                 .any(|r| r.selected && matches!(r.edit, Edit::Schedule { .. }))
         {
-            plan.issues.push(format!(
-                "Time zone changed from {}. Create a new plan in {} or exclude these times.",
-                record.timezone,
-                vault.timezone()
-            ));
+            plan.issues.push(PlanIssueReason::TimezoneChanged.into());
         }
         let mut groups = BTreeMap::<Id, Vec<&PlanRow>>::new();
         for (index, row) in plan.rows.iter().enumerate().filter(|(_, r)| r.selected) {
@@ -174,11 +171,8 @@ impl Preview {
                 if !vault.is_work_unit(id)
                     || rev.as_ref() != vault.revision(id).map(Revision::digest).as_ref()
                 {
-                    plan.issues.push(format!(
-                        "Row {} · {} changed. Reload or exclude this row.",
-                        index + 1,
-                        row.title
-                    ));
+                    plan.issues
+                        .push(PlanIssueReason::RevisionChanged.at(index + 1));
                     continue;
                 }
                 groups.entry(id).or_default().push(row);
@@ -188,14 +182,7 @@ impl Preview {
         if plan.status == PlanStatus::Applied {
             for (&id, original) in &record.originals {
                 if !vault.is_work_unit(id) || vault.revisions[&id].digest() != original.after {
-                    let name = plan
-                        .rows
-                        .iter()
-                        .find(|r| r.id == id)
-                        .map_or("work", |r| r.title.as_str());
-                    plan.issues.push(format!(
-                        "{name} changed after publication. Cannot undo this batch."
-                    ));
+                    plan.issues.push(PlanIssueReason::RevisionChanged.into());
                     continue;
                 }
                 let source = original.source.clone();
@@ -206,9 +193,18 @@ impl Preview {
             for (id, rows) in groups {
                 match render(vault, id, &rows, &mut next.guards, &mut edges) {
                     Ok(rendered) => next.add(vault, id, rendered)?,
-                    Err(e) => plan
-                        .issues
-                        .push(format!("{} · {e}", vault.units[&id].title)),
+                    Err(e) => {
+                        let reason = e
+                            .downcast_ref::<PlanIssueReason>()
+                            .copied()
+                            .unwrap_or(PlanIssueReason::Invalid);
+                        let row = plan
+                            .rows
+                            .iter()
+                            .position(|row| row.selected && row.id == id)
+                            .map(|i| i + 1);
+                        plan.issues.push(PlanIssue { reason, row });
+                    }
                 }
             }
         }
@@ -241,8 +237,7 @@ impl Preview {
             }
         }
         if next.candidates.is_empty() && plan.issues.is_empty() {
-            plan.issues
-                .push("Select at least one effective change".into());
+            plan.issues.push(PlanIssueReason::EmptySelection.into());
         }
         let start = Instant::now();
         let graph = if plan.status == PlanStatus::Applied {
@@ -272,7 +267,10 @@ impl Preview {
             next.graph_ns = ns(start);
             match outcome {
                 Ok(graph) => next.graph = Some(graph),
-                Err(e) => plan.issues.push(e.to_string()),
+                Err(mcbtodo_domain::GraphError::Cycle { .. }) => {
+                    plan.issues.push(PlanIssueReason::Cycle.into())
+                }
+                Err(_) => plan.issues.push(PlanIssueReason::Invalid.into()),
             }
         }
         if plan.issues.is_empty() {
@@ -282,7 +280,7 @@ impl Preview {
             if let Some(rev) = vault.revision(id) {
                 next.signature.insert(id, rev.digest());
             } else {
-                plan.issues.push(format!("Missing prerequisite {id}"));
+                plan.issues.push(PlanIssueReason::RevisionChanged.into());
             }
         }
         Ok(next)
@@ -323,7 +321,7 @@ impl Preview {
 
     // Project the final state. Ignore vacated intervals and include new work
     // from the same batch even when both blocks were previously unscheduled.
-    fn conflicts(&self, vault: &Vault) -> Result<Vec<String>> {
+    fn conflicts(&mut self, vault: &Vault) -> Result<Vec<PlanConflict>> {
         let tz = vault.timezone();
         let mut windows = BTreeMap::new();
         let mut warnings = BTreeSet::new();
@@ -351,6 +349,10 @@ impl Preview {
                             || s.start() >= span.end())
                     {
                         return;
+                    }
+                    self.overlaps.push((id, other_id, other, span));
+                    if let Some(rev) = vault.revision(other_id) {
+                        self.signature.insert(other_id, rev.digest());
                     }
                     let mut pair = [
                         format!("{} {} · {:.8}", c.parsed.0, interval(span), id.to_string()),
@@ -388,7 +390,24 @@ impl Preview {
                 }
             }
         }
-        Ok(warnings.into_iter().collect())
+        self.overlaps.sort_by_key(|(a, b, peer, span)| {
+            (
+                *a,
+                *b,
+                peer.map(|p| (p.start(), p.end())),
+                span.start(),
+                span.end(),
+            )
+        });
+        Ok(warnings
+            .into_iter()
+            .map(|detail| PlanConflict {
+                row: None,
+                work: None,
+                hidden: false,
+                detail,
+            })
+            .collect())
     }
 }
 fn unit(c: &Candidate) -> &WorkUnit {
@@ -427,12 +446,18 @@ fn render(
     for row in rows {
         match &row.edit {
             Edit::Due { date, .. } => {
-                ensure!(changed.insert("due".into()), "Multiple deadline changes");
+                ensure!(
+                    changed.insert("due".into()),
+                    PlanIssueReason::DuplicateField
+                );
                 expected.deadline = date.map(|value| Deadline::Date { value });
                 edited_deadline = expected.deadline != doc.data.deadline;
             }
             Edit::Rename { title: t, .. } => {
-                ensure!(changed.insert("title".into()), "Multiple title changes");
+                ensure!(
+                    changed.insert("title".into()),
+                    PlanIssueReason::DuplicateField
+                );
                 title = t.clone();
             }
             Edit::Dependency {
@@ -445,7 +470,7 @@ fn render(
                 );
                 ensure!(
                     changed.insert(prerequisite.clone()),
-                    "Repeated prerequisite"
+                    PlanIssueReason::DuplicateField
                 );
                 guards.insert(dep);
                 if vault
@@ -505,7 +530,7 @@ fn render(
             let i = block_index(id, &doc.data.time_blocks, span)?;
             ensure!(
                 indexed.insert(i, new).is_none(),
-                "Multiple changes to the same block"
+                PlanIssueReason::DuplicateInterval
             );
         } else if let Some(next) = new {
             append.push(next);

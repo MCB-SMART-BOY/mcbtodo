@@ -794,7 +794,12 @@ mod reviewed {
             |_, name| Ok(name.parse()?),
             |_| Ok(()),
         )?;
-        assert!(moved_zone.issues.iter().any(|s| s.contains("Time zone")));
+        assert!(
+            moved_zone
+                .issues
+                .iter()
+                .any(|s| s.reason == mcbtodo_domain::planning::PlanIssueReason::TimezoneChanged)
+        );
         let (other, _) = request(draft(vec![reserve(SECOND)]))?;
         request(apply(&other))?;
         assert!(request(apply(&p)).is_err());

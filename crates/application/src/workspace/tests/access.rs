@@ -1300,7 +1300,12 @@ fn note_basis_survives_unrelated_changes_but_never_refreshes_a_stale_draft() -> 
     assert!(call(&mut app, draft).is_err());
     let stale = call(&mut app, show)?;
     assert_ne!(stale.proof, p.proof);
-    assert!(stale.issues.iter().any(|s| s.contains("资料")));
+    assert!(
+        stale
+            .issues
+            .iter()
+            .any(|s| s.reason == mcbtodo_domain::planning::PlanIssueReason::NotesChanged)
+    );
     assert!(
         call(
             &mut app,

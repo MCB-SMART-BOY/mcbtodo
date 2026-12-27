@@ -125,15 +125,19 @@ impl Draft {
                 "work unit {} exceeds {MAX_PREREQUISITES} prerequisites",
                 unit.id
             );
-            ensure!(
-                unit.depends_on.iter().collect::<BTreeSet<_>>().len() == unit.depends_on.len(),
-                "work unit {} lists a prerequisite more than once",
-                unit.id
-            );
+            let mut prerequisites = BTreeSet::new();
+            for &prerequisite in &unit.depends_on {
+                ensure!(
+                    prerequisites.insert(prerequisite),
+                    mcbtodo_domain::GraphError::DuplicateEdge {
+                        unit: unit.id,
+                        prerequisite
+                    }
+                );
+            }
             ensure!(
                 ids.insert(unit.id),
-                "document UUID {} already exists in the draft",
-                unit.id
+                mcbtodo_domain::GraphError::DuplicateUnit(unit.id)
             );
         }
         ensure!(

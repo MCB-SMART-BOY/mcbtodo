@@ -50,7 +50,7 @@ pub struct TaskGraph {
     statuses: BTreeMap<Id, State>,
 }
 
-fn graph_error(error: DagError<Id>) -> GraphError {
+pub(crate) fn graph_error(error: DagError<Id>) -> GraphError {
     match error {
         DagError::DuplicateNode(id) => GraphError::DuplicateUnit(id),
         DagError::Missing { node, prerequisite } | DagError::MissingEdge { node, prerequisite } => {

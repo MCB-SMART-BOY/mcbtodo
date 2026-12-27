@@ -420,13 +420,37 @@ pub struct State {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct Invalid(pub &'static str);
+pub enum Invalid {
+    #[error("{0}")]
+    Rule(&'static str),
+    #[error("{0}")]
+    Plan(#[from] crate::planning::PlanIssueReason),
+    #[error(transparent)]
+    Dependency(#[from] crate::GraphError),
+}
+
+impl Invalid {
+    pub fn issue(&self) -> crate::planning::PlanIssueReason {
+        use crate::planning::PlanIssueReason;
+        match self {
+            Self::Plan(reason) => *reason,
+            Self::Dependency(crate::GraphError::Cycle { .. }) => PlanIssueReason::Cycle,
+            _ => PlanIssueReason::Invalid,
+        }
+    }
+}
+
+impl From<&'static str> for Invalid {
+    fn from(rule: &'static str) -> Self {
+        Self::Rule(rule)
+    }
+}
+
 type Valid<T> = Result<T, Invalid>;
 
-fn check(condition: bool, why: &'static str) -> Valid<()> {
+fn check(condition: bool, why: impl Into<Invalid>) -> Valid<()> {
     if !condition {
-        return Err(Invalid(why));
+        return Err(why.into());
     }
     Ok(())
 }
@@ -630,11 +654,11 @@ impl Facts {
                     let source = self
                         .items
                         .get(&r.source)
-                        .ok_or(Invalid("unknown dependency source"))?;
+                        .ok_or(Invalid::Rule("unknown dependency source"))?;
                     let target = self
                         .items
                         .get(&r.target)
-                        .ok_or(Invalid("unknown prerequisite"))?;
+                        .ok_or(Invalid::Rule("unknown prerequisite"))?;
                     validate_dependency(source, target)?;
                     requirements.insert((r.source, r.target), r.id);
                     if target.status != WorkItemStatus::Completed {
@@ -643,7 +667,7 @@ impl Facts {
                     check(source.home == r.home, "invalid dependency home")?;
                     dependencies
                         .get_mut(&r.source)
-                        .ok_or(Invalid("unknown work"))?
+                        .ok_or(Invalid::Rule("unknown work"))?
                         .push(r.target);
                 }
                 RelationKind::Describes => {
@@ -661,7 +685,7 @@ impl Facts {
                     let binding = r
                         .binding
                         .as_ref()
-                        .ok_or(Invalid("missing citation binding"))?;
+                        .ok_or(Invalid::Rule("missing citation binding"))?;
                     check(
                         self.home_for_link(r.source)? == r.home,
                         "invalid citation home",
@@ -693,8 +717,7 @@ impl Facts {
         }
         self.validate_tree(root)?;
         self.validate_access()?;
-        let dag = Dag::build(dependencies)
-            .map_err(|_| Invalid("work dependency missing, duplicated or cyclic"))?;
+        let dag = Dag::build(dependencies).map_err(crate::graph::graph_error)?;
         let mut teams = BTreeMap::<Id, BTreeSet<Id>>::new();
         for m in &self.members {
             if self.users.contains_key(&m.item) {
@@ -738,7 +761,7 @@ impl Facts {
             self.items
                 .get(&id)
                 .map(|w| w.home)
-                .ok_or(Invalid("unknown document owner"))
+                .ok_or(Invalid::Rule("unknown document owner"))
         }
     }
     fn validate_tree(&self, root: Id) -> Valid<()> {
@@ -757,7 +780,7 @@ impl Facts {
             )?;
         }
         Dag::build(self.scopes.values().map(|s| (s.id, s.home)))
-            .map_err(|_| Invalid("unknown scope parent or home cycle"))?;
+            .map_err(|_| Invalid::Rule("unknown scope parent or home cycle"))?;
         Ok(())
     }
 }
@@ -1008,7 +1031,7 @@ impl State {
                     .map(|a| a.user)
                     .or_else(|| self.local_user().map(|u| u.id))
                     .filter(|id| self.user(*id).is_some())
-                    .ok_or(Invalid("unknown recording user"))?;
+                    .ok_or(Invalid::Rule("unknown recording user"))?;
                 let management = actor.map_or_else(
                     || self.facts.local_user == Some(user),
                     |a| self.facts.manager_actor(a),
@@ -1018,7 +1041,7 @@ impl State {
             [Action::Done { items }] => self.complete(&mut plan, items, at_micros)?,
             [Action::Reopen { items }] => self.reopen(&mut plan, items, at_micros)?,
             [Action::Undo { commit }] => {
-                let original = undo.ok_or(Invalid("unknown commit"))?;
+                let original = undo.ok_or(Invalid::Rule("unknown commit"))?;
                 check(
                     original.commit == Some(*commit)
                         && original.cursor.root == req.base.root
@@ -1060,7 +1083,7 @@ impl State {
                             .facts
                             .items
                             .get(&e.item)
-                            .ok_or(Invalid("missing completed item"))?;
+                            .ok_or(Invalid::Rule("missing completed item"))?;
                         check(
                             item.rev == e.rev && item.status == WorkItemStatus::Completed,
                             "completion changed since commit",
@@ -1119,7 +1142,10 @@ impl State {
         let mut pending = Vec::new();
         let mut batch = BTreeSet::new();
         for &id in items {
-            let rank = self.dag.position(id).ok_or(Invalid("unknown work item"))?;
+            let rank = self
+                .dag
+                .position(id)
+                .ok_or(Invalid::Rule("unknown work item"))?;
             let status = self.facts.items[&id].status;
             check(
                 !self.facts.items[&id].inbox,
@@ -1321,7 +1347,9 @@ impl State {
                     check(old.available(*id), "duplicate or nil business identity")?;
                     plan.receipt.created.push(*id);
                 }
-                let hash = hashes.get(id).ok_or(Invalid("resource content missing"))?;
+                let hash = hashes
+                    .get(id)
+                    .ok_or(Invalid::Rule("resource content missing"))?;
                 if let Some(mut r) = Resource::revision(*id, *home, media, text, hash, prior)? {
                     r.rev += u64::from(prior.is_some());
                     plan.changes.push(Change::Resource(r));
@@ -1387,7 +1415,7 @@ impl State {
                 Action::RenameScope { id, name } => {
                     next.scopes
                         .get_mut(id)
-                        .ok_or(Invalid("unknown scope"))?
+                        .ok_or(Invalid::Rule("unknown scope"))?
                         .name
                         .clone_from(name);
                 }
@@ -1402,7 +1430,7 @@ impl State {
                         .scopes
                         .get_mut(id)
                         .and_then(|s| s.project.as_mut())
-                        .ok_or(Invalid("expected a project scope"))?;
+                        .ok_or(Invalid::Rule("expected a project scope"))?;
                     check(
                         active.is_some() || due.is_some() || *clear_active || *clear_due,
                         "specify a project date to set or clear",
@@ -1438,7 +1466,7 @@ impl State {
                 | Action::Inbox { id, .. } => {
                     next.items
                         .get_mut(id)
-                        .ok_or(Invalid("unknown work item"))?
+                        .ok_or(Invalid::Rule("unknown work item"))?
                         .edit(action)?;
                 }
                 Action::Require {
@@ -1457,7 +1485,7 @@ impl State {
                                 || r.kind == RelationKind::Describes
                                     && matches!(action, Action::Unlink { .. })
                         })
-                        .ok_or(Invalid("expected a removable link"))?;
+                        .ok_or(Invalid::Rule("expected a removable link"))?;
                     check(
                         next.relations.contains_key(id) && !self.collected.contains(id),
                         "link already removed or collected",
@@ -1515,7 +1543,7 @@ impl State {
                     } else if let Some(r) = next.resources.get_mut(id) {
                         r.home = *home;
                     } else {
-                        return Err(Invalid("unknown or non-movable object"));
+                        return Err(Invalid::Rule("unknown or non-movable object"));
                     }
                 }
                 Action::Put {
@@ -1525,7 +1553,9 @@ impl State {
                     text,
                 } => {
                     check(puts.insert(*id), "one revision per resource per commit")?;
-                    let hash = hashes.get(id).ok_or(Invalid("resource content missing"))?;
+                    let hash = hashes
+                        .get(id)
+                        .ok_or(Invalid::Rule("resource content missing"))?;
                     if let Some(r) =
                         Resource::revision(*id, *home, media, text, hash, next.resources.get(id))?
                     {
@@ -1533,12 +1563,16 @@ impl State {
                     }
                 }
                 Action::Assign { .. } | Action::Run { .. } => {
-                    return Err(Invalid("execution updates require a separate batch"));
+                    return Err(Invalid::Rule("execution updates require a separate batch"));
                 }
-                Action::Access { .. } => return Err(Invalid("access change must stand alone")),
-                Action::RecordPlan { .. } => return Err(Invalid("plan decision must be last")),
+                Action::Access { .. } => {
+                    return Err(Invalid::Rule("access change must stand alone"));
+                }
+                Action::RecordPlan { .. } => {
+                    return Err(Invalid::Rule("plan decision must be last"));
+                }
                 Action::Done { .. } | Action::Undo { .. } | Action::Reopen { .. } => {
-                    return Err(Invalid(
+                    return Err(Invalid::Rule(
                         "completion, reopen or undo must be one standalone batch",
                     ));
                 }
@@ -1567,7 +1601,7 @@ impl State {
             } else {
                 next.items
                     .get(&r.source)
-                    .ok_or(Invalid("missing relation source"))?
+                    .ok_or(Invalid::Rule("missing relation source"))?
                     .home
             };
             // A move cannot silently turn an existing collection into a

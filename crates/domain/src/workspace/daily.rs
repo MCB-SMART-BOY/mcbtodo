@@ -280,7 +280,10 @@ impl State {
         let batch: BTreeSet<_> = items.iter().copied().collect();
         let mut pending = Vec::with_capacity(batch.len());
         for &id in &batch {
-            let rank = self.dag.position(id).ok_or(Invalid("unknown work item"))?;
+            let rank = self
+                .dag
+                .position(id)
+                .ok_or(Invalid::Rule("unknown work item"))?;
             if self.done(id) {
                 self.allow_reopen(plan, id, &batch)?;
                 pending.push((rank, id));
@@ -305,8 +308,8 @@ impl State {
         prerequisite: Id,
         present: bool,
     ) -> Valid<Option<Change>> {
-        let source = item(id).ok_or(Invalid("unknown work item"))?;
-        let target = item(prerequisite).ok_or(Invalid("unknown prerequisite"))?;
+        let source = item(id).ok_or(Invalid::Rule("unknown work item"))?;
+        let target = item(prerequisite).ok_or(Invalid::Rule("unknown prerequisite"))?;
         check(id != prerequisite, "self dependency")?;
         let previous = self.requirements.get(&(id, prerequisite));
         match (previous, present) {
@@ -334,9 +337,11 @@ impl State {
                 | Action::Inbox { id, .. } => {
                     let row = match fields.entry(*id) {
                         std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                        std::collections::btree_map::Entry::Vacant(e) => {
-                            e.insert(self.item(*id).ok_or(Invalid("unknown work item"))?.clone())
-                        }
+                        std::collections::btree_map::Entry::Vacant(e) => e.insert(
+                            self.item(*id)
+                                .ok_or(Invalid::Rule("unknown work item"))?
+                                .clone(),
+                        ),
                     };
                     row.edit(action)?;
                 }
@@ -378,7 +383,7 @@ impl State {
             for &target in deps {
                 check(target != id, "self dependency")?;
                 check(seen.insert(target), "duplicate prerequisite")?;
-                let prior = current(target).ok_or(Invalid("unknown prerequisite"))?;
+                let prior = current(target).ok_or(Invalid::Rule("unknown prerequisite"))?;
                 validate_dependency(item, prior)?;
                 if prior.status != WorkItemStatus::Completed {
                     *self.count(plan, id) += 1;
@@ -418,7 +423,7 @@ impl State {
             let delta = self
                 .dag
                 .plan_changes(remove, add)
-                .map_err(|_| Invalid("invalid or cyclic work dependency"))?;
+                .map_err(crate::graph::graph_error)?;
             plan.graph = Some(GraphChange::Edges(delta));
         }
         for (id, mut item) in fields {

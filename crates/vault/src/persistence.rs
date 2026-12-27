@@ -235,6 +235,9 @@ pub enum WriteError {
     ReminderTargetNotFound {
         id: Id,
     },
+    StalePlanProof {
+        id: Id,
+    },
     StaleRevision {
         id: Id,
     },
@@ -318,6 +321,7 @@ impl fmt::Display for WriteError {
             Self::ReminderTargetNotFound { id } => {
                 write!(f, "reminder Task or WorkUnit target {id} was not found")
             }
+            Self::StalePlanProof { id } => write!(f, "plan proof expired for {id}"),
             Self::StaleRevision { id } => write!(f, "stale revision for document {id}"),
             Self::CompletionIdentityConflict { event_id } => {
                 write!(

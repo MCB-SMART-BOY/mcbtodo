@@ -38,7 +38,7 @@ impl Schedules {
         number: usize,
         work: &WorkItem,
         zone: Tz,
-        issues: &mut Vec<String>,
+        issues: &mut Vec<PlanIssue>,
     ) -> Result<()> {
         let (from, to) = intervals(&row.edit, zone)?;
         let group = self.0.entry(row.id).or_insert_with(|| Changes {
@@ -57,15 +57,13 @@ impl Schedules {
         row.before = interval(from, zone);
         row.after = interval(to, zone);
         if row.selected != group.selected {
-            issues.push(format!("{number} · 同一工作的多条时段变更请一起勾选或取消"));
+            issues.push(PlanIssueReason::PartialIntervals.at(number));
         } else if row.selected {
             if let Some(index) = index {
                 if !group.touched.insert(index) {
-                    issues.push(format!(
-                        "{number} · multiple selections for the same interval"
-                    ));
+                    issues.push(PlanIssueReason::DuplicateInterval.at(number));
                 } else if from == to {
-                    issues.push(format!("{number} · no change"));
+                    issues.push(PlanIssueReason::NoChange.at(number));
                 } else {
                     group.after[index] = to;
                 }
@@ -78,9 +76,7 @@ impl Schedules {
                 if row.before.is_empty() {
                     row.before = interval(None, zone);
                 }
-                issues.push(format!(
-                    "{number} · time block changed. Specify the original interval to move it"
-                ));
+                issues.push(PlanIssueReason::IntervalChanged.at(number));
             }
         }
         Ok(())

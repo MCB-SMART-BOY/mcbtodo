@@ -34,7 +34,7 @@ fn every_overlapping_interval_expires_the_prior_review_including_private_items()
         assert_ne!(old.proof, added.proof);
         if other == B {
             assert_eq!(added.conflicts.len(), 2);
-            assert!(added.conflicts[1].contains("10:00–11:00"));
+            assert!(added.conflicts[1].detail.contains("10:00–11:00"));
         } else {
             assert_eq!(
                 added.conflicts, old.conflicts,
@@ -69,8 +69,14 @@ fn several_replacements_use_original_slots_and_commit_and_undo_one_revision() ->
     ]))?;
     assert!(p.issues.is_empty(), "{:?}", p.issues);
     assert_eq!(p.conflicts.len(), 2);
-    assert!(p.conflicts[0].starts_with(&format!("{A} · 第 1 行 · ")));
-    assert!(p.conflicts[1].starts_with(&format!("{A} · 第 2 行 · ")));
+    assert_eq!(
+        (p.conflicts[0].work, p.conflicts[0].row),
+        (Some(A), Some(1))
+    );
+    assert_eq!(
+        (p.conflicts[1].work, p.conflicts[1].row),
+        (Some(A), Some(2))
+    );
     assert!(p.rows[1].before.contains("10:00–11:00"));
     let mut rows = p.choices();
     rows[1].selected = false;

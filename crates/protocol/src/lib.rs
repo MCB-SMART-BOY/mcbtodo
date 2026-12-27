@@ -402,6 +402,7 @@ pub enum ErrorCode {
     Rejected,
     Conflict,
     StaleRevision,
+    StalePlanProof,
     InvalidRequest,
     UnsupportedVersion,
     ServiceUnavailable,

@@ -27,7 +27,7 @@ impl crate::VaultSession {
                 completed: item.event_id.is_some(),
                 event_id: item.event_id,
                 unlocked: result.unlocked,
-                projection_updated: result.projection_updated,
+                projection_warning: result.projection_warning,
             },
             observed,
         ))
@@ -200,7 +200,7 @@ impl crate::VaultSession {
             DoneBatchReceipt {
                 items,
                 unlocked,
-                projection_updated: false,
+                projection_warning: Some(mcbtodo_domain::ProjectionWarning::Pending),
             },
             observation,
         ))

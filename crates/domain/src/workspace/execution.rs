@@ -160,7 +160,9 @@ impl State {
             let Some(run) = execution.runs.last().filter(|run| run.pending()) else {
                 continue;
             };
-            let old = self.item(next.id).ok_or(Invalid("unknown work item"))?;
+            let old = self
+                .item(next.id)
+                .ok_or(Invalid::Rule("unknown work item"))?;
             check(
                 old.inbox || !next.inbox,
                 "finish execution and review before returning work to the inbox",
@@ -173,7 +175,7 @@ impl State {
                 )?;
                 let issuer = execution
                     .assigned_by
-                    .ok_or(Invalid("missing assigning user"))?;
+                    .ok_or(Invalid::Rule("missing assigning user"))?;
                 let reviewer = Performer::recorder(execution.assignment.reviewer.as_ref(), issuer);
                 check(
                     self.allowed(reviewer, next.home, Right::Write),
@@ -265,7 +267,7 @@ impl State {
             let id = match action {
                 Action::Assign { id, .. } => *id,
                 Action::Run { update } => update.item(),
-                _ => return Err(Invalid("expected only execution updates")),
+                _ => return Err(Invalid::Rule("expected only execution updates")),
             };
             check(
                 seen.insert(id),
@@ -275,7 +277,7 @@ impl State {
                 self.may_record_execution(user, management, action),
                 "execution role or permission denied",
             )?;
-            let old = self.item(id).ok_or(Invalid("unknown work item"))?;
+            let old = self.item(id).ok_or(Invalid::Rule("unknown work item"))?;
             let mut work = old.clone();
             match action {
                 Action::Assign { assignment, .. } => {
@@ -330,7 +332,7 @@ impl Execution {
     ) -> Valid<()> {
         let assigned_by = self
             .assigned_by
-            .ok_or(Invalid("assign an executor first"))?;
+            .ok_or(Invalid::Rule("assign an executor first"))?;
         match update {
             RunUpdate::Start {
                 run, executor, at, ..
@@ -373,7 +375,7 @@ impl Execution {
                     .runs
                     .last_mut()
                     .filter(|r| r.id == *run && r.status == RunStatus::Running)
-                    .ok_or(Invalid("expected the current running record"))?;
+                    .ok_or(Invalid::Rule("expected the current running record"))?;
                 check(
                     at.timestamp_micros() <= now,
                     "actual end cannot be in the future",
@@ -411,7 +413,7 @@ impl Execution {
                     .runs
                     .last_mut()
                     .filter(|r| r.id == *run && r.can_deliver(user))
-                    .ok_or(Invalid(
+                    .ok_or(Invalid::Rule(
                         "expected an unreviewed agent receipt from this starter",
                     ))?;
                 check(
@@ -431,7 +433,7 @@ impl Execution {
                     .runs
                     .last_mut()
                     .filter(|r| r.id == *run && r.status == RunStatus::PendingReview)
-                    .ok_or(Invalid("expected a pending result"))?;
+                    .ok_or(Invalid::Rule("expected a pending result"))?;
                 active.status = if *approve {
                     RunStatus::Approved
                 } else {
@@ -554,7 +556,7 @@ impl Run {
         if matches!(self.status, RunStatus::Approved | RunStatus::Returned) {
             self.reviewed_with
                 .as_ref()
-                .ok_or(Invalid("missing review assignment"))?
+                .ok_or(Invalid::Rule("missing review assignment"))?
                 .validate()?;
             if let Some(Performer::Member(id)) = self
                 .reviewed_with

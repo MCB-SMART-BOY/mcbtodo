@@ -64,7 +64,7 @@ impl Runtime {
     ) -> Response {
         let mut audited = false;
         let response = self.finish_daily_write(timezone, result, |receipt, projected| {
-            audited = verify && projected;
+            audited = verify && projected.is_none();
             Response::Planning(receipt)
         });
         if audited {
@@ -114,7 +114,7 @@ impl Runtime {
         &mut self,
         timezone: Tz,
         result: Result<Result<Arc<PublishedCommand<T>>, WriteError>, RuntimeError>,
-        respond: impl FnOnce(T, bool) -> Response,
+        respond: impl FnOnce(T, Option<ProjectionWarning>) -> Response,
     ) -> Response {
         match self.finish_command(timezone, result) {
             Ok((receipt, projected)) => respond(receipt, projected),
@@ -123,6 +123,7 @@ impl Runtime {
                     WriteError::Blocked { .. } | WriteError::Cancelled { .. } => {
                         ErrorCode::Rejected
                     }
+                    WriteError::StalePlanProof { .. } => ErrorCode::StalePlanProof,
                     WriteError::StaleRevision { .. } => ErrorCode::StaleRevision,
                     WriteError::WorkUnitNotFound { .. }
                     | WriteError::InboxEntryNotFound { .. }
@@ -151,9 +152,18 @@ impl Runtime {
                     }
                     _ => ErrorCode::Internal,
                 };
+                let message = match code {
+                    ErrorCode::StalePlanProof => "plan proof expired",
+                    ErrorCode::StaleRevision => "document revision changed",
+                    ErrorCode::Rejected => "work is blocked or cancelled",
+                    ErrorCode::NotFound => "work not found",
+                    ErrorCode::OutcomeUnknown => "write outcome unknown, check the saved state",
+                    ErrorCode::InvalidRequest => "invalid change, review the inputs",
+                    _ => "Vault update failed",
+                };
                 Response::Error {
                     code,
-                    message: error.to_string(),
+                    message: message.into(),
                 }
             }
         }

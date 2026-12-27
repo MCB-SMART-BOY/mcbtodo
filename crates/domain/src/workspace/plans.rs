@@ -1,6 +1,7 @@
 //! Creates live only in draft rows until approval. Withdrawal is derived
 //! from the applied record, never accepted as an arbitrary delete command.
 use super::*;
+use crate::planning::PlanIssueReason;
 use crate::{
     Edit,
     planning::PlanStatus::{Applied, Draft, Undone},
@@ -41,7 +42,9 @@ impl Proposal {
                 requires,
             } = a
             {
-                let (expected, deps) = rows.remove(id).ok_or(Invalid("unselected creation"))?;
+                let (expected, deps) = rows
+                    .remove(id)
+                    .ok_or(Invalid::Rule("unselected creation"))?;
                 check(
                     *home == self.scope && title == expected && requires.len() == deps.len(),
                     "creation differs from selected row",
@@ -101,7 +104,7 @@ impl Facts {
                 .proposals
                 .get(&record.plan.id)
                 .filter(|p| p.plan.status == Applied)
-                .ok_or(Invalid("missing approval"))?;
+                .ok_or(Invalid::Rule("missing approval"))?;
             check(
                 receipt.effect
                     == Some(access::Effect::Plan {
@@ -128,7 +131,7 @@ impl Facts {
         let ids: BTreeSet<_> = applied.creations().collect();
         check(
             ids.iter().all(|id| applied.revisions.get(id) == Some(&1)),
-            "created work changed since approval",
+            PlanIssueReason::CreatedChanged,
         )?;
         self.withdraw(
             ids,
@@ -168,7 +171,7 @@ impl Facts {
         }
         check(
             !self.events.iter().any(|e| ids.contains(&e.item)),
-            "created work has event history",
+            PlanIssueReason::CreatedHistory,
         )?;
         // Draft-only permission cannot lock another user's work. An
         // obsolete draft is revalidated on the next review.
@@ -176,7 +179,7 @@ impl Facts {
             !self.proposals.values().any(|p| {
                 Some(p.plan.id) != origin && p.plan.status == Applied && p.references(&ids)
             }),
-            "created work is referenced by another plan",
+            PlanIssueReason::CreatedReferenced,
         )?;
         let mut changes = vec![];
         let mut removing = ids.clone();
@@ -186,7 +189,7 @@ impl Facts {
                     rel.kind == RelationKind::Requires
                         && ids.contains(&rel.source)
                         && edges.contains(&(rel.source, rel.target, Some(rel.id))),
-                    "created work has other relations",
+                    PlanIssueReason::CreatedRelations,
                 )?;
                 removing.insert(rel.id);
                 changes.push(Change::RemovedRelation(rel.clone()));
@@ -194,13 +197,16 @@ impl Facts {
         }
         check(
             !self.members.iter().any(|m| removing.contains(&m.item)),
-            "created work or dependency is collected",
+            PlanIssueReason::CreatedCollected,
         )?;
         for id in ids {
-            let work = self.items.get(&id).ok_or(Invalid("missing created work"))?;
+            let work = self
+                .items
+                .get(&id)
+                .ok_or(Invalid::Rule("missing created work"))?;
             check(
                 work.home == scope && work.rev == 1,
-                "created work changed since approval",
+                PlanIssueReason::CreatedChanged,
             )?;
             changes.push(Change::RemovedItem(work.clone()));
         }
@@ -225,7 +231,7 @@ impl State {
                 .revisions
                 .iter()
                 .all(|(id, rev)| self.item(*id).is_some_and(|w| w.rev == *rev)),
-            "work changed since approval",
+            PlanIssueReason::RevisionChanged,
         )?;
         for &(id, p, edge) in &applied.edges {
             // Older approvals can lack one or both revisions. Never infer the
@@ -236,7 +242,7 @@ impl State {
             )?;
             check(
                 self.requirement(id, p) == edge,
-                "dependency changed since approval",
+                PlanIssueReason::RevisionChanged,
             )?;
         }
         let removals = self.facts.withdrawals(applied)?;
@@ -329,7 +335,7 @@ impl State {
             Applied => {
                 let draft = prior
                     .filter(|p| p.plan.status == Draft)
-                    .ok_or(Invalid("missing draft"))?;
+                    .ok_or(Invalid::Rule("missing draft"))?;
                 check(
                     !actions.is_empty()
                         && actions
@@ -350,7 +356,7 @@ impl State {
                         }
                         Change::Relation(r) => record.edges.push((r.source, r.target, Some(r.id))),
                         Change::RemovedRelation(r) => record.edges.push((r.source, r.target, None)),
-                        _ => return Err(Invalid("unexpected plan action")),
+                        _ => return Err(Invalid::Rule("unexpected plan action")),
                     }
                 }
                 // Relations may precede their items in the batch. Prefer the
@@ -359,7 +365,7 @@ impl State {
                     if let Entry::Vacant(entry) = record.revisions.entry(id) {
                         let item = self
                             .item(id)
-                            .ok_or(Invalid("missing dependency endpoint"))?;
+                            .ok_or(Invalid::Rule("missing dependency endpoint"))?;
                         entry.insert(item.rev);
                     }
                 }
@@ -367,7 +373,7 @@ impl State {
             Undone => {
                 let applied = prior
                     .filter(|p| p.plan.status == Applied)
-                    .ok_or(Invalid("missing approval"))?;
+                    .ok_or(Invalid::Rule("missing approval"))?;
                 check(actions == applied.undo, "changed plan inverse")?;
                 self.plan_inverse(plan, applied)?;
             }

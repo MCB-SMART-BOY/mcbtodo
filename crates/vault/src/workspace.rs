@@ -448,7 +448,7 @@ impl Workspace {
             "resource integrity failure, repair and reopen before writing"
         );
         if &req.base != self.head() {
-            return Err(FailureCode::Conflict).context("stale workspace cursor");
+            return Err(FailureCode::Conflict).context(service::FailureReason::StaleVersion);
         }
         let undo = match req.actions.as_slice() {
             [Action::Undo { commit }] => self.store.by_commit(*commit)?,

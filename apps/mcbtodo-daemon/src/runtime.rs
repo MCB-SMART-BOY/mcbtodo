@@ -293,9 +293,10 @@ impl Runtime {
             paths,
         };
         if let Err(error) = runtime.refresh_reminders(mcbtodo_vault::CaptureMode::Verify) {
-            eprintln!("mcbtodo serve: validating Vault: {error:#}");
+            let _ = error;
+            eprintln!("mcbtodo serve: Vault validation failed");
             if runtime.paths.vault_root().exists() {
-                runtime.last_vault_error = Some(format!("{error:#}"));
+                runtime.last_vault_error = Some("validation failed".into());
             }
         }
         Ok(runtime)

@@ -205,7 +205,9 @@ impl<'a> Sample<'a> {
         let receipt: DoneReceipt = serde_json::from_value(value)?;
         ensure!(receipt.id == id && receipt.title == format!("工作 {}", id.as_u128()));
         ensure!(receipt.completed == (case != "retry"));
-        ensure!(receipt.event_id.is_some() == receipt.completed && receipt.projection_updated);
+        ensure!(
+            receipt.event_id.is_some() == receipt.completed && receipt.projection_warning.is_none()
+        );
         ensure!(
             receipt
                 .unlocked

@@ -18,6 +18,11 @@ use mcbtodo_vault::{Revision, WriteError};
 use mcbtodo_workflow::WorkflowDraft;
 use serde::{Deserialize, Serialize};
 
+/// Persistence was attempted. Reconcile the same proposal before any new write.
+#[derive(Debug, thiserror::Error)]
+#[error("proposal {0} may have been saved. Check its status")]
+pub struct SubmissionUnknown(pub Id);
+
 use crate::{
     CompleteWorkUnitError, TargetAction, TargetSummary, VaultCommands, VaultQueries,
     WorkUnitCompletionContext, WorkUnitGraphReview, WorkflowUseCases, graph_diff,
@@ -565,7 +570,7 @@ impl<'a, S: ProposalStore> ProposalCore<'a, S> {
                 request_id.is_some() && self.matches(&existing) && existing.operation == operation,
                 "request ID already belongs to a different proposal"
             );
-            writer.sync()?;
+            writer.sync().context(SubmissionUnknown(id))?;
             return Ok(existing.into());
         }
         if let Operation::PublishWorkflow { draft } = &operation {
@@ -583,7 +588,9 @@ impl<'a, S: ProposalStore> ProposalCore<'a, S> {
                 operation,
                 status: Status::Pending,
             };
-            writer.persist(&record, ProposalWrite::Insert)?;
+            writer
+                .persist(&record, ProposalWrite::Insert)
+                .context(SubmissionUnknown(id))?;
             return Ok(record.into());
         }
         let target = operation.target();
@@ -629,7 +636,9 @@ impl<'a, S: ProposalStore> ProposalCore<'a, S> {
             operation,
             status: Status::Pending,
         };
-        writer.persist(&record, ProposalWrite::Insert)?;
+        writer
+            .persist(&record, ProposalWrite::Insert)
+            .context(SubmissionUnknown(id))?;
         Ok(record.into())
     }
 

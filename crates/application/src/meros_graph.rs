@@ -66,6 +66,19 @@ pub enum MerosGraphError {
 }
 
 impl MerosGraphError {
+    /// A failed refresh cannot change a durable decision. Return only the
+    /// actionable category to clients, leaving internal evidence on the host.
+    pub fn warning(&self) -> mcbtodo_domain::ProjectionWarning {
+        use mcbtodo_domain::ProjectionWarning::*;
+        match self {
+            Self::Adapter(AdapterError::Meros(_))
+            | Self::Runtime(_)
+            | Self::WorkerUnavailable(_) => StoreUnavailable,
+            Self::Graph(_) | Self::Mismatch(_) | Self::Adapter(_) => InvalidGraph,
+            Self::Projection(_) | Self::Vault(_) => RefreshFailed,
+        }
+    }
+
     /// A failed owner cannot serve another request. Reopen from the Vault.
     pub fn owner_stopped(&self) -> bool {
         matches!(
@@ -109,7 +122,18 @@ impl fmt::Display for MerosGraphError {
     }
 }
 
-impl std::error::Error for MerosGraphError {}
+impl std::error::Error for MerosGraphError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Projection(e) => Some(e),
+            Self::Adapter(e) => Some(e),
+            Self::Graph(e) => Some(e),
+            Self::Runtime(e) => Some(e),
+            Self::Vault(e) => Some(e.as_ref()),
+            Self::Mismatch(_) | Self::WorkerUnavailable(_) => None,
+        }
+    }
+}
 
 impl From<RuntimeError> for MerosGraphError {
     fn from(error: RuntimeError) -> Self {

@@ -96,7 +96,7 @@ fn receipt(id: Id, title: String, revision: &Revision) -> EditReceipt {
         after: None,
         date: None,
         undo: None,
-        projection_updated: false,
+        projection_warning: Some(mcbtodo_domain::ProjectionWarning::Pending),
         changed: false,
         preview: false,
         conflicts: vec![],

@@ -48,12 +48,14 @@ impl Record {
         self.plan.conflicts.clear();
         self.plan.proof.clear();
         let preview = Preview::make(self, vault)?;
-        self.plan.proof = hash(&serde_json::to_string(&(
+        let proof = hash(&serde_json::to_string(&(
             self.nonce,
             vault.timezone(),
-            &self.plan,
+            self.plan.approval(),
             &preview.signature,
+            &preview.overlaps,
         ))?);
+        self.plan.proof = proof;
         Ok(preview)
     }
 }
@@ -270,7 +272,7 @@ impl VaultSession {
         let mut publish = false;
         if let Some(expected) = proof {
             if &record.plan.proof != expected {
-                return Err(WriteError::StaleRevision { id: record.plan.id });
+                return Err(WriteError::StalePlanProof { id: record.plan.id });
             }
             match action {
                 PlanRequest::Revise { rows, .. } if record.plan.status == PlanStatus::Draft => {
@@ -303,8 +305,7 @@ impl VaultSession {
         let result = if publish {
             if !record.plan.issues.is_empty() || preview.candidates.is_empty() {
                 return Err(WriteError::InvalidDocument(anyhow!(
-                    "Cannot publish: {}",
-                    record.plan.issues.join(" · ")
+                    "Cannot publish a blocked plan"
                 )));
             }
             let prior = record.nonce;

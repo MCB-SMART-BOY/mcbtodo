@@ -50,7 +50,7 @@ fn final_items(base: &Snapshot) -> Vec<WorkItem> {
     items
 }
 
-fn notices(base: &Snapshot) -> Vec<String> {
+fn notices(base: &Snapshot) -> Vec<mcbtodo_domain::planning::PlanConflict> {
     let items = final_items(base);
     let mut lines = Vec::new();
     for target in items.iter().filter(|w| matches!(w.id, A | C)) {
@@ -71,7 +71,12 @@ fn notices(base: &Snapshot) -> Vec<String> {
             } else {
                 "其他范围已占用".into()
             };
-            lines.push(format!("{} · {detail}", target.id));
+            lines.push(mcbtodo_domain::planning::PlanConflict {
+                row: None,
+                work: Some(target.id),
+                hidden: other.home != base.cursor.root,
+                detail,
+            });
         }
     }
     lines
@@ -182,11 +187,16 @@ impl Desk {
         Ok(p)
     }
 
-    fn reject(&mut self, p: &DayPlan, code: FailureCode, reason: &str) -> Result<()> {
+    fn reject(
+        &mut self,
+        p: &DayPlan,
+        code: FailureCode,
+        reason: Option<FailureReason>,
+    ) -> Result<()> {
         let base = self.app.workspace.snapshot()?;
         let error = self.call(apply(p)).unwrap_err();
         assert_eq!(error.downcast_ref::<FailureCode>(), Some(&code));
-        assert!(error.to_string().starts_with(reason), "{error:#}");
+        assert_eq!(error.downcast_ref::<FailureReason>().copied(), reason);
         assert_eq!(base, self.app.workspace.snapshot()?);
         assert!(self.app.workspace.audit(base.cursor.seq, 1)?.is_empty());
         Ok(())
@@ -194,7 +204,11 @@ impl Desk {
 
     fn stale(&mut self, p: &DayPlan) -> Result<()> {
         self.rights(true)?;
-        self.reject(p, FailureCode::Conflict, "stale plan proof")
+        self.reject(
+            p,
+            FailureCode::Conflict,
+            Some(FailureReason::StalePlanProof),
+        )
     }
 
     fn accept(&mut self, p: &DayPlan, via: Id) -> Result<()> {
@@ -267,7 +281,15 @@ fn same_slot_hidden_replacement_changes_only_the_proof() -> Result<()> {
     let mut d = Desk::new()?;
     submit(&mut d.app, vec![schedule(X, 9)])?;
     let old = d.draft()?;
-    assert_eq!(old.conflicts, [format!("{A} · 其他范围已占用")]);
+    assert_eq!(
+        old.conflicts,
+        [mcbtodo_domain::planning::PlanConflict {
+            row: None,
+            work: Some(A),
+            hidden: true,
+            detail: "其他范围已占用".into()
+        }]
+    );
     let x = d.app.workspace.current()?.item(X).unwrap().clone();
     submit(
         &mut d.app,
@@ -297,7 +319,15 @@ fn transient_conflict_rejects_then_allows_the_original_proof() -> Result<()> {
     assert!(old.conflicts.is_empty());
     let occupied = submit(&mut d.app, vec![schedule(X, 9)])?;
     let during = d.show(old.id)?;
-    assert_eq!(during.conflicts, [format!("{A} · 其他范围已占用")]);
+    assert_eq!(
+        during.conflicts,
+        [mcbtodo_domain::planning::PlanConflict {
+            row: None,
+            work: Some(A),
+            hidden: true,
+            detail: "其他范围已占用".into()
+        }]
+    );
     assert_ne!(old.proof, during.proof);
     d.stale(&old)?;
     let clear = submit(&mut d.app, vec![Action::Schedule { id: X, block: None }])?;
@@ -379,11 +409,7 @@ fn current_decide_grant_can_change_with_or_without_a_gap() -> Result<()> {
                 d.app.handle(revoke)?;
                 d.rights(false)?;
                 assert_eq!(d.show(old.id)?, old);
-                d.reject(
-                    &old,
-                    FailureCode::PermissionDenied,
-                    "permission denied: decide",
-                )?;
+                d.reject(&old, FailureCode::PermissionDenied, None)?;
                 let b = issue(&mut d)?;
                 (b, vec![Revoked(a), Granted(b)])
             }
@@ -431,3 +457,27 @@ fn missed_calendar_publication_rebuilds_before_deciding() -> Result<()> {
     d.accept(&now, d.original)
 }
 mod segments;
+
+#[test]
+fn approval_ignores_rendered_labels_but_binds_intent_and_blockers() -> Result<()> {
+    use mcbtodo_domain::planning::{PlanIssue, PlanIssueReason};
+    let mut d = Desk::new()?;
+    submit(&mut d.app, vec![schedule(X, 9)])?;
+    let mut p = d.draft()?;
+    let bytes = |plan: &DayPlan| serde_json::to_vec(&plan.approval()).unwrap();
+    let original = bytes(&p);
+    p.proof.clear();
+    p.rows[0].title = "translated".into();
+    p.rows[0].before = "before".into();
+    p.rows[0].after = "after".into();
+    p.conflicts[0].detail = "occupied".into();
+    assert_eq!(bytes(&p), original);
+    p.rows[0].selected = false;
+    assert_ne!(bytes(&p), original);
+    p.rows[0].selected = true;
+    let future: PlanIssue = serde_json::from_str(r#"{"row":1,"reason":"new_rule"}"#)?;
+    assert_eq!(future, PlanIssueReason::Unknown.at(1));
+    p.issues.push(future);
+    assert_ne!(bytes(&p), original);
+    Ok(())
+}

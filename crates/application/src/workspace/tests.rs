@@ -703,7 +703,9 @@ mod scoped_plans {
                 rows: rows.clone(),
             },
         )?;
-        assert!(invalid.issues.iter().any(|e| e.contains("@read")));
+        assert!(invalid.issues.iter().any(|e| e.reason
+            == mcbtodo_domain::planning::PlanIssueReason::PrerequisiteUnselected
+            && e.row.is_some()));
         assert!(review(&mut s, root, apply(&invalid)).is_err());
         assert!(review(&mut s, root, apply(&p)).is_err());
         rows[3].selected = true;
@@ -969,7 +971,7 @@ mod scoped_plans {
         )?;
         assert!(partial.issues.is_empty());
         assert_eq!(partial.conflicts.len(), 1);
-        assert!(partial.conflicts[0].contains("Review"));
+        assert!(partial.conflicts[0].detail.contains("Review"));
 
         // Tomorrow was empty. Two overlapping new slots still form one pair.
         let tomorrow = first.start + chrono::Duration::days(1);
@@ -1018,8 +1020,8 @@ mod scoped_plans {
         assert!(review(&mut s, scope, apply(&p)).is_err());
         let p = review(&mut s, scope, PlanRequest::Show { id: p.id })?;
         assert_eq!(p.conflicts.len(), 1);
-        assert!(!p.conflicts[0].contains("Review"));
-        assert!(!p.conflicts[0].contains(&B.to_string()));
+        assert!(!p.conflicts[0].detail.contains("Review"));
+        assert!(!p.conflicts[0].detail.contains(&B.to_string()));
         let p = review(&mut s, scope, apply(&p))?;
         assert_eq!(p.status, PlanStatus::Applied);
         submit(&mut s, vec![rename(A, "Later")])?;
@@ -1192,7 +1194,9 @@ mod scoped_plans {
         }
         assert_ne!(s.workspace.current()?.requirement(A, B), Some(first));
         let p = review(&mut s, root, PlanRequest::Show { id: p.id })?;
-        assert!(p.issues.iter().any(|issue| issue.contains("dependency")));
+        assert!(p.issues.iter().any(
+            |issue| issue.reason == mcbtodo_domain::planning::PlanIssueReason::RevisionChanged
+        ));
         assert!(
             review(
                 &mut s,

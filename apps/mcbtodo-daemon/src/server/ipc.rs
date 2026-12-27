@@ -344,7 +344,7 @@ impl Server {
                     *timezone,
                     result,
                     |mut receipt, projected| {
-                        receipt.projection_updated = projected;
+                        receipt.projection_warning = projected;
                         Response::Edited(Box::new(receipt))
                     },
                 ))
@@ -357,7 +357,7 @@ impl Server {
                     *timezone,
                     result,
                     |mut receipt, projected| {
-                        receipt.projection_updated = projected;
+                        receipt.projection_warning = projected;
                         Response::DoneBatch(Box::new(receipt))
                     },
                 ))
@@ -370,7 +370,7 @@ impl Server {
                     *timezone,
                     result,
                     |mut receipt, projected| {
-                        receipt.projection_updated = projected;
+                        receipt.projection_warning = projected;
                         Response::Done(Box::new(receipt))
                     },
                 ))
@@ -943,6 +943,9 @@ fn write_reply(
         Err(error) => error,
     };
     let (code, message) = match &error {
+        WriteError::StalePlanProof { .. } => {
+            (ErrorCode::StalePlanProof, "plan proof expired".into())
+        }
         WriteError::StaleRevision { .. }
         | WriteError::DeadlineTargetNotFound { .. }
         | WriteError::ProjectNotFound { .. }
