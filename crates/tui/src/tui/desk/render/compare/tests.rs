@@ -287,7 +287,7 @@ fn contract_recheck_the_reviewed_rows_after_poll_before_either_confirm_key() {
 }
 
 #[test]
-fn contract_hidden_and_mismatched_overlaps_never_expose_the_peer_or_block_confirmation() {
+fn contract_hidden_overlaps_hide_peers_and_invalid_locations_require_a_reread() {
     use mcbtodo_domain::planning::PlanConflict;
     let mut ui = board();
     ctrl(&mut ui, Char('p'));
@@ -321,6 +321,10 @@ fn contract_hidden_and_mismatched_overlaps_never_expose_the_peer_or_block_confir
             key(&mut ui, Esc);
         }
     }
+    assert!(ui.desk.execute(DeskAction::Review).is_err());
+    assert_eq!(key(&mut ui, Char('y')), Action::Draw);
+    // A correctly located hidden overlap is an advisory, not a blocker.
+    ui.desk.plan.as_mut().unwrap().conflicts.truncate(1);
     open_confirmation(&mut ui);
     assert_eq!(
         key(&mut ui, Char('y')),

@@ -507,7 +507,7 @@ fn keyboard_review_only_confirms_after_preparing_the_selected_rows() {
     assert_eq!(key(&mut ui, Char('y')), Action::Draw);
     assert_eq!(key(&mut ui, Enter), Action::control(DeskAction::Review));
     let mut desk = ui.desk.clone();
-    desk.confirm = true;
+    desk.execute(DeskAction::Review).unwrap();
     ui.receive(Update {
         feedback: None,
         version: 1,
@@ -822,7 +822,12 @@ fn recovering_an_interrupted_prompt_requires_explicit_send_and_preserves_new_inp
         },
     ]);
     let recall = Event::Key(KeyEvent::new(Char('r'), KeyModifiers::CONTROL));
-    assert!(screen(&ui, 60, 15).contains("Ctrl+R 取回问题"));
+    // A translated marker in a transcript is not evidence of an interrupted turn.
+    assert_eq!(ui.handle(recall.clone()), Action::Draw);
+    assert!(ui.composer.as_ref().unwrap().text.is_empty());
+    ui.recovery = attachments::Recovery::from_input(&ui.desk, "/ask --focus 核对计划");
+    ui.error = None;
+    assert!(screen(&ui, 60, 15).contains("Ctrl+R 核对提问"));
     assert_eq!(ui.handle(recall.clone()), Action::Draw);
     assert_eq!(key(&mut ui, Enter), Action::text("/ask 核对计划"));
     ui.compose("另一个问题");

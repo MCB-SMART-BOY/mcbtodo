@@ -80,6 +80,7 @@ enum Mode {
     Rename(Id),
     Models(Vec<(String, AgentSelection)>),
     Raw(ReviewViewport),
+    Interrupted(ReviewViewport),
     Preview(ReviewViewport),
 }
 impl Chats {
@@ -123,6 +124,14 @@ fn models(ui: &Ui) -> Result<Mode> {
     }));
     anyhow::ensure!(!choices.is_empty(), "当前程序没有可切换的模型");
     Ok(Mode::Models(choices))
+}
+pub(super) fn interrupted(ui: &mut Ui) -> Action {
+    ui.chats.state = Some(Panel {
+        mode: Mode::Interrupted(Default::default()),
+        index: 0,
+        query: String::new(),
+    });
+    Action::Draw
 }
 pub(super) fn open(ui: &mut Ui, key: KeyCode) -> Action {
     let mode = match key {
@@ -246,8 +255,10 @@ pub(super) fn input(ui: &mut Ui, event: Event) -> Action {
             }
         }
         Event::Paste(s)
-            if !matches!(p.mode, Mode::Raw(_) | Mode::Preview(_))
-                && p.query.len() + s.len() <= 256
+            if !matches!(
+                p.mode,
+                Mode::Raw(_) | Mode::Preview(_) | Mode::Interrupted(_)
+            ) && p.query.len() + s.len() <= 256
                 && escaped(&s) == s =>
         {
             p.query.push_str(&s);
@@ -267,7 +278,7 @@ pub(super) fn input(ui: &mut Ui, event: Event) -> Action {
             % n;
         p.mode = Mode::Raw(Default::default());
         p.query.clear();
-    } else if let Mode::Raw(v) | Mode::Preview(v) = &p.mode {
+    } else if let Mode::Raw(v) | Mode::Preview(v) | Mode::Interrupted(v) = &p.mode {
         v.scroll(code);
     } else {
         match code {
@@ -312,6 +323,20 @@ pub(super) fn draw(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
             "当前会话 · 选择模型",
             "Enter 切换当前会话的接收方  Esc 返回",
         ),
+        Mode::Interrupted(view) => {
+            let text = attachments::interrupted_text(ui)
+                .lines()
+                .map(escaped)
+                .collect::<Vec<_>>()
+                .join("\n");
+            return view.draw(
+                frame,
+                frame.area(),
+                " 未完成的提问 · 只读核对 · Esc 返回 ",
+                &text,
+                theme,
+            );
+        }
         Mode::Preview(view) => {
             return view.draw(
                 frame,

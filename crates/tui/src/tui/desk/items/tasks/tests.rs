@@ -473,7 +473,7 @@ fn scoped_execution_runs_and_reviews_against_a_temporary_resident() -> Result<()
             let id = request_id(&command);
             let next = if command.policy().effect.is_write() {
                 observed.fetch_add(1, Ordering::SeqCst);
-                fault.try_recv().ok()
+                fault.try_recv().ok().flatten()
             } else {
                 None
             };
@@ -524,6 +524,9 @@ fn scoped_execution_runs_and_reviews_against_a_temporary_resident() -> Result<()
     )?;
     desk.execute(DeskAction::Add("校对".into()))?;
     let item = desk.focus.context("未定位校对")?;
+    crate::tui::desk::attachments::exercise_delivery(desk.independent_view(), &paths, || {
+        inject.send(Some(Fault::Reject)).unwrap();
+    })?;
     let mut ui = Ui::new(desk);
     let submit = |ui: &mut Ui, key: KeyCode| -> Result<()> {
         let Action::Send(Submission::Tasks(mut request)) = press(ui, key) else {
@@ -750,7 +753,7 @@ fn scoped_execution_runs_and_reviews_against_a_temporary_resident() -> Result<()
         let seq = ui.desk.view.cursor.seq;
         let mut window = Ui::new(ui.desk.clone());
         let mut body = Submission::Control(DeskAction::Add("核对写入".into()));
-        inject.send(fault)?;
+        inject.send(Some(fault))?;
         let error = body.dispatch(&mut ui.desk, false).err();
         window.receive(crate::tui::desk::Update {
             version: 1,
@@ -805,7 +808,72 @@ fn scoped_execution_runs_and_reviews_against_a_temporary_resident() -> Result<()
             u64::from(fault != Fault::Reject)
         );
     }
+    let mut timed = ui.desk.independent_view();
     exercise_plan_replay(ui.desk)?;
+    timed.refresh()?;
+    timed.send("/agent reader")?;
+    let calls = paths.config_path().with_file_name("calls");
+    let deliveries = || std::fs::read_to_string(&calls).unwrap().lines().count();
+    for (prompt, received) in [("propose", true), ("disconnect", false)] {
+        timed.execute(DeskAction::Add("计时核对".into()))?;
+        let item = timed.focus.unwrap();
+        timed.assign_work(
+            item,
+            Assignment {
+                executor: Some(Performer::Agent("reader".into())),
+                ..Default::default()
+            },
+        )?;
+        let mut window = Ui::new(timed.clone());
+        window.open(Page::Items);
+        window.reveal_item(Some(item));
+        window.rebuild(Some(item));
+        assert_eq!(window.focus(), Some(item));
+        timed.focus = window.focus();
+        window.open_chat();
+        window.compose(prompt);
+        press(&mut window, F(12));
+        window.handle(Event::Key(KeyEvent::new(Char('t'), KeyModifiers::CONTROL)));
+        let review = screen(&window, 134, 32);
+        let Action::Send(mut body) = press(&mut window, Char('y')) else {
+            bail!("timed preview: {review}");
+        };
+        let before = writes.load(Ordering::SeqCst);
+        let submitted = deliveries();
+        if received {
+            inject.send(None)?; // allow the start, reject only draft publication
+            inject.send(Some(Fault::Reject))?;
+        }
+        let error = body.dispatch(&mut timed, true).unwrap_err();
+        window.receive(crate::tui::desk::Update {
+            version: 1,
+            desk: timed.clone(),
+            feedback: None,
+            reply: Some(body),
+            error: Some(error),
+        });
+        assert_eq!(deliveries() - submitted, 1);
+        assert_eq!(
+            writes.load(Ordering::SeqCst) - before,
+            1 + usize::from(received)
+        );
+        assert!(!editing(&window) && window.drafts.is_empty());
+        let alert = window.error.as_deref().unwrap();
+        assert_eq!(alert.contains("已收到回复"), received, "{alert}");
+        assert_eq!(alert.contains("结果未知"), !received, "{alert}");
+        assert_eq!(
+            submit::work(&timed, item)?
+                .item
+                .execution
+                .runs
+                .last()
+                .unwrap()
+                .status,
+            RunStatus::Running
+        );
+        window.open_chat();
+        assert_eq!(press(&mut window, Enter), Action::Draw);
+    }
     drop(stop);
     server.join().unwrap()?;
     Ok(())

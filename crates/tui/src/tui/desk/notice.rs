@@ -2,7 +2,7 @@
 //! the terminal whether the server accepted a write.
 use mcbtodo_client::{
     ClientError, FailureReason,
-    desk::{Desk, UnconfirmedPlan, WriteStatus},
+    desk::{Desk, QuestionProgress, UnconfirmedPlan, WriteStatus},
     workspace::{OperationEffect, Phase, WorkspaceError},
 };
 
@@ -39,6 +39,23 @@ pub(super) fn uncertain_plan(error: &anyhow::Error) -> Option<UnconfirmedPlan> {
             .then_some(UnconfirmedPlan { id: e.plan_id });
     }
     error.downcast_ref::<UnconfirmedPlan>().copied()
+}
+
+pub(super) fn question(error: &anyhow::Error, progress: QuestionProgress) -> String {
+    match progress {
+        QuestionProgress::NotSent => message(error),
+        QuestionProgress::Unknown => {
+            "提问已发出，结果未知，勿重发。请先核对会话、工具和执行".into()
+        }
+        QuestionProgress::Received
+            if error.is::<WorkspaceError>()
+                || error.is::<UnconfirmedPlan>()
+                || error.is::<ClientError>() =>
+        {
+            format!("已收到回复，勿重复发送 · 后续操作{}", message(error))
+        }
+        QuestionProgress::Received => "已收到回复，勿重复发送。请核对计划与执行记录".into(),
+    }
 }
 
 pub(in crate::tui) fn message(error: &anyhow::Error) -> String {
