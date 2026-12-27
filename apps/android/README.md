@@ -1,6 +1,6 @@
 # Android GPUI 工作台
 
-[下载 0.13.0 签名 APK 和核对摘要](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0) · [本次更新](../../docs/release-0.12.md#android) · [手机端使用指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/android/README.md)
+[下载 0.13.0 签名 APK 和核对摘要](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0) · [本次更新](../../docs/release-0.12.md#android) · [手机端使用指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.13.0/android/README.md)
 
 支持 Android 8.0 及以上的 ARM64 和 x86_64 设备。正式包名为 `io.github.mcbsmartboy.mcbtodo`，内置本机核心。你可以直接在手机上安排工作、核对计划和记录完成情况。需要在电脑上启动外部 Agent 时，请参阅 [Linux 工作流](../../docs/human-led-work.md)。手机上的操作不会自动调用电脑上的 Agent。
 
@@ -10,7 +10,12 @@
 2. 从发行页下载签名 APK，核对版本、文件摘要和签名证书。退出旧应用，直接覆盖安装。**不要卸载或清除应用数据。** 如果系统要求先卸载，请停止安装并核实包名及签名。
 3. 重新打开工作台，检查工作、完成记录和日程。更新前还未确认的计划，请重新打开并检查内容后再决定。应用内通信从 IPC 12 更新到 13，原有 SQLite 工作区可以直接使用，无需转换、导入或新建。
 
-如果原来有工作，更新后却出现首次创建提示，或提示工作区发生变化，请保留应用和原数据，先核对安装的包名及 Android 用户。不要建立空库，也不要用备份覆盖现有目录。旧原生版、`.preview` 和 `.desktop.lab` 用户另见[原版本迁入说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/6d09deb18de72a7885cbd39c35484eeef912dc16/apps/android/README.md)。
+如果原来有工作，更新后却出现首次创建提示，或提示工作区发生变化，请保留应用和原数据，先核对安装的包名及 Android 用户。不要建立空库，也不要用备份覆盖现有目录。
+
+## 从其他旧应用迁入
+
+- 同包名的旧原生版可以覆盖更新，首次打开时核对迁入副本。旧版「确认结果」可能重发原请求，请勿用它查询回执。
+- `.preview` 和 `.desktop.lab` 各自保存数据。保留原安装，按[对应版本的迁出步骤](https://github.com/MCB-SMART-BOY/mcbtodo/blob/6d09deb18de72a7885cbd39c35484eeef912dc16/apps/android/README.md)使用[原发行页的迁出工具](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0)。在正式版首次打开时选择「导入工作区」，核对完毕前不要删除原件。
 
 ## 备份与恢复
 
@@ -30,4 +35,4 @@
 
 ## 开发与验证
 
-[本机持有者与交接接口](../android-owner/README.md)说明私有快照、系统文档回读和设备记录的分工。[Android 宿主构建说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/android/BUILD.md)介绍正式包及两种架构的构建。签名 APK 的独立验证见[设备验收](../../docs/android-device.md)。
+[本机持有者与交接接口](../android-owner/README.md)说明私有快照、系统文档回读和设备记录的分工。[Android 宿主构建说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.13.0/android/BUILD.md)介绍正式包及两种架构的构建。签名 APK 的独立验证见[设备验收](../../docs/android-device.md)。
