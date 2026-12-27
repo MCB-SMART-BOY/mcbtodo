@@ -1,5 +1,7 @@
 # Android 原生预览版迁出验收
 
+**导入目标是 GPUI 工作台 0.12.0。** 源应用为另一个包名，只有使用过独立测试包的设备需要迁出工具。日常使用请安装正式工作台。
+
 工作流进入核心仓库默认分支后，手动运行 [Android signed preview transfer](../.github/workflows/android-preview-device.yml)。这条独立路线使用 API 35 的 x86_64 专用模拟器，检查 `io.github.mcbsmartboy.mcbtodo.preview` 选中的工作区能否完整导入全新安装的正式版。正式版历史升级、中文输入和备份恢复另见[正式版设备验收](android-device.md)。
 
 ## 输入

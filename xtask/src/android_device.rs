@@ -1,6 +1,7 @@
 //! Signed Android upgrades and preview transfer on disposable, manual CI jobs.
 mod ime;
 mod preview;
+mod startup;
 
 use ime::{Fixture, IME, IME_PACKAGE};
 
@@ -738,6 +739,7 @@ impl Phone<'_> {
         self.shell(&["svc", "wifi", "disable"])?;
         self.shell(&["svc", "data", "disable"])?;
         self.offline()?;
+        self.wait_for_launcher()?;
         self.job
             .record("Empty AVD, airplane mode, Wi-Fi and data disabled, 720x1348 density 290")
     }
@@ -832,23 +834,7 @@ impl Phone<'_> {
     }
 
     fn resume(&self, original: Instance) -> Result<()> {
-        let home = self.shell(&[
-            "cmd",
-            "package",
-            "resolve-activity",
-            "--brief",
-            "-a",
-            "android.intent.action.MAIN",
-            "-c",
-            "android.intent.category.HOME",
-        ])?;
-        let launcher = home
-            .lines()
-            .last()
-            .and_then(|s| s.split_once('/'))
-            .map(|s| s.0)
-            .filter(|p| !p.is_empty() && *p != PACKAGE)
-            .context("no Android launcher")?;
+        let launcher = self.launcher()?;
         self.shell(&["input", "keyevent", "KEYCODE_HOME"])?;
         retry(20, || {
             let log = self.shell(&["dumpsys", "activity", "activities"])?;
@@ -965,11 +951,9 @@ impl Phone<'_> {
 
     fn create_legacy(&mut self, marker: &str) -> Result<()> {
         self.cold_launch(".MainActivity")?;
-        let point = retry(35, || {
-            self.foreground(".MainActivity")?;
-            let xml = self.hierarchy()?;
+        let point = self.board_ui(App::Production, "legacy-title", |xml| {
             let field = node(
-                &xml,
+                xml,
                 &format!("{PACKAGE}:id/title"),
                 "android.widget.EditText",
             )?;
@@ -978,10 +962,9 @@ impl Phone<'_> {
         self.tap(point)?;
         self.shell(&["input", "text", marker])?;
         self.shell(&["input", "keyevent", "KEYCODE_ENTER"])?;
-        retry(30, || {
-            let xml = self.hierarchy()?;
+        self.board_ui(App::Production, "legacy-added", |xml| {
             let row = node(
-                &xml,
+                xml,
                 &format!("{PACKAGE}:id/item_title"),
                 "android.widget.TextView",
             )?;

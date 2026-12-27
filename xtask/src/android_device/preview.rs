@@ -170,110 +170,6 @@ fn board_control<'a>(xml: &'a str, id: &str, class: &str) -> Result<&'a str> {
     control(xml, namespace, id, class)
 }
 
-// Counts and fixed labels only. Never persist UI text, attributes, the XML,
-// a screenshot of a review dialog, or raw window/activity dumps.
-fn owner(package: &str) -> &'static str {
-    match package {
-        ID => "preview",
-        "com.android.documentsui" | "com.google.android.documentsui" => "picker",
-        "com.android.permissioncontroller" | "com.google.android.permissioncontroller" => {
-            "permission"
-        }
-        "android" | "com.android.systemui" => "system",
-        "" => "unknown",
-        _ => "other",
-    }
-}
-
-fn ui_summary(xml: &str) -> String {
-    let (mut total, mut app, mut editors, mut dialog, mut picker, mut foreign) = (0, 0, 0, 0, 0, 0);
-    let (mut base, mut preview, mut title, mut blocked, mut rows) = (0, 0, 0, 0, 0);
-    for n in nodes(xml) {
-        total += 1;
-        match owner(attr(n, "package").unwrap_or("")) {
-            "preview" => app += 1,
-            "picker" => picker += 1,
-            _ => foreign += 1,
-        }
-        let id = attr(n, "resource-id").unwrap_or("");
-        if matches!(
-            id,
-            "android:id/alertTitle"
-                | "android:id/message"
-                | "android:id/button1"
-                | "android:id/button2"
-                | "android:id/button3"
-        ) {
-            dialog += 1;
-        }
-        if attr(n, "package") != Some(ID) {
-            continue;
-        }
-        if attr(n, "class") == Some("android.widget.EditText") {
-            editors += 1;
-        }
-        if let Some((prefix, suffix)) = id.split_once(":id/") {
-            match prefix {
-                PACKAGE => base += 1,
-                ID => preview += 1,
-                _ => continue,
-            }
-            if suffix == "title" {
-                title += 1;
-                if attr(n, "enabled") != Some("true") || attr(n, "clickable") != Some("true") {
-                    blocked += 1;
-                }
-            }
-            if suffix == "item_title" {
-                rows += 1;
-            }
-        }
-    }
-    format!(
-        "nodes={total} app={app} edits={editors} base_ids={base} preview_ids={preview} titles={title} blocked={blocked} rows={rows} dialog_nodes={dialog} picker={picker} other={foreign}"
-    )
-}
-
-// The resumed Activity alone does not identify a focused permission prompt
-// or a secure dialog. Match flags to this exact window, never to a neighbor.
-fn window_summary(dump: &str) -> String {
-    let Some(focus) = dump
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("mCurrentFocus=Window{"))
-        .and_then(|v| v.split_once('}'))
-        .map(|p| p.0)
-    else {
-        return "focus=unknown secure=unknown".into();
-    };
-    let package = focus
-        .split_once(" u0 ")
-        .and_then(|(_, s)| s.split(['/', ' ']).next())
-        .unwrap_or("");
-    let kind = owner(package);
-    let header = format!("Window{{{focus}}}:");
-    let mut lines = dump.lines().map(str::trim);
-    let flags = if lines.any(|l| l.starts_with("Window #") && l.ends_with(&header)) {
-        lines
-            .take_while(|l| !l.starts_with("Window #"))
-            .find_map(|line| line.strip_prefix("fl="))
-    } else {
-        None
-    };
-    let secure = match flags {
-        Some(line)
-            if line
-                .split_whitespace()
-                .any(|f| matches!(f, "SECURE" | "FLAG_SECURE")) =>
-        {
-            "yes"
-        }
-        Some(line) if line.starts_with("0x") => "unknown",
-        Some(_) => "no",
-        None => "unknown",
-    };
-    format!("focus={kind} secure={secure}")
-}
-
 fn check_board(xml: &str, expected: &[&str]) -> Result<()> {
     let title = format!("{}:id/item_title", board_namespace(xml)?);
     let rows: Vec<_> = nodes(xml)
@@ -391,40 +287,6 @@ fn imported_rows(tsv: &str, with_new: bool) -> Result<()> {
 }
 
 impl Phone<'_> {
-    fn preview_ui<T>(
-        &mut self,
-        stage: &'static str,
-        check: impl Fn(&str) -> Result<T>,
-    ) -> Result<T> {
-        let mut last = None;
-        let mut state = "no-attempt";
-        let result = retry(40, || {
-            state = "not-resumed";
-            self.foreground_for(App::Preview, MAIN_ACTIVITY)?;
-            state = "dump-unavailable";
-            let xml = self.hierarchy()?;
-            state = "check-failed";
-            last = Some(ui_summary(&xml));
-            check(&xml)
-        });
-        if result.is_err() {
-            let mut report = format!(
-                "Preview {stage} failed: {state}; last_xml={}",
-                last.as_deref().unwrap_or("none")
-            );
-            if self.guard().is_ok() {
-                let focus = self
-                    .shell(&["dumpsys", "window"])
-                    .ok()
-                    .map(|s| window_summary(&s));
-                report.push(' ');
-                report.push_str(focus.as_deref().unwrap_or("focus=unknown secure=unknown"));
-            }
-            self.job.record(&report)?;
-        }
-        result
-    }
-
     fn add_preview_item(
         &mut self,
         text: &str,
@@ -432,13 +294,15 @@ impl Phone<'_> {
         name: &'static str,
     ) -> Result<()> {
         self.offline()?;
-        let point = self.preview_ui(name, |xml| {
+        let point = self.board_ui(App::Preview, name, |xml| {
             clickable(board_control(xml, "title", "android.widget.EditText")?)
         })?;
         self.tap(point)?;
         self.shell(&["input", "text", text])?;
         self.shell(&["input", "keyevent", "KEYCODE_ENTER"])?;
-        self.preview_ui("verify-added", |xml| check_board(xml, expected))?;
+        self.board_ui(App::Preview, "verify-added", |xml| {
+            check_board(xml, expected)
+        })?;
         self.capture_for(App::Preview, MAIN_ACTIVITY, name, Display::Portrait)?;
         self.job.record(&format!(
             "{name}.png verified {} preview board rows",
@@ -447,7 +311,7 @@ impl Phone<'_> {
     }
 
     fn select_preview_copy(&mut self) -> Result<Workspace> {
-        let data = self.preview_ui("data", |xml| {
+        let data = self.board_ui(App::Preview, "data", |xml| {
             let data = board_control(xml, "data", "android.widget.Button")?;
             ensure!(
                 attr(data, "text") == Some("本机数据"),
@@ -456,7 +320,7 @@ impl Phone<'_> {
             clickable(data)
         })?;
         self.tap(data)?;
-        let prepare = self.preview_ui("prepare", |xml| {
+        let prepare = self.board_ui(App::Preview, "prepare", |xml| {
             let (point, text) = dialog_for(
                 App::Preview,
                 xml,
@@ -471,11 +335,11 @@ impl Phone<'_> {
             Ok(point)
         })?;
         self.tap(prepare)?;
-        let (confirm, selected) = self.preview_ui("review", select_copy)?;
+        let (confirm, selected) = self.board_ui(App::Preview, "review", select_copy)?;
         self.offline()?;
         self.foreground_for(App::Preview, MAIN_ACTIVITY)?;
         self.tap(confirm)?;
-        self.preview_ui("selected", |xml| check_board(xml, &[FIRST]))?;
+        self.board_ui(App::Preview, "selected", |xml| check_board(xml, &[FIRST]))?;
         self.job.record(&format!(
             "Preview selected root {} generation {} and retained the code 3 item",
             selected.root, selected.epoch
@@ -486,10 +350,10 @@ impl Phone<'_> {
     fn export_preview(&mut self) -> Result<String> {
         self.offline()?;
         self.shell(&["test", "!", "-e", PATH])?;
-        let button = self.preview_ui("export", export_button)?;
+        let button = self.board_ui(App::Preview, "export", export_button)?;
         self.tap(button)?;
         self.pick_document(true, FILENAME)?;
-        let sha = self.preview_ui("readback", readback)?;
+        let sha = self.board_ui(App::Preview, "readback", readback)?;
         self.document_digest(PATH, &sha)?;
         self.capture_for(
             App::Preview,
@@ -703,41 +567,5 @@ mod tests {
             assert!(edit(&bad).is_err());
         }
         Ok(())
-    }
-
-    #[test]
-    fn failed_preview_has_no_text_or_raw_windows_in_its_summary() {
-        let dialog = format!(
-            r#"<node index="0" resource-id="android:id/message" package="{ID}" text="NEVER-LOG"/>"#
-        );
-        let summary = ui_summary(&dialog);
-        assert!(summary.contains("dialog_nodes=1"));
-        assert!(!summary.contains("NEVER-LOG"));
-        assert!(ui_summary("").contains("nodes=0"));
-        let window = |pkg: &str, flags: &str| {
-            format!(
-                "Window #0 Window{{123 u0 {pkg}/NEVER-LOG}}:\n fl={flags}\nWindow #1 Window{{456 u0 unrelated}}:\n fl=SECURE\nmCurrentFocus=Window{{123 u0 {pkg}/NEVER-LOG}}\n"
-            )
-        };
-        assert_eq!(
-            window_summary(&window(ID, "SECURE DIM_BEHIND")),
-            "focus=preview secure=yes"
-        );
-        assert_eq!(
-            window_summary(&window("android", "DIM_BEHIND")),
-            "focus=system secure=no"
-        );
-        assert_eq!(
-            window_summary(&window("com.google.android.documentsui", "DIM_BEHIND")),
-            "focus=picker secure=no"
-        );
-        assert_eq!(
-            window_summary(&window("com.android.permissioncontroller", "SECURE")),
-            "focus=permission secure=yes"
-        );
-        assert_eq!(
-            window_summary("mCurrentFocus=null"),
-            "focus=unknown secure=unknown"
-        );
     }
 }

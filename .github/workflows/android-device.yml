@@ -1,4 +1,5 @@
 name: Android signed upgrade
+run-name: GPUI 0.12.0 · signed in-place upgrades
 
 on:
   workflow_dispatch:
@@ -22,7 +23,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'MCB-SMART-BOY/mcbtodo' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
-    name: Signed Android ${{ matrix.old }} to GPUI on API 35
+    name: GPUI 0.12.0 · upgrade from legacy ${{ matrix.old }} on API 35
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:

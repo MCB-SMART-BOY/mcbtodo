@@ -1,4 +1,5 @@
 name: Android signed preview transfer
+run-name: GPUI 0.12.0 · import from the separate preview
 
 on:
   workflow_dispatch:
