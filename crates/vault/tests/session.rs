@@ -581,7 +581,15 @@ fn overwritten_receipt_reconciles_final_edges_status_and_renamed_errors() -> Res
         source.replace(&READ_ID.to_string(), &UNIT.to_string()),
     )?;
     let error = session.observe(root, UTC).err().expect("self dependency");
-    assert!(error.to_string().contains("moved.md"), "{error}");
+    assert!(
+        matches!(error.graph(), Some(mcbtodo_domain::GraphError::Cycle { witness, .. }) if witness.as_ref() == [UNIT,UNIT])
+    );
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .to_string()
+            .contains("moved.md")
+    );
     fs::write(&moved, source)?;
     let repaired = session.observe(root, UTC)?;
     assert!(repaired.changes.base.is_none());

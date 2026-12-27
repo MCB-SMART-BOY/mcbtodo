@@ -62,12 +62,12 @@ fn validates_targets_and_suppresses_reminders_for_closed_work() -> Result<()> {
     )?;
     assert_eq!(Vault::load(root, chrono_tz::UTC)?.reminders().count(), 0);
     fs::remove_file(task)?;
-    assert!(
+    assert!(matches!(
         Vault::load(root, chrono_tz::UTC)
             .unwrap_err()
-            .to_string()
-            .contains("missing Task or WorkUnit")
-    );
+            .downcast_ref::<mcbtodo_vault::ReferenceError>(),
+        Some(mcbtodo_vault::ReferenceError::Missing { .. })
+    ));
     Ok(())
 }
 
@@ -87,11 +87,11 @@ fn rejects_invalid_rules_and_duplicate_vault_ids() -> Result<()> {
     }
     write(&path, RULE, "reminder", 1)?;
     write(&root.path().join("projects/a/project.md"), "", "project", 1)?;
-    assert!(
+    assert!(matches!(
         Vault::load(root.path(), chrono_tz::UTC)
             .unwrap_err()
-            .to_string()
-            .contains("duplicate ID")
-    );
+            .downcast_ref::<mcbtodo_vault::ReferenceError>(),
+        Some(mcbtodo_vault::ReferenceError::Duplicate(_))
+    ));
     Ok(())
 }

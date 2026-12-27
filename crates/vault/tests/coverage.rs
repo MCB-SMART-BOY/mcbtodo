@@ -32,11 +32,11 @@ fn reject(root: &Path, suspect: &str) -> Result<()> {
 }
 
 #[track_caller]
-fn refuses_boundary<T, E: std::fmt::Display>(result: Result<T, E>, marker: &str) {
+fn refuses_boundary<T, E: Into<anyhow::Error>>(result: Result<T, E>, marker: &str) {
     let Err(error) = result else {
         panic!("Markdown operation accepted {marker}");
     };
-    let message = error.to_string();
+    let message = format!("{:#}", error.into());
     assert!(
         message.contains("workspace boundary") && message.contains(marker),
         "{message}"

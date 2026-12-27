@@ -1055,7 +1055,7 @@ impl Documents {
 /// Vault references outside the dependency DAG also participate in the
 /// projection contract. Keep their identity distinct from parse failures.
 #[derive(Debug)]
-enum ReferenceError {
+pub enum ReferenceError {
     Duplicate(Id),
     Missing { kind: &'static str, target: Id },
 }
