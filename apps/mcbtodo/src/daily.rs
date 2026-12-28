@@ -336,10 +336,19 @@ pub(super) fn run(
     timezone: Option<Tz>,
     scope: Option<mcbtodo_domain::Id>,
     prepare: bool,
+    require_remote: bool,
 ) -> ExitCode {
     let mut out = BufWriter::new(io::stdout().lock());
-    match execute(action, &mut out, root, timezone, scope, prepare)
-        .and_then(|()| out.flush().map_err(Into::into))
+    match execute(
+        action,
+        &mut out,
+        root,
+        timezone,
+        scope,
+        prepare,
+        require_remote,
+    )
+    .and_then(|()| out.flush().map_err(Into::into))
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure {
@@ -360,12 +369,13 @@ fn execute(
     timezone: Option<Tz>,
     scope: Option<mcbtodo_domain::Id>,
     prepare: bool,
+    require_remote: bool,
 ) -> Result<(), Failure> {
     let paths = WorkspacePaths::discover().map_err(|err| Failure::local(1, err.to_string()))?;
     {
         let failure = |err| workspace_failure(err, root.is_some());
-        let target =
-            crate::workspace_cli::Target::resolve(&paths, root.as_deref()).map_err(failure)?;
+        let target = crate::workspace_cli::target(&paths, root.as_deref(), require_remote)
+            .map_err(failure)?;
         if target.is_workspace().map_err(failure)? {
             if !prepare
                 && let Action::Plan {

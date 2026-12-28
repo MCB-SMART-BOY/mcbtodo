@@ -1212,3 +1212,45 @@ fn prepared_assignment_and_run_are_reviewable_without_a_write() -> Result<()> {
     assert_eq!(done["completed"], json!([work]));
     Ok(())
 }
+
+#[test]
+fn require_remote_never_uses_an_available_local_owner_or_local_session() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let run = |args: &[&str]| mcb(home).args(args).output();
+    let head = run(&["workspace", "init", "Local"])?;
+    assert!(head.status.success());
+    let id: Value = serde_json::from_slice(&run(&["user", "add", "Named"])?.stdout)?;
+    let member = id["id"].as_str().unwrap();
+    let ticket = home.join("session");
+    assert!(
+        run(&["session", "open", member, "--out", ticket.to_str().unwrap()])?
+            .status
+            .success()
+    );
+    assert!(run(&["whoami"])?.status.success());
+    let before = run(&["workspace", "head"])?.stdout;
+    for local_ticket in [false, true] {
+        for args in [
+            &["whoami"][..],
+            &["workspace", "head"],
+            &["workspace", "add", "wrong route"],
+            &["add", "wrong route"],
+            &["mcp", "serve"],
+        ] {
+            let mut cmd = mcb(home);
+            if local_ticket {
+                cmd.env("MCB_SESSION", &ticket);
+            }
+            let out = cmd.arg("--require-remote").args(args).output()?;
+            assert!(!out.status.success() && out.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("TLS"),
+                "{args:?} {out:?}"
+            );
+        }
+    }
+    assert!(!run(&["--require-remote", "init"])?.status.success());
+    assert_eq!(run(&["workspace", "head"])?.stdout, before);
+    Ok(())
+}

@@ -199,6 +199,21 @@ pub(super) fn timezone(
     }
 }
 
+/// Keep the verified credential and route together through dispatch. Never
+/// test one copy of MCB_SESSION and reload a different one for the command.
+pub(super) fn target(
+    paths: &WorkspacePaths,
+    root: Option<&std::path::Path>,
+    require_remote: bool,
+) -> Result<Target> {
+    let target = Target::resolve(paths, root)?;
+    ensure!(
+        !require_remote || (target.is_named() && target.local_path().is_none()),
+        "--require-remote requires a TLS ticket in MCB_SESSION"
+    );
+    Ok(target)
+}
+
 pub(super) fn client(
     paths: &WorkspacePaths,
     target: Target,

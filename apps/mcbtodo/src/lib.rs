@@ -62,6 +62,9 @@ struct Options<C: Subcommand> {
     /// Bind this command or interactive session to a SQLite Scope UUID.
     #[arg(long = "scope", global = true, value_name = "UUID")]
     work_scope: Option<mcbtodo_domain::Id>,
+    /// Require a TLS session. Never use a local session or the default workspace.
+    #[arg(long, global = true, conflicts_with = "vault")]
+    require_remote: bool,
     /// Do not prompt (daily commands only).
     #[arg(long, global = true)]
     no_input: bool,
@@ -492,7 +495,28 @@ pub fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if let Some(Command::Daily(action)) = cli.command {
-        return daily::run(action, cli.vault, cli.timezone, cli.work_scope, cli.prepare);
+        return daily::run(
+            action,
+            cli.vault,
+            cli.timezone,
+            cli.work_scope,
+            cli.prepare,
+            cli.require_remote,
+        );
+    }
+    if cli.require_remote {
+        let supported = match &cli.command {
+            Some(Command::Workspace { .. } | Command::Calendar { .. }) => true,
+            #[cfg(any(unix, windows))]
+            Some(Command::Shell(_)) => true,
+            #[cfg(unix)]
+            Some(Command::Mcp { .. }) => true,
+            _ => false,
+        };
+        if !supported {
+            eprintln!("mcbtodo: --require-remote requires a TLS workspace command");
+            return ExitCode::from(2);
+        }
     }
     if cli.no_input {
         eprintln!("mcbtodo: --no-input is supported only for daily commands");
@@ -632,7 +656,7 @@ fn run(cli: Cli) -> Result<()> {
     if let Command::Shell(Deferred(action)) = command {
         ensure!(!cli.prepare, "--prepare requires a business change");
         let paths = WorkspacePaths::discover()?;
-        let target = workspace_cli::Target::resolve(&paths, cli.vault.as_deref())?;
+        let target = workspace_cli::target(&paths, cli.vault.as_deref(), cli.require_remote)?;
         return shell::run(&paths, target, cli.timezone, cli.work_scope, action);
     }
     if let Command::Workspace {
@@ -641,7 +665,7 @@ fn run(cli: Cli) -> Result<()> {
     {
         ensure!(cli.timezone.is_none(), "workspace does not use --timezone");
         let paths = WorkspacePaths::discover()?;
-        let target = workspace_cli::Target::resolve(&paths, cli.vault.as_deref())?;
+        let target = workspace_cli::target(&paths, cli.vault.as_deref(), cli.require_remote)?;
         return workspace_cli::run(&paths, target, cli.work_scope, action, cli.prepare);
     }
     ensure!(!cli.prepare, "--prepare requires a SQLite business change");
@@ -699,7 +723,7 @@ fn run(cli: Cli) -> Result<()> {
             | Command::SavedView { .. }
     ) {
         let paths = WorkspacePaths::discover()?;
-        let target = workspace_cli::Target::resolve(&paths, cli.vault.as_deref())?;
+        let target = workspace_cli::target(&paths, cli.vault.as_deref(), cli.require_remote)?;
         #[cfg(target_os = "linux")]
         if matches!(command, Command::Tui { chat: false, .. })
             && cli.vault.is_none()
