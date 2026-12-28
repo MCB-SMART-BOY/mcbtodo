@@ -195,6 +195,7 @@ fn replies_are_single_use_and_never_cross_turns() -> Result<()> {
         session: None,
         scope: Id::new_v4(),
         chat: Id::new_v4(),
+        project: None,
     };
     let turn = control.start(origin)?;
     assert!(control.start(origin).is_err());
