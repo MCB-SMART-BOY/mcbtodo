@@ -654,7 +654,7 @@ impl Desk {
         let label = action.checked_label()?;
         let _lock = self.chat_lock()?;
         let payload = self.prepare_question(prompt, focus, skills)?;
-        let binding = |d: &Desk| {
+        let origin = |d: &Desk| {
             (
                 d.view.cursor.root,
                 d.view.cursor.epoch,
@@ -662,6 +662,10 @@ impl Desk {
                 d.session_id(),
                 d.scope,
                 d.conversation_id(),
+            )
+        };
+        let binding = |d: &Desk| {
+            (
                 d.focus,
                 d.agent_name().to_owned(),
                 d.active_model()
@@ -671,12 +675,21 @@ impl Desk {
             )
         };
         let target = binding(self);
-        let stream = Arc::clone(&self.stream);
         self.record_locked(&label, Some(focus), |desk| {
-            desk.with_feedback(before)?;
+            // Keep the locked transcript on its original window even when
+            // a callback replaces its worker with a stale or unrelated clone.
+            let mut updated = desk.clone();
+            let result = updated.with_feedback(before);
             ensure!(
-                Arc::ptr_eq(&stream, &desk.stream)
-                    && binding(desk) == target
+                Arc::ptr_eq(&desk.stream, &updated.stream) && origin(desk) == origin(&updated),
+                "工作区、窗口或对话已变化，未发送"
+            );
+            updated.reset_turn_progress();
+            updated.messages.clear();
+            *desk = updated;
+            result?;
+            ensure!(
+                binding(desk) == target
                     && desk.prepare_question(
                         match &action {
                             DeskAction::Ask { prompt, .. } => prompt,
