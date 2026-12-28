@@ -239,7 +239,7 @@ $$
 | 可信基线循环：校验、稳定排序、显式 meta budget、独立可行性检查、停止条件、best verified／baseline | 采纳；不在本文重复定义，引用 RBIC-3000 §5；本文补递归层级与终止 | §3、§4 |
 | meta budget 维度（wall time、CPU、内存、候选数、Token／费用、并发、深度） | 采纳 | §4 |
 | 达到上限回退 baseline 或 best verified | 采纳，并细化为回退优先序 | §3、§9 |
-| “预算感知策略比较：expected savings > marginal search cost + risk penalty” | 采纳为启发式，不采纳为最优性定理；形式化为 `V(m|p)` | §5 |
+| “预算感知策略比较：expected savings > marginal search cost + risk penalty” | 采纳为启发式，不采纳为最优性定理；形式化为 `V(m\|p)` | §5 |
 | 历史运行计量可用于估计分布；不收集不必要的个人数据 | 采纳；最小化与保留期限留作开放问题 | §5、§7、§11 #3 |
 | 记录候选数、搜索时间、成本估计误差、拒绝原因、选中方案、实际成本、baseline counterfactual | 采纳为实验记录项 | §7 |
 | AI 只是候选生成器，未经校验不进入执行 | 采纳为不变量 M4 | §2、§6、§8 |
