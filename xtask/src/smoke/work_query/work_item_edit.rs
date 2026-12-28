@@ -230,10 +230,15 @@ pub(super) fn exercise(bin_dir: &Path, fixture: &Path) -> Result<()> {
             &mut process,
             &mut master,
             &mut screen,
-            "unsupported key custom",
+            if route.is_some() {
+                "unsupported key custom"
+            } else {
+                "invalid Markdown update"
+            },
         )?;
         let contents = screen.screen().contents();
         ensure!(contents.contains("2026-11-29") && contents.contains("draft retained"));
+        ensure!(route.is_some() || !contents.contains("custom"));
         ensure!(fs::read_to_string(&path)? == extended);
         finish_pty(&mut process, &mut master)?;
         println!("Patch {label} PTY=0 unsupported deadline metadata retained with draft");
