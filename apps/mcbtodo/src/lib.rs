@@ -533,7 +533,7 @@ pub fn main() -> ExitCode {
         Some(Command::Serve(_)) => true,
         _ => false,
     };
-    let explicit_vault = cli.vault.is_some();
+    let route = workspace_cli::FollowUp::new(cli.vault.is_some(), cli.require_remote);
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -541,7 +541,7 @@ pub fn main() -> ExitCode {
                 && let Some(failure) =
                     error.downcast_ref::<mcbtodo_client::workspace::WorkspaceError>()
             {
-                return daily::report_workspace(failure, explicit_vault);
+                return daily::report_workspace(failure, route);
             }
             eprintln!("mcbtodo: {error:#}");
             if setup && let Some(failure) = error.downcast_ref::<SetupFailure>() {
@@ -666,7 +666,8 @@ fn run(cli: Cli) -> Result<()> {
         ensure!(cli.timezone.is_none(), "workspace does not use --timezone");
         let paths = WorkspacePaths::discover()?;
         let target = workspace_cli::target(&paths, cli.vault.as_deref(), cli.require_remote)?;
-        return workspace_cli::run(&paths, target, cli.work_scope, action, cli.prepare);
+        let route = workspace_cli::FollowUp::new(cli.vault.is_some(), cli.require_remote);
+        return workspace_cli::run(&paths, (target, route), cli.work_scope, action, cli.prepare);
     }
     ensure!(!cli.prepare, "--prepare requires a SQLite business change");
     #[cfg(target_os = "linux")]
@@ -748,7 +749,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             workspace_cli::run(
                 &paths,
-                target.clone(),
+                (target.clone(), workspace_cli::FollowUp::Default),
                 None,
                 workspace_cli::Command::Init {
                     name: "我的工作".into(),
@@ -760,7 +761,10 @@ fn run(cli: Cli) -> Result<()> {
             if implicit_output {
                 return daily::workspace::execute(
                     &paths,
-                    target,
+                    (
+                        target,
+                        workspace_cli::FollowUp::new(cli.vault.is_some(), cli.require_remote),
+                    ),
                     cli.timezone,
                     cli.work_scope,
                     daily::Action::Workbench {

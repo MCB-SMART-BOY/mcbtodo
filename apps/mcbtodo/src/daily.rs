@@ -12,6 +12,7 @@ use std::{
     process::ExitCode,
 };
 
+use crate::workspace_cli::FollowUp;
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 use clap::{Args, Subcommand};
@@ -252,9 +253,9 @@ impl From<io::Error> for Failure {
     }
 }
 
-fn workspace_failure(err: anyhow::Error, explicit: bool) -> Failure {
+fn workspace_failure(err: anyhow::Error, route: FollowUp) -> Failure {
     if let Some(error) = err.downcast_ref::<mcbtodo_client::workspace::WorkspaceError>() {
-        return report(error, explicit);
+        return report(error, route);
     }
     if let Some(TransportFailure::OutcomeUnknown(_)) = transport_failure(&err) {
         return Failure::unknown("write outcome unknown");
@@ -264,14 +265,14 @@ fn workspace_failure(err: anyhow::Error, explicit: bool) -> Failure {
 
 pub(super) fn report_workspace(
     error: &mcbtodo_client::workspace::WorkspaceError,
-    explicit: bool,
+    route: FollowUp,
 ) -> ExitCode {
-    let failure = report(error, explicit);
+    let failure = report(error, route);
     eprintln!("mcbtodo: {}", failure.message);
     ExitCode::from(failure.exit)
 }
 
-fn report(error: &mcbtodo_client::workspace::WorkspaceError, explicit: bool) -> Failure {
+fn report(error: &mcbtodo_client::workspace::WorkspaceError, route: FollowUp) -> Failure {
     use mcbtodo_client::workspace::{FailureReason, OperationEffect, Phase};
     let reason = match error.reason {
         Some(FailureReason::PlanBlocked) => "plan_blocked",
@@ -284,7 +285,7 @@ fn report(error: &mcbtodo_client::workspace::WorkspaceError, explicit: bool) -> 
     };
     let message = format!("{}: {}", error.phase, error.cause);
     if let Some(effect) = error.recovery() {
-        let command = plan::recovery(explicit, None, error.scope);
+        let command = plan::recovery(route, None, error.scope);
         let check = match effect {
             OperationEffect::Receipt(id) => format!("{command} workspace receipt {id}"),
             OperationEffect::Plan => error.plan_id.map_or_else(
@@ -373,7 +374,8 @@ fn execute(
 ) -> Result<(), Failure> {
     let paths = WorkspacePaths::discover().map_err(|err| Failure::local(1, err.to_string()))?;
     {
-        let failure = |err| workspace_failure(err, root.is_some());
+        let route = FollowUp::new(root.is_some(), require_remote);
+        let failure = |err| workspace_failure(err, route);
         let target = crate::workspace_cli::target(&paths, root.as_deref(), require_remote)
             .map_err(failure)?;
         if target.is_workspace().map_err(failure)? {
@@ -387,19 +389,27 @@ fn execute(
                     .map_err(|e| Failure::local(1, e.to_string()))?;
                 let mut client =
                     crate::workspace_cli::client(&paths, target, false, scope).map_err(failure)?;
-                plan::bind_notes(&mut command, &mut client)?;
-                let invocation = plan::invocation(root.as_deref(), timezone, scope);
+                plan::bind_notes(&mut command, &mut client, route)?;
+                let invocation = plan::invocation(root.as_deref(), route, timezone, scope);
                 return plan::run(
                     command,
                     format,
                     out,
                     &invocation,
-                    &plan::recovery(root.is_some(), timezone, scope),
+                    &plan::recovery(route, timezone, scope),
                     |request| client.plan(zone, request).map_err(failure),
                 );
             }
-            return workspace::execute(&paths, target, timezone, scope, action, prepare, out)
-                .map_err(failure);
+            return workspace::execute(
+                &paths,
+                (target, route),
+                timezone,
+                scope,
+                action,
+                prepare,
+                out,
+            )
+            .map_err(failure);
         }
     }
     if std::env::var_os("MCB_SESSION").is_some() {

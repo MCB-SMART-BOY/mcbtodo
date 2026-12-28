@@ -1,7 +1,7 @@
 //! Single-root CLI. Each named mutation resolves all inputs together and
 //! submits against that exact cursor. The application computes the views.
 use super::{Action, Format, Output, Target, clean, done, edit};
-use crate::workspace_cli::{Client, delivery_error, timezone, work_home};
+use crate::workspace_cli::{Client, FollowUp, delivery_error, timezone, work_home};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -19,7 +19,7 @@ use std::io::{self, Write};
 
 pub(crate) fn execute(
     paths: &WorkspacePaths,
-    target: crate::workspace_cli::Target,
+    (target, route): (crate::workspace_cli::Target, FollowUp),
     zone: Option<Tz>,
     scope: Option<Id>,
     action: Action,
@@ -41,6 +41,7 @@ pub(crate) fn execute(
         );
     }
     let mut session = Session {
+        route,
         prepare,
         preview: false,
         confirm: None,
@@ -85,6 +86,7 @@ pub(crate) fn calendar(
     json: bool,
 ) -> Result<()> {
     Session {
+        route: FollowUp::Default, // Calendar queries cannot submit or produce receipt hints.
         client,
         zone,
         prepare: false,
@@ -121,6 +123,7 @@ pub(crate) fn inputs(target: Option<String>) -> Result<Vec<String>> {
 }
 
 struct Session {
+    route: FollowUp,
     prepare: bool,
     preview: bool,
     confirm: Option<String>,
@@ -371,7 +374,7 @@ impl Session {
             out.flush()?;
             Ok(())
         };
-        deliver().with_context(|| delivery_error(key, scope))
+        deliver().with_context(|| delivery_error(key, scope, self.route))
     }
 }
 

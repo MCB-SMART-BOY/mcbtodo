@@ -199,6 +199,37 @@ pub(super) fn timezone(
     }
 }
 
+/// Preserve the selected route in suggested commands without disclosing a
+/// private path. An unset VAULT_PATH must fail before the command starts.
+#[derive(Clone, Copy)]
+pub(crate) enum FollowUp {
+    Default,
+    ExplicitVault,
+    Remote,
+}
+
+impl FollowUp {
+    pub(crate) fn new(explicit: bool, require_remote: bool) -> Self {
+        if require_remote {
+            Self::Remote
+        } else if explicit {
+            Self::ExplicitVault
+        } else {
+            Self::Default
+        }
+    }
+
+    pub(crate) fn command(self) -> &'static str {
+        match self {
+            Self::Default => "mcbtodo",
+            Self::ExplicitVault => {
+                r#"mcbtodo --vault "${VAULT_PATH:?use the original --vault value}""#
+            }
+            Self::Remote => "mcbtodo --require-remote",
+        }
+    }
+}
+
 /// Keep the verified credential and route together through dispatch. Never
 /// test one copy of MCB_SESSION and reload a different one for the command.
 pub(super) fn target(
@@ -240,7 +271,7 @@ pub(super) fn work_home(client: &Client, root: Id, requested: Option<Id>) -> Res
 
 pub(super) fn run(
     paths: &WorkspacePaths,
-    target: Target,
+    (target, route): (Target, FollowUp),
     scope: Option<Id>,
     command: Command,
     prepare: bool,
@@ -347,13 +378,14 @@ pub(super) fn run(
     }
     let scope = client.scope();
     let receipt = client.apply(request)?;
-    emit(&receipt).with_context(|| delivery_error(receipt.request_id, scope))
+    emit(&receipt).with_context(|| delivery_error(receipt.request_id, scope, route))
 }
 
-pub(super) fn delivery_error(key: Id, scope: Option<Id>) -> String {
+pub(super) fn delivery_error(key: Id, scope: Option<Id>, route: FollowUp) -> String {
+    let command = route.command();
     let scope = scope.map_or_else(String::new, |id| format!("--scope {id} "));
     format!(
-        "request {key} accepted but the result could not be delivered. Check mcbtodo {scope}workspace receipt {key}"
+        "request {key} accepted but the result could not be delivered. With the original identity, check {command} {scope}workspace receipt {key}"
     )
 }
 

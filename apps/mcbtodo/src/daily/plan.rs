@@ -1,6 +1,7 @@
 //! Approval is tied to the exact plan proof shown at preview time.
 use super::{Failure, Format, JsonReceipt, clean, edit::client_error, headline, review_reasons};
 use crate::planning::{self, Caller};
+use crate::workspace_cli::FollowUp;
 use chrono::NaiveDate;
 use clap::{Args, Subcommand};
 use mcbtodo_client::daemon_client::{ErrorCode, MAX_REQUEST_BYTES};
@@ -99,30 +100,23 @@ fn invalid(message: impl Into<String>) -> Failure {
 /// shell-quoted paths selected explicitly by the caller.
 pub(super) fn invocation(
     root: Option<&std::path::Path>,
+    route: FollowUp,
     zone: Option<chrono_tz::Tz>,
     scope: Option<Id>,
 ) -> String {
-    let mut command = String::from("mcbtodo");
-    if let Some(root) = root {
-        let path = root.to_str().filter(|s| !s.chars().any(char::is_control));
-        match path {
-            Some(path) => command.push_str(&format!(" --vault '{}'", path.replace('\'', "'\\''"))),
-            None => command.push_str(ORIGINAL_VAULT),
-        }
+    if let Some(path) = root
+        .and_then(|p| p.to_str())
+        .filter(|s| !s.chars().any(char::is_control))
+    {
+        let command = format!("mcbtodo --vault '{}'", path.replace('\'', "'\\''"));
+        options(command, zone, scope)
+    } else {
+        recovery(route, zone, scope)
     }
-    options(command, zone, scope)
 }
 
-// An unset variable must stop a pasted recovery command before it can
-// accidentally query a different default workspace.
-const ORIGINAL_VAULT: &str = r#" --vault "${VAULT_PATH:?use the original --vault value}""#;
-
-pub(super) fn recovery(explicit: bool, zone: Option<chrono_tz::Tz>, scope: Option<Id>) -> String {
-    let mut command = String::from("mcbtodo");
-    if explicit {
-        command.push_str(ORIGINAL_VAULT);
-    }
-    options(command, zone, scope)
+pub(super) fn recovery(route: FollowUp, zone: Option<chrono_tz::Tz>, scope: Option<Id>) -> String {
+    options(route.command().to_owned(), zone, scope)
 }
 
 fn options(mut command: String, zone: Option<chrono_tz::Tz>, scope: Option<Id>) -> String {
@@ -154,6 +148,7 @@ fn stale(id: Id, invocation: &str) -> Failure {
 pub(super) fn bind_notes(
     command: &mut Command,
     client: &mut mcbtodo_client::workspace::Workspace,
+    route: FollowUp,
 ) -> Result<(), Failure> {
     let Command::Draft { notes_basis, .. } = command else {
         return Ok(());
@@ -176,7 +171,7 @@ pub(super) fn bind_notes(
         .map_err(|_| invalid("expected the complete JSON response from mcbtodo notes"))?;
     let current = client
         .notes()
-        .map_err(|e| super::workspace_failure(e, false))?;
+        .map_err(|e| super::workspace_failure(e, route))?;
     saved.cursor.seq = current.cursor.seq;
     saved.cursor.digest.clone_from(&current.cursor.digest);
     if saved != *current {
@@ -552,4 +547,23 @@ pub(super) fn workbench(
         }
     }
     Ok(())
+}
+
+#[test]
+fn follow_ups_keep_the_remote_route_and_original_scope() {
+    let scope = Id::new_v4();
+    let id = Id::new_v4();
+    let route = FollowUp::new(false, true);
+    let command = format!("mcbtodo --require-remote --timezone UTC --scope {scope}");
+    assert_eq!(
+        invocation(None, route, Some(chrono_tz::UTC), Some(scope)),
+        command
+    );
+    assert_eq!(recovery(route, Some(chrono_tz::UTC), Some(scope)), command);
+    let query = crate::workspace_cli::delivery_error(id, Some(scope), route);
+    assert!(query.ends_with(&format!(
+        "mcbtodo --require-remote --scope {scope} workspace receipt {id}"
+    )));
+    let path = crate::workspace_cli::delivery_error(id, None, FollowUp::new(true, false));
+    assert!(path.contains("--vault \"${VAULT_PATH:?"));
 }
