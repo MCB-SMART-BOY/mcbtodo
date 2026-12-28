@@ -35,6 +35,21 @@ fn two_windows_and_a_named_user() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(first.resolve(&["Draft"])?.items()[0].id(), a);
     assert!(!right.get(b).unwrap().ready());
     let baseline = left.cursor().clone();
+    // The command-line example must be usable outside this test process.
+    // EOF cannot consent to a preview. A receipt query must remain read-only.
+    let sample = |action: &str, key: String| -> Result<String, Box<dyn std::error::Error>> {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_sdk-daily"))
+            .arg(home.join(".mcbtodo/state/mcbtodo-daemon.sock"))
+            .arg(&root)
+            .arg(action)
+            .arg(key)
+            .output()?;
+        assert!(result.status.success(), "sample {action} failed");
+        Ok(String::from_utf8(result.stdout)?)
+    };
+    assert!(sample("preview", a.to_string())?.contains("preview only"));
+    assert!(sample("complete", a.to_string())?.contains("cancelled before submission"));
+    assert_eq!(first.board(Some(day), zone)?.cursor(), &baseline);
     let prepared = first.prepare_daily(&baseline, zone, [DailyAction::Complete(a)])?;
     assert!(matches!(
         first.prepare_daily(
@@ -70,6 +85,9 @@ fn two_windows_and_a_named_user() -> Result<(), Box<dyn std::error::Error>> {
     assert!(saved.commit().is_some());
     assert_eq!(saved.unlocked(), &[b]);
     assert_eq!(second.receipt(prepared.id())?, saved);
+    let query = sample("receipt", saved.id().to_string())?;
+    assert!(query.contains(&saved.commit().unwrap().to_string()));
+    assert_eq!(first.board(Some(day), zone)?.cursor(), saved.cursor());
     assert_eq!(saved.cursor().sequence(), baseline.sequence() + 1);
     // An explicit identical submission is idempotent and does not unlock B twice.
     assert!(matches!(first.submit(&prepared), SubmitOutcome::Acknowledged(r) if r == saved));

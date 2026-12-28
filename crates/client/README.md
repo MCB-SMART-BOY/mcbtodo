@@ -30,7 +30,7 @@ when checking administrative privileges.
 
 ```toml
 [dependencies]
-mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.13.0" }
+mcbtodo-client = "=0.13.0"
 ```
 
 On Linux, run the matching `mcbtodo serve` on an initialized workspace.
@@ -172,6 +172,68 @@ details. Only use the collected matches if the final check succeeds.
 revision for an update or `None` for an unused address. The client rechecks
 the document before submission, so unrelated work can advance the cursor
 without replacing a concurrent author's update.
+
+## A local project chosen by the user
+
+With `host,native-agent` on Linux, open a local owner's desktop window with
+`Desk::calendar`. Show the executable and working directory before enabling
+the project. Launching a trusted local program gives it access to the normal
+tools, files and logins of that operating system account. The project directory
+is its starting point. The user should check its rules and model provider.
+
+```no_run
+# #[cfg(all(target_os = "linux", feature = "native-agent", feature = "host"))]
+fn choose(
+    desk: &mut mcbtodo_client::desk::Desk,
+    path: &std::path::Path,
+    confirm: impl FnOnce(&mcbtodo_client::desk::AgentProject) -> bool,
+) -> anyhow::Result<()> {
+    if desk.can_select_project_agent() {
+        let project = desk.review_agent_project("codex", path)?;
+        // Show project.agent(), project.program() and project.path().
+        if confirm(&project) {
+            desk.select_project_agent(project)?;
+        }
+    }
+    Ok(())
+}
+```
+
+Selection alone sends nothing. Capture the active `desk.agent_project().cloned()`
+after selection. Bind drafts and reviewed attachments to this value. Even
+selecting the same project again creates a new destination. Only route
+locally initiated, reviewed input through `ask_checked`. The SDK runs
+`codex app-server` or `opencode acp` with the program's own settings. It
+does not create another home directory, copy credentials, pass through
+`MCB_SESSION`, or change the program's approval policy.
+
+Present each `agent_approval()` in the same window. Call
+`answer_agent(id, allow)` once with the user's decision. The program may
+already have permission for other operations. Use `cancel_agent()` to stop
+the turn. It cannot undo actions already taken. Check `question_progress()`
+and `question_reply()` for that exact attempt. Never retry an unknown turn.
+
+Use an explicitly selected restricted connection for `review_for_agent`.
+That single resource question disables tools, rechecks the authorized text
+and keeps the exchange out of chat history. A user can instead review
+permitted materials individually in a project chat. Never forward inbox
+content, a remote request or a background job automatically to the host.
+
+## A delegated member run
+
+With `interactive`, a trusted host can use `workspace::ToolSession` for the
+[one-work MCP channel](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/docs/mcp-daily.md#allow-run).
+Pin the named member, explicit scope and assigned work. Keep the underlying
+read/write ticket at the host. Expose only the tool stream to the delegate.
+This boundary does not isolate processes running under the same account.
+
+Read `run_status(item)` on the bound workspace. For one allowed transition,
+save the original workspace, epoch, scope, session, work, run, operation and
+request ID before `submit_run`. Use the exact observed base. A successful
+finish awaits human review. After an unknown result, query
+`run_receipt(item, request_id, run, operation)` with the same session.
+An unavailable or mismatched receipt leaves the attempt unresolved. Never
+infer its outcome from the latest run status or repeat the write.
 
 ## Optional features
 
