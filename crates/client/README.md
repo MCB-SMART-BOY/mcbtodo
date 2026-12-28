@@ -1,376 +1,294 @@
 # mcbtodo-client
 
-Blocking Rust SDK for mcbtodo single-root workspaces on Linux, macOS and Windows.
-The default build connects to an explicit endpoint. It never starts the service,
-creates a workspace, opens SQLite, launches an agent or retries a write.
-Run calls on a background thread in an interactive application.
+A blocking Rust SDK for reading an mcbtodo workspace, previewing changes and
+checking what the service actually saved.
 
-SDK 0.13.0 targets core 0.12.0. Compare `WORKSPACE_IPC` and
-`WORKSPACE_CONTRACT` with `workspace_ipc` and `workspace_contract` in
-`mcbtodo --build-info`. Requests and replies require IPC 13 with the
-`segments-v2.plan-set-v2.vault-v1.errors-v1` contract. IPC 12 and
-earlier releases are incompatible. Back up the original workspace before
-migration. Restoring that backup discards any changes made after the backup.
+[API](https://docs.rs/mcbtodo-client/0.13.0/mcbtodo_client/) ·
+[First read](#install) · [Lost reply](#dispatch-and-recovery) ·
+[SDK guide in Chinese](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/client-sdk.md) ·
+[Downloads](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)
 
-`Session::week(date, zone)` returns one entry per visible work ID within
-the authenticated scope. Each row exposes its home, target scopes, grant hints,
-deadline, first day and in-week segments. Read `Item::segments()` for all
-appointments. An interactive owner's `Desk::my_week` can aggregate scopes.
-`Desk::draft_week_deadlines` saves only the reviewed target group, using the
-observed cursor. Refresh before the next group. `Desk::team_duties_at` lists
-responsibilities alongside an administrator's reviewed access snapshot.
+Can the projectionist start the full screening? The board can show **two**
+items while only the subtitle check is ready. Read `Row::ready()` for the
+answer and `Row::blocked_by()` for visible prerequisites. After someone
+confirms the subtitle check, a receipt identifies the work it unlocked.
+If the connection drops, look up the same request before making another decision.
 
-When upgrading from SDK 0.10, update callers of `Grant` and `GrantReview`
-to match `subject()` on both `GrantSubject::User` and `GrantSubject::Team`.
-The same team grant can cover a different set of users after a roster edit.
-Refresh access after a change and use the identity of the current session
-when checking administrative privileges.
+Use the default SDK with a running service. It leaves SQLite, service startup
+and authorization decisions to the core. Use the [host adapters](#optional-features)
+for desktop windows on Linux, macOS and Windows. Make blocking calls off the UI thread.
+For a command-line workflow without Rust, start with the
+[core CLI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/README.md).
 
 ## Install
 
-```toml
-[dependencies]
-mcbtodo-client = "=0.13.0"
+Pair SDK **0.13.0** and Desktop **0.13.0** with core **0.12.0**.
+Check `mcbtodo --build-info` for `workspace_ipc` **13** and
+`workspace_contract` `segments-v2.plan-set-v2.vault-v1.errors-v1`.
+Compare these fields with `WORKSPACE_IPC` and `WORKSPACE_CONTRACT`.
+Stop older services before switching. For existing data, read the
+[upgrade and rollback instructions](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/release-0.12.md#升级和回退)
+and back up the workspace first.
+
+For this Linux example, install stable Rust and put the matching `mcbtodo`
+executable on PATH. Choose one starting point.
+
+* **New Rust project.** In an empty directory run the following, then replace
+  `src/main.rs` with the Rust code below.
+
+```bash
+cargo new --bin film-board
+cd film-board
+cargo add mcbtodo-client@=0.13.0
 ```
 
-On Linux, run the matching `mcbtodo serve` on an initialized workspace.
-On macOS and Windows install the matching core separately.
-An interactive owner opens a single-root SQLite workspace with
-`desk::Desk::calendar` or `desk::workspace::Target::connect` using the `host`
-and `interactive` features. The SDK starts the installed core over private
-anonymous pipes. All workbench windows in the same process and device home
-share the owner for that root. Closing the last workbench releases it.
-Other processes cannot connect to these pipes. The endpoint example below
-uses Linux's shared service.
+* **Portable SDK.** Extract `mcbtodo-client-0.13.0.tar.gz` from the
+  [same release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0).
+  In the extracted directory containing `Cargo.toml`, keep the supplied
+  `src/main.rs` and skip to the Bash block below. It builds `sdk-daily`
+  from six bundled mcbtodo packages. The bundle needs a native build
+  toolchain and access to third-party dependencies or their Cargo cache.
 
-On Android the application host opens the private workspace first. The
-`host` and `interactive` features attach to that in-process service using
-`Desk::calendar` or `desk::workspace::Target::connect`. The SDK verifies the
-root and only opens a current workspace. Creation and import belong to the
-application host.
+For an existing Rust application, use `mcbtodo-client = "=0.13.0"` under
+`[dependencies]` and keep the application's lockfile.
 
 ## Connect and read
 
-```no_run
-use mcbtodo_client::{Client, ClientError, Credentials, Endpoint, TimeZone};
-use std::{path::Path, time::Duration};
+This program takes two absolute paths in order, the service socket and
+the SQLite workspace directory. It reads the current session's default
+scope. A board includes completed work, so count ready rows separately.
 
-fn read_board(socket: &Path, root: &Path) -> Result<usize, ClientError> {
-    let endpoint = Endpoint::new(socket, root).with_timeout(Duration::from_secs(5));
-    let client = Client::connect(endpoint, Credentials::from_env()?)?;
+```no_run
+use mcbtodo_client::{Client, Credentials, Endpoint, TimeZone};
+use std::env;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut paths = env::args_os().skip(1);
+    let socket = paths.next().ok_or("missing socket")?;
+    let root = paths.next().ok_or("missing workspace directory")?;
+    let client = Client::connect(Endpoint::new(socket, root), Credentials::from_env()?)?;
     let session = client.session(None)?;
-    let identity = session.identity()?;
     let board = session.board(None, TimeZone::UTC)?;
-    assert_eq!(identity.scope(), board.cursor().scope());
-    Ok(board.rows().len())
-}
-```
-
-Local sockets require the same operating system account as the Linux service.
-Supply absolute socket and root paths. To share a scope across accounts on
-the same machine or across devices, explicitly enable the
-[Linux TLS listener](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/docs/scope-authorization.md#同机跨账号与跨设备).
-For a TLS workspace ticket issued with `session open --connect ... --ca ...`, use
-`Client::connect(Endpoint::remote(), Credentials::from_file(ticket)?)`.
-The service address and trust anchor travel with the private ticket.
-A failed remote connection never selects a local workspace.
-To require a named session, use
-`Credentials::from_file` with a private ticket. `Credentials::from_env` uses
-`MCB_SESSION` when set and the local owner cookie otherwise. A bad named
-credential fails closed. Capabilities describe the service. Rights are checked
-again on the owner's queue for each operation.
-
-## Create and edit without a workbench
-
-```no_run
-use mcbtodo_client::{BoardSnapshot, ClientError, DailyAction, Session, SubmitOutcome};
-
-fn create(session: &Session, board: &BoardSnapshot, title: String)
-    -> Result<SubmitOutcome, ClientError>
-{
-    let request = session.prepare_daily(
-        board.cursor(), board.timezone(), [DailyAction::Add { title }],
-    )?;
-    Ok(session.submit(&request))
-}
-```
-
-Creation uses the current scope. Read the new ID from `receipt.created()`.
-Use `DailyAction::Rename { item, title }`, `Inbox` or `Require` to change a title,
-inbox membership or a prerequisite. Titles are nonempty, contain no NUL and
-are limited to 4096 UTF-8 bytes. Prepare the next edit from a fresh cursor.
-The SDK rejects empty previews of task creation and prerequisite edits.
-A preview failure never authorizes a direct submission.
-
-## Submit one intention
-
-```no_run
-use mcbtodo_client::{BoardSnapshot, ClientError, DailyAction, ItemId, Session, SubmitOutcome};
-
-fn complete(session: &Session, board: &BoardSnapshot, item: ItemId)
-    -> Result<SubmitOutcome, ClientError>
-{
-    let operation = session.prepare_daily(
-        board.cursor(), board.timezone(), [DailyAction::Complete(item)],
-    )?;
-    // A host can save operation.pending().to_string() privately before sending.
-    Ok(session.submit(&operation))
-}
-```
-
-* `Acknowledged` is final, including a receipt with no net change. Refresh the
-  board separately. A failed refresh does not change the decision.
-* `Review` holds a private proof. Show its changes and conflicts and use
-  `session.confirm(&review)` only after explicit user confirmation.
-* `NotSent` indicates the service did not receive this attempt.
-  `Rejected` records a definite service rejection.
-* `OutcomeUnknown` carries a `Pending` marker. Use `session.reconcile(&pending)`
-  with the original scope and credentials. Before submission, persist
-  `request.pending().to_string()` privately. After a restart, parse that string
-  as `Pending` and reconcile it in the original workspace generation and session.
-  No visible receipt is inconclusive.
-  Do not invent another request or switch to a local writer.
-
-Keep a separate board per window. Apply a delta only to the exact observation
-used to request it. Clear cached data on lost access. Plans and grants have
-their own review objects and outcomes. Re-read them after uncertainty.
-A grant ID or plan ID cannot be used as a daily request ID.
-
-## Dispatch and recovery
-
-For CLI and tool operations, downcast the error to `workspace::WorkspaceError`.
-Use `phase` to distinguish a request that never left the client, a definite
-rejection, an unverified write and a failed read. `cause.as_str()` is a stable
-category. Use `reason` for a specific business decision such as
-`FailureReason::StalePlanProof`. Review the current plan before deciding again.
-
-Only an unknown write returns a recovery action from `recovery()`. Query a
-receipt for the original request, inspect the plan or list drafts, or review
-the affected accounts and audit log. Keep the original identity and scope.
-Do not print the private marker or ticket. The workbench exposes the current
-marker via `Desk::pending_write()`. Its `pending_reason()` may be absent after
-restart. A local cleanup warning or a view awaiting refresh leaves the
-acknowledged write intact.
-
-`PlanReview::issues()` returns blockers with optional one-based row numbers.
-An unknown reason still blocks confirmation. `PlanReview::conflicts()` returns
-advisory overlaps, including redacted notices from other scopes.
-
-## Reviewing scope material
-
-With the interactive feature, `Workspace::notes()` binds subsequent drafts
-from the same session, including its clones, to the latest successful read.
-`PlanReview::basis()` exposes the ordered link, resource and revision IDs.
-Report `omitted_count()` whenever it is nonzero. A missing basis identifies
-a plan without a recorded scope read, including older plans. Refreshing a
-proof cannot make a draft based on changed material eligible for approval.
-Read the notes again and create a new draft.
-
-`Desk::scan_materials` streams the current authorized revisions and plan
-details. Only use the collected matches if the final check succeeds.
-`ResourceEdit::Revise` now requires `expected_revision`. Pass the original
-revision for an update or `None` for an unused address. The client rechecks
-the document before submission, so unrelated work can advance the cursor
-without replacing a concurrent author's update.
-
-## A local project chosen by the user
-
-With `host,native-agent` on Linux, open a local owner's desktop window with
-`Desk::calendar`. Show the executable and working directory before enabling
-the project. Launching a trusted local program gives it access to the normal
-tools, files and logins of that operating system account. The project directory
-is its starting point. The user should check its rules and model provider.
-
-```no_run
-# #[cfg(all(target_os = "linux", feature = "native-agent", feature = "host"))]
-fn choose(
-    desk: &mut mcbtodo_client::desk::Desk,
-    path: &std::path::Path,
-    confirm: impl FnOnce(&mcbtodo_client::desk::AgentProject) -> bool,
-) -> anyhow::Result<()> {
-    if desk.can_select_project_agent() {
-        let project = desk.review_agent_project("codex", path)?;
-        // Show project.agent(), project.program() and project.path().
-        if confirm(&project) {
-            desk.select_project_agent(project)?;
-        }
-    }
+    assert_eq!(board.cursor().scope(), session.identity()?.scope());
+    println!("{} visible items at sequence {}", board.rows().len(), board.cursor().sequence());
+    println!("{} ready", board.rows().iter().filter(|row| row.ready()).count());
     Ok(())
 }
 ```
 
-Selection alone sends nothing. Capture the active `desk.agent_project().cloned()`
-after selection. Bind drafts and reviewed attachments to this value. Even
-selecting the same project again creates a new destination. Only route
-locally initiated, reviewed input through `ask_checked`. The SDK runs
-`codex app-server` or `opencode acp` with the program's own settings. It
-does not create another home directory, copy credentials, pass through
-`MCB_SESSION`, or change the program's approval policy.
+**Run this in Bash on Linux** in the directory you chose above. The example
+starts a private service with a temporary home. It creates a subtitle check
+(核对字幕) and a screening (全片试放) that depends on it. Both programs run as
+the same OS user. The subshell stops its own service on exit. The directory printed on the
+first line contains a private test workspace and build output. Delete that
+directory once you have finished checking the example.
 
-Present each `agent_approval()` in the same window. Call
-`answer_agent(id, allow)` once with the user's decision. The program may
-already have permission for other operations. Use `cancel_agent()` to stop
-the turn. It cannot undo actions already taken. Check `question_progress()`
-and `question_reply()` for that exact attempt. Never retry an unknown turn.
+```bash
+(
+  set -eu
+  core=$(command -v mcbtodo)
+  [[ "$core" = /* ]]
+  demo=$(mktemp -d /tmp/film.XXXXXXXX)
+  echo "$demo"
+  cargo build --locked --target-dir "$demo/build"
+  reader="$demo/build/debug/film-board"
+  if [[ -f sdk/mcbtodo-client-0.13.0/Cargo.toml ]]; then
+    reader="$demo/build/debug/sdk-daily"
+  fi
 
-Use an explicitly selected restricted connection for `review_for_agent`.
-That single resource question disables tools, rechecks the authorized text
-and keeps the exchange out of chat history. A user can instead review
-permitted materials individually in a project chat. Never forward inbox
-content, a remote request or a background job automatically to the host.
+  film() { env -i HOME="$demo" PATH=/usr/bin:/bin "$core" "$@"; }
+  film workspace init 影展
+  subtitles=$(film add 核对字幕 --ids)
+  screening=$(film add 全片试放 --after "$subtitles" --ids)
+  socket="$demo/.mcbtodo/state/mcbtodo-daemon.sock"
+  env -i HOME="$demo" PATH=/usr/bin:/bin "$core" serve >"$demo/service.log" 2>&1 &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+  for i in {1..100}; do [[ -S "$socket" ]] && break; sleep 0.05; done
+  [[ -S "$socket" ]] || { echo "Check $demo/service.log"; exit 1; }
+  env -i HOME="$demo" PATH=/usr/bin:/bin "$reader" "$socket" "$demo/.mcbtodo/vault"
+  film why "$screening"
+)
+```
+
+Expect `2 visible items at sequence 2` and `全片试放  [blocked]` with the
+subtitle check's ID. The new Rust program also prints `1 ready`. The portable
+example prints just the count and sequence. Its `preview ITEM_ID`,
+`complete ITEM_ID` and `receipt REQUEST_ID` modes follow the two path arguments.
+`complete` shows a fresh preview and asks for its exact request ID. Press
+Enter to cancel. Keep the service running for those commands as described
+in the [SDK walkthrough](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/client-sdk.md#运行独立示例).
+
+A connection failure calls for checking the service log, paths and contract.
+`Credentials::from_env()` reads `MCB_SESSION` if set, otherwise it tries the
+local owner cookie. An invalid ticket fails closed. For a named session,
+pass `Credentials::from_file(ticket)?`. For a
+[Linux TLS ticket](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/scope-authorization.md#同机跨账号与跨设备),
+use `Endpoint::remote()` with that ticket. Its address and trust anchor
+stay together. A remote failure never redirects a write to a local workspace.
+
+## Create and edit without a workbench
+
+Use `DailyAction::Add { title }` for the current scope. The title must be
+nonempty, free of NUL and at most 4096 UTF-8 bytes. Prepare from the displayed
+board and request a preview before showing an approval control.
+
+```no_run
+use mcbtodo_client::{BoardSnapshot, ClientError, DailyAction, DailyReview, Session};
+
+fn preview_add(session: &Session, board: &BoardSnapshot, title: String)
+    -> Result<DailyReview, ClientError>
+{
+    let request = session.prepare_daily(
+        board.cursor(), board.timezone(), [DailyAction::Add { title }],
+    )?;
+    session.preview(&request)
+}
+```
+
+Show `changes()` and `conflicts()`. If preview fails, stop. Get the new ID
+from `Receipt::created()` after confirmation. Refresh before preparing
+`Rename`, `Inbox` or `Require`. Use `Item::segments()` for all appointments
+and `Session::week` for one entry per visible work ID in the selected scope.
+
+## Submit one intention
+
+Replace the add action with `DailyAction::Complete(item)` for the subtitle
+check. Retain the same review while the person decides. Save its marker
+privately before sending. In this example the callback must durably save
+the marker or return an error.
+
+```no_run
+use mcbtodo_client::{DailyReview, Session, SubmitOutcome};
+
+fn decide(
+    session: &Session,
+    review: &DailyReview,
+    approved: bool,
+    save: impl FnOnce(&str) -> std::io::Result<()>,
+) -> std::io::Result<Option<SubmitOutcome>> {
+    if !approved {
+        return Ok(None);
+    }
+    save(&review.pending().to_string())?;
+    Ok(Some(session.confirm(review)))
+}
+```
+
+| `SubmitOutcome` | Next step |
+|---|---|
+| `Acknowledged(receipt)` | Record the decision. `commit() == None` means no net change. Refresh separately, even if the first refresh fails. |
+| `Review(review)` | Show this review and get a fresh decision. |
+| `NotSent(reason)` | This attempt never reached the service. Correct the local problem. |
+| `Rejected(reason)` | The service refused this attempt. Recheck access and refresh a stale board before a new decision. |
+| `OutcomeUnknown { pending, .. }` | Retain the marker and look up the original request. Never retry the write automatically. |
+
+## Dispatch and recovery
+
+After a restart reconnect to the original workspace, generation, user,
+session and scope. The marker can identify a request but cannot replay it.
+
+```no_run
+use mcbtodo_client::{ClientError, Pending, Receipt, Session};
+
+fn recover(session: &Session, saved: &str) -> Result<Receipt, ClientError> {
+    let pending: Pending = saved.parse()?;
+    session.reconcile(&pending)
+}
+```
+
+A missing or inaccessible receipt leaves the outcome unresolved. If all
+you have is the request ID, use `Session::receipt` in the same context.
+A receipt tells you what happened then. Read the current board to see
+whether a later commit undid the completion. Clear protected views on loss
+of access. Never log tickets or private markers.
+
+With `interactive`, inspect `workspace::WorkspaceError` using `phase`,
+`cause.as_str()`, `reason` and `recovery()`. A plan or grant has its own
+outcome. Reopen the plan or check access and audit records after uncertainty.
+`Desk::pending_write()` tracks a daily lookup. A cleanup warning or
+`SavedAwaitingRefresh` leaves the saved decision intact.
+
+## Reviewing scope material
+
+With `interactive`, `Workspace::notes()` binds subsequent drafts in the
+session to the latest successful read. Show the ordered material and
+revisions from `PlanReview::basis()` and report any omissions. When the
+material changes, read it again and draft anew. `issues()` lists blockers,
+including unknown reasons. `conflicts()` lists advisory overlaps. Respect
+redactions. Publish matches from `Desk::scan_materials` only after its
+final authorization check succeeds. Use the original `expected_revision`
+when editing a document.
+
+## A local project chosen by the user
+
+On Linux, a local desktop owner can use `host,native-agent` with
+`Desk::calendar`. Check `can_select_project_agent()`, then use
+`review_agent_project("codex", path)` or the `"opencode"` variant.
+Show `program()` and `path()` before calling `select_project_agent`.
+Selection sends nothing. Bind reviewed input to `agent_project().cloned()`.
+Even selecting the same directory again creates a new destination.
+
+Only send locally initiated, reviewed input through `ask_checked`. The SDK
+starts `codex app-server` or `opencode acp` with the original settings and
+approvals. It removes `MCB_SESSION` from the child environment. The project
+is a starting directory. The program can use the OS account’s files, tools
+and logins.
+Show each `agent_approval()` and call `answer_agent(id, allow)` once.
+`cancel_agent()` cannot undo earlier effects. Inspect `question_progress()`
+and `question_reply()` for this attempt. Never automatically relay inbox
+content or replay an uncertain question. For a one-shot resource question,
+explicitly choose a restricted connection instead.
 
 ## A delegated member run
 
-With `interactive`, a trusted host can use `workspace::ToolSession` for the
-[one-work MCP channel](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/docs/mcp-daily.md#allow-run).
-Pin the named member, explicit scope and assigned work. Keep the underlying
-read/write ticket at the host. Expose only the tool stream to the delegate.
-This boundary does not isolate processes running under the same account.
-
-Read `run_status(item)` on the bound workspace. For one allowed transition,
-save the original workspace, epoch, scope, session, work, run, operation and
-request ID before `submit_run`. Use the exact observed base. A successful
-finish awaits human review. After an unknown result, query
-`run_receipt(item, request_id, run, operation)` with the same session.
-An unavailable or mismatched receipt leaves the attempt unresolved. Never
-infer its outcome from the latest run status or repeat the write.
-
-For a local Codex project, select the work’s home scope in the owner
-window. Configure only a trusted, single-work stream in that project and
-keep individual native approvals enabled. In the same turn, read
-`run_status` immediately before each `run_start`, `run_finish` or
-`run_stop`. Present the complete approval to the user. The SDK checks
-the live assignment, version and exact arguments, binds the decision to
-one pending tool, and never requests a persistent approval. Stop on
-ambiguous calls or unexpected forms. Disconnect and revoke the member’s
-dedicated access when finished.
+A trusted host can expose a [single assigned work item](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/mcp-daily.md#allow-run)
+via `workspace::ToolSession`. Keep the read/write ticket at the host and
+share only the tool stream. This does not isolate processes under the
+same OS account. Before each `submit_run`, read `run_status(item)` and
+verify the member, scope, work, run and exact base. In Codex, keep
+per-call approval enabled and show the complete request. After a lost
+reply use `run_receipt(item, request_id, run, operation)` in the original
+session. A successful finish awaits human review. Revoke dedicated access
+after use.
 
 ## Optional features
 
-* `host` provides device discovery and read-only manifest checks.
-  `host::connect` connects to a running service without a local executable.
-  For local operations, `host::installed()` checks `mcbtodo --build-info` for program
-  identity and the current workspace contract. It returns an `InstalledCore` whose
-  `path()` identifies the selected program. An absolute `MCB_RUNTIME_DIR`
-  overrides the application directory. On Windows place `mcbtodo.exe` next
-  to the desktop executable. On macOS place `mcbtodo` next to the `.app`.
-  Discovery never searches PATH.
-* `interactive` includes the workbench, rich terminal and tool operations
-  and device preferences. Use `Desk::execute` for a typed control,
-  `Desk::execute_recorded` for an archived turn, and the text entry points for
-  actual user input. Use `session.workspace()` for full query results.
-  MCP uses `workspace::ToolSession` and cannot
-  fall back to local execution. The service projects sessions into public
-  `SessionInfo` records before returning snapshots or change pages. Neither
-  response contains a `verifier` field.
-* `interactive` also exposes `vault::Vault` for operation discovery on a
-  bound `Session`. On Linux, `msgvault` adds loopback email access with a
-  delegated token. `vault-service` enables TLS resource connections using
-  resource protocol v1. Either feature enables `interactive` independently.
-* `native-agent` enables optional Linux model adapters. Other systems retain
-  local conversations and reject native program dispatch. On Linux a
-  configured ACP program can resume a conversation when the provider
-  supports it. A resource question starts a separate, disposable session.
-  The standalone terminal launched by `/agent-tui` receives no question.
-  Inspect `Desk::question_progress` after a chat failure. An `Unknown` result
-  means that prompt bytes were sent and automatic replay is unsafe.
-* `markdown` adds the Linux Markdown service client, workflow runtime and calendar
-  formatting. Create asynchronous calendar requests with `view_request` and
-  use `fetch_view_update` or its cancellable variant. Use typed operations and the workflow
-  runtime. The SDK accepts only the current IPC version.
-* `terminal` adds the CLI host callback in `workspace::terminal`. Only the
-  first probe of an owner connection may select an exclusive local executor.
-  Offline Markdown, proposals and saved views live in the core project.
-  No SDK feature links the application, Vault or workspace storage.
-
-With `markdown`, import `daily`, `DailyQuery`, `DailyResult` and `WorkspacePaths`
-from `mcbtodo_client::daemon_client::markdown`. No domain crate is needed.
-
-For interactive writes, check `desk.write_status()` after each action.
-`SavedAwaitingRefresh` needs a read only. `Pending` holds the original lookup
-marker. Poll with `Desk::poll_snapshot` on a shared snapshot or
-`desk.poll_workspace()` on a mutable workbench. `desk.write_notice()` is
-display text. Always use the typed outcome for control flow. Use
-`desk.edit_resource(cursor, edit)` for document and scope operations.
-
-With `interactive` and `host`, inspect a workspace using
-`desk::workspace::Target::discover`. For a current workspace or an empty directory
-approved by the owner, call `target.connect(&paths, timezone, date, initial_name)`.
-Keep the returned target so a failed connection can be retried after creation.
-
-On Linux, macOS and Windows, use `desk::workspace::Migration::plan` for an older
-SQLite workspace or a backup. Stop all writers. Show the owner the source,
-`plan.destination()` and any unencrypted cold copy at `plan.backup()`. The plan
-chooses unused names, including when the selected root is already named
-`upgraded-workspace`. Windows requires local NTFS. After approval call
-`plan.prepare(&paths, manager)` to run the matching local core. If a name becomes
-occupied, show a new plan and ask again. The old selection stays in effect.
-
-Present `Prepared::review` and obtain a second confirmation before calling
-`Prepared::connect`. Retain the prepared copy for a connection retry. On macOS
-and Windows the workbench opens the reviewed root through the private attached
-owner before saving the selection. Keep the original workspace offline.
-Ordinary grants and sessions need to be issued again. Use `Desk::edit_team_at`
-to apply a roster change against the reviewed access snapshot. Refresh and review
-again on conflict. A team change never transfers current assignments.
+| Need | Enable |
+|---|---|
+| Discover an installed core and inspect manifests | `host`. `host::installed()` verifies build info. Use an absolute `MCB_RUNTIME_DIR` to override the application directory. Discovery does not search PATH. |
+| Open a workbench | `host,interactive`. On macOS and Windows `Desk::calendar` or `Target::connect` can launch a matching local core over private pipes. On Android the app host first opens its in-process workspace. |
+| Use typed controls, plans, access snapshots or Vault operations | `interactive`. Inspect `Desk::write_status()` after a write. A lost plan reply requires a new read and review. |
+| Use Linux model adapters | `native-agent`. Other systems reject native program dispatch. |
+| Read external resources on Linux | `msgvault` for delegated loopback email or `vault-service` for ticketed TLS resources. Each enables `interactive`. |
+| Connect to a Linux Markdown service | `markdown`. Import `daily` and `WorkspacePaths` from `daemon_client::markdown`. |
+| Provide the core CLI's local executor callback | `terminal`. Ordinary SDK consumers only need the running service. |
 
 ## Selecting a resource from a Vault
 
-Call `source.operations()` on a `&dyn vault::Vault` for the current grant.
-Catalog, text, daily edits and reconciliation have independent availability.
-`Denied` means the caller lacks a grant. `Unsupported` means the provider
-has no such operation. Propagate discovery failures and discard previously
-visible content on access loss. Operations always check access again.
+Use `Vault::operations()` to distinguish denied access from an unsupported
+operation. Clear old data if access is lost. Check the original source,
+session and revision again before sharing. The loopback email adapter
+supports browsing and text retrieval without persistent citation identity.
+For a TLS resource, check the root and epoch before resolving a citation.
+Reading a citation grants no access to the referenced material.
 
-For native edits use an explicitly selected `workspace_cursor` as the initial
-base. Keep the prepared request through preview, confirmation and recovery.
-Daily publication can be unavailable while receipt lookup remains possible.
-Catalog pages carry a workspace position or a live observation. Check
-`omitted` and `next` and keep the selected resource with its original source.
-
-On Linux use `vault::msgvault::MsgVault::connect` with a loopback socket address,
-a delegated token from a trusted caller, and the source type and identifier.
-The caller must trust the local listener. Never pass an owner key. The adapter
-only issues GET requests, disables proxies and redirects, and limits each
-response to 8 MiB and each request to ten seconds. Each mount selects one source.
-Browsing email uses `search.read` and opening text requires `message.read`.
-A row with no source message identifier cannot be reopened safely. There is
-no common snapshot across HTTP requests. Discard live selections when switching
-sources or reconnecting. Avoid saving provider-local keys as lasting links.
-
-The HTTP adapter has no persistent Vault identity. `identity` and `resolve`
-return `ClientError::Incompatible` and selections cannot be pinned.
-
-On Linux use `vault::Service::connect` with an absolute private ticket path
-or select a source using `Desk::sources` and `Source::open`. The current
-session is the first entry. All configured sources use the same TLS protocol.
-Match `Vault::identity` to the saved root and epoch before resolving a citation.
-The credential and resource permissions are checked again on each operation.
-When selecting a resource via `Source::open`, keep the original workspace,
-generation, user, session and scope for Agent review. Changing any of them
-requires selecting the resource again.
-Use `resource.pinned(reviewed_text)` for a reviewed representation and
-`Desk::review_for_agent` for a separate, explicit one-shot dispatch.
-Authority to read a citation never grants access to its target.
-See the [lifecycle and fixtures](../../docs/vault-sources.md).
-
-With `native-agent`, present the actual text and destination from
-`desk.review_for_agent(&resource)` before seeking approval. Drop the review
-to cancel. Only an explicit `ask` sends the text. The response is transient
-and the provider may retain input. Native documents must match the current
-session, cursor and home scope. The workbench does not enable tools, attach
-the focused task, or publish a plan for this operation. The encoded question
-and material together must fit within 64 KiB.
+Show the actual text and destination returned by `Desk::review_for_agent`.
+Dropping the review cancels the operation. An explicit `ask` sends a single
+question without tools or chat history. Encoded material and question together
+must fit within 64 KiB. The model provider may retain input. See the
+[resource lifecycle and fixtures](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/vault-sources.md).
 
 ## Development
 
-Use the latest stable Rust channel and the repository's Cargo workspace.
-Run `cargo test --locked -p mcbtodo-client --all-features` from the repository
-root. On Linux, `cargo xtask smoke sdk` runs the standalone
-`examples/sdk-daily` consumer against an isolated service with only the default
-SDK features, including a deliberately lost write reply.
+From a source checkout with stable Rust, run
+`cargo test --locked -p mcbtodo-client --doc`. On Linux,
+`cargo xtask smoke sdk` exercises two windows, a lost write reply, plan
+review and revoked grants against a temporary service. Include both
+versions and a minimal synthetic example when reporting a bug. For
+vulnerabilities, follow the security policy and keep details private.
 
-With `MCB_RUNTIME_DIR` pointing to the matching local core, run
-`cargo test --locked -p mcbtodo-client --features host,interactive --test desktop_host -- --ignored --test-threads=1`
-to exercise owner windows, backup, reviewed restore and reopening on the native
-desktop platform. Use a test environment without an existing managed service.
+[Contributing](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/CONTRIBUTING.md) ·
+[Report a problem](https://github.com/MCB-SMART-BOY/mcbtodo/issues) ·
+[Security](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/SECURITY.md) ·
+[Apache-2.0](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/LICENSE)
