@@ -1,16 +1,18 @@
 # mcbtodo 使用与开发手册
 
-[0.11.0 版本配对与旧库转换](release-0.11.md) · [资料来源、长期引用和恢复验收](vault-sources.md)
+先选一件要做的事。日常工作、计划、执行和复核都在同一个 SQLite 工作区。已有 Markdown 库的用户请看[独立入口](#markdown-路径的日常操作)。
 
-[0.10.1 团队交接与桌面升级](release-0.10.1.md) · [0.10.0 Scope 授权、TLS 与 IPC 9](release-0.10.md) · [0.9.1 传输、依赖与建库修复](release-0.9.1.md) · [0.9.0 并行执行与 IPC 5](release-0.9.0.md) · [0.8.0 核心独立升级与 IPC 4](release-0.8.0.md) · [0.7.5 跨平台桌面与版本配对](release-0.7.5.md) · [0.7.4 核心与 SDK 配对](release-0.7.4.md) · [0.7.3 投影重建与升级](release-0.7.3.md) · [0.7.2 依赖与回滚](release-0.7.2.md) · [0.7.1 依赖查询和投影](release-0.7.1.md) · [0.7.0 组合安装与旧版本切换](release-0.7.md)
+| 现在要做什么 | 第一步 | 接下来 |
+| --- | --- | --- |
+| 开始使用或更新旧程序 | [版本与升级](release-0.12.md) | [电脑安装](../distro/README.md) · [Android](release-0.12.md#android) · [检查 Linux 服务](../deploy/systemd/README.md) |
+| 把任务交出去，保留决定权 | [亲自演练委派和复核](human-led-work.md) | [指派和执行记录](workspace-root.md#指派与实际执行) · [单项 MCP](mcp-daily.md#allow-run) |
+| 决定下一步，整理日历 | [终端](tui-daily.md) · [桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md) | [跨客户端排期](workspace-desk.md) · [命令行](workspace-resident.md) |
+| 在本机项目里请 AI 协助 | [选项目和接收方](agent-programs.md) | [材料和范围](scope-shell.md) · [核实引用](vault-sources.md) |
+| 和另一账号或设备协作 | [最小授权与 TLS](scope-authorization.md) | [签发、撤权和交接](scope-testing.md) |
+| 命令断开或结果不确定 | [按请求编号查回执](workspace-root.md#批量完成模拟丢失应答) | [错误与处理](error-contract.md) · [备份、迁移与恢复](migration.md) |
+| 开发客户端或修改核心 | [SDK 入门](client-sdk.md) · [各端差异](sdk-consumers.md) | [架构](architecture.md) · [工程验收](engineering.md) · [贡献指南](../CONTRIBUTING.md) |
 
-[安装程序](../distro/README.md) → [桌面首次使用](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查 Linux 服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.11.md)和[升级与恢复](migration.md)。
-
-桌面在 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发和发行，通过 `mcbtodo-client` 连接本仓库提供的工作区服务。开发版按[同级源码布局](../CONTRIBUTING.md#在本地运行)取得 SDK。参见 [SDK 手册](client-sdk.md) 和[各端操作对照表](sdk-consumers.md)。
-
-Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows 也使用同一套 SQLite 工作台，同一桌面进程内的窗口通过私有管道共享核心。请按[平台选择安装包](../distro/README.md#按平台安装)。退出客户端并停写后，再按 [0.11.0 升级指南](release-0.11.md#升级和回退)转换或恢复旧库。各平台支持范围见[平台矩阵](architecture.md#平台验证范围)。
-
-**从[统一产品蓝图](blueprint-review.md)看全貌。** 这里按用户场景选择手册。专注计时、自定义提醒、工作流与原日历视图在独立的 Markdown 入口。单根的业务和恢复请优先使用下一节。
+Linux 常驻服务供多个已授权进程访问。macOS 和 Windows 的桌面窗口在同一个进程内共享私有连接。支持范围见[平台矩阵](architecture.md#平台验证范围)。[统一产品蓝图](blueprint-review.md)另列长期方向。
 
 ## 运行单根工作区
 
@@ -84,3 +86,9 @@ Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows
 同一条命令的完整示例放在对应操作指南。架构页负责解释实现，验收记录保留输入、环境与局限。新增指南时在这里按用户要做的事登记，并在对应版本实跑。
 
 [返回项目首页](../README.md)
+
+## 历史发行说明
+
+[0.11.0 版本配对与旧库转换](release-0.11.md)
+
+[0.10.1 团队交接与桌面升级](release-0.10.1.md) · [0.10.0 Scope 授权、TLS 与 IPC 9](release-0.10.md) · [0.9.1 传输、依赖与建库修复](release-0.9.1.md) · [0.9.0 并行执行与 IPC 5](release-0.9.0.md) · [0.8.0 核心独立升级与 IPC 4](release-0.8.0.md) · [0.7.5 跨平台桌面与版本配对](release-0.7.5.md) · [0.7.4 核心与 SDK 配对](release-0.7.4.md) · [0.7.3 投影重建与升级](release-0.7.3.md) · [0.7.2 依赖与回滚](release-0.7.2.md) · [0.7.1 依赖查询和投影](release-0.7.1.md) · [0.7.0 组合安装与旧版本切换](release-0.7.md)

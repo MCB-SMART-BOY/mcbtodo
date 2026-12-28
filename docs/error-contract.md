@@ -1,6 +1,6 @@
 # 核对提交结果与计划变更
 
-开发版核心 0.12.0、SDK 和 Desktop 0.13.0 使用 IPC 13。两端的 `workspace_contract` 必须是 `segments-v2.plan-set-v2.vault-v1.errors-v1`。旧版协议和旧计划凭据不能混用。构建方式见[开发指南](../CONTRIBUTING.md)。测试用新建的临时工作区，保留现有工作区及配套程序。
+核心 0.12.0、SDK 和 Desktop 0.13.0 使用 IPC 13。两端的 `workspace_contract` 必须是 `segments-v2.plan-set-v2.vault-v1.errors-v1`。旧版协议和旧计划凭据不能混用。构建方式见[开发指南](../CONTRIBUTING.md)。测试用新建的临时工作区，保留现有工作区及配套程序。
 
 ## 写入之后该做什么
 

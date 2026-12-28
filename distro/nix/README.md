@@ -1,6 +1,6 @@
 # 使用 Nix 构建 mcbtodo 核心发行包
 
-**当前开发分支需要并排检出 `mcbtodo`、`meros` 和 `libmeros`。** 按[开发指南](../../CONTRIBUTING.md#在本地运行)执行 `cargo xtask ci`。Nix 发行配方只收录 mcbtodo 源码，旁边的检出不会进入派生。NUR、nixpkgs 两个入口和发行工作流都会先检查[注册表依赖](registry.nix)，当前开发状态应在构建前被拒绝。
+核心可直接从单仓源码构建。按[开发指南](../../CONTRIBUTING.md#在本地运行)运行 `cargo xtask ci`。NUR、nixpkgs 两个入口和发行工作流都会先检查[注册表来源](registry.nix)。路径依赖或锁文件不完整时，请重新核对发行源码。
 
 [共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本和 Cargo 锁文件。nixpkgs 提供构建环境、pkg-config 与 SQLite。[rust-overlay](https://github.com/oxalica/rust-overlay) 的固定快照从官方发行清单选择 `rust-bin.stable.latest.minimal`，将同一版 rustc、Cargo 和标准库交给 `makeRustPlatform`。首次求值需要取回带摘要的快照。构建日志会打印并核对编译器和 Cargo 版本。
 
@@ -8,7 +8,7 @@
 
 ## 从已准备好的发行源码构建
 
-先按依赖顺序发布配套的 libmeros、meros-dag 与 Meros。发行源码的根 Cargo.toml 必须把两个直接依赖从同级路径切到匹配的 crates.io 版本，并重新生成 Cargo.lock。三个上游包都需要唯一的注册表锁记录和校验和。只发布上游或只修改锁都不够。在项目根目录运行以下命令。纯求值仅检查声明和锁，后续完整解析与构建仍须通过。构建完成后，核对核心版本和[工作区协议](../../docs/error-contract.md)。切换前保留原程序和原工作区。
+在项目根目录运行以下命令。纯求值只验证直接依赖声明与三个上游包的唯一注册表锁记录。再做完整依赖解析和原生构建，核对核心版本与[工作区协议](../../docs/error-contract.md)。切换前保留原程序和原工作区。
 
 ```sh
 nix-instantiate --eval --strict --expr 'import ./distro/nix/registry.nix ./.'

@@ -1,6 +1,6 @@
 # 按 Scope 授权
 
-本版使用工作区 [IPC 12](vault-sources.md)。客户端、SDK 和核心需要一起升级。客户端和服务端在读取业务请求及响应之前都校验协议和工作区能力标识。两端 `--build-info` 必须同时给出 `workspace_ipc` 为 12 且 `workspace_contract` 为 `segments-v2.plan-set-v1.vault-v1`，不支持回退到任一 IPC 11 预览或更早版本。Worker 协议保持原版本。Linux 单根 SQLite 服务默认只开放本机套接字。需要同机跨账号或跨设备访问时，显式启用 TLS。两种连接共用工作区命令、会话校验、授权图和写入回执。
+本版使用工作区 [IPC 13](release-0.12.md#先核对程序)。客户端、SDK 和核心需要一起升级。客户端和服务端在读取业务请求及响应之前都校验协议和工作区能力标识。两端 `--build-info` 必须同时给出 `workspace_ipc` 为 13 且 `workspace_contract` 为 `segments-v2.plan-set-v2.vault-v1.errors-v1`，不支持回退到IPC 12 或更早版本。Worker 协议保持原版本。Linux 单根 SQLite 服务默认只开放本机套接字。需要同机跨账号或跨设备访问时，显式启用 TLS。两种连接共用工作区命令、会话校验、授权图和写入回执。
 
 ## 例子：实验室轮值
 
@@ -60,13 +60,15 @@ mcbtodo --scope "$project" session open "$a" \
 
 ```sh
 chmod 600 "$HOME/student.session"
-MCB_SESSION="$HOME/student.session" mcbtodo whoami
-MCB_SESSION="$HOME/student.session" mcbtodo next --json
+MCB_SESSION="$HOME/student.session" mcbtodo --require-remote whoami
+MCB_SESSION="$HOME/student.session" mcbtodo --require-remote next --json
 ```
 
-在配套的桌面预览版中，接收者可以运行 `mcbtodo-desktop --remote "$HOME/student.session"`，也可以在首次启动页或工作台顶栏「…」选择「在新窗口连接远程工作区…」。直接设置 `MCB_SESSION` 时，桌面会按文件类型区分本机和远程会话。两种入口只能选一种。远程窗口不更改本机默认库。悬停在左上角「远程」核对成员、服务地址、工作区、世代和范围。连接中断或失去读权时内容隐藏，按 `F5` 只核对原连接。换票请另开新窗口。
+在配套的桌面版中，接收者可以运行 `mcbtodo-desktop --remote "$HOME/student.session"`，也可以在首次启动页或工作台顶栏「…」选择「在新窗口连接远程工作区…」。直接设置 `MCB_SESSION` 时，桌面会按文件类型区分本机和远程会话。两种入口只能选一种。远程窗口不更改本机默认库。悬停在左上角「远程」核对成员、服务地址、工作区、世代和范围。连接中断或失去读权时内容隐藏，按 `F5` 只核对原连接。换票请另开新窗口。
 
-远程票据包含目标 IP、端口和信任锚，不与显式 `--vault` 混用。地址不可达、证书校验失败、会话关闭或世代变化都会终止本次请求，不会改用本地工作区。写入后未收到确定答复时保留完整请求和原会话，按[回执与重试](workspace-root.md)核对。远端错误保留决定、请求号及错误码，不返回服务端内部诊断。
+在必须访问服务器的 CLI 和 MCP 命令上逐条使用 `--require-remote`，保持 `MCB_SESSION` 指向原远端会话。未带票据、本机票据或与 `--vault` 混用时会停止，避免误操作本机库。粘贴后续命令前也要核对账号、范围、根和世代。
+
+远程票据包含目标 IP、端口和信任锚，不与显式 `--vault` 混用。地址不可达、证书校验失败、会话关闭或世代变化都会终止本次请求，不会改用本地工作区。写入后未收到确定答复时保留完整请求和原会话，按[原回执](workspace-root.md)核对。远端错误保留决定、请求号及错误码，不返回服务端内部诊断。
 
 当前只开放工作区协议。程序不会代传票据、同步副本或提供系统账号的远程 Shell。客户端与服务端都需要正确的系统时间。详见[十机发布团队](scope-testing.md#十机发布团队)。
 
@@ -161,4 +163,4 @@ mcbtodo revoke "$initial"
 - 早期个人或团队版的初始管理者获得个人根授权。
 - 第二、三阶段的原管理组转换为根下的普通 Scope，名称为 `Imported managers`，保留团队 ID 和历史成员变更。该团队的根授权可以像其他授权一样撤销。旧票据选择只用于重放当时已发生的交接，当前的成员操作不接受票据参数。旧的 `transfer` 命令已移除，交接使用根授权的增撤或团队成员操作。
 
-用 `workspace show`、`user list`、`grants` 和 `session list` 核对绑定、权限和旧票据状态，同时检查任务、历史与附件。验证后再切换服务并签发新票据。失败时保留原目录和旧程序，避免两处同时写入。旧客户端需同步升级到 IPC 12 并核对契约。
+用 `workspace show`、`user list`、`grants` 和 `session list` 核对绑定、权限和旧票据状态，同时检查任务、历史与附件。验证后再切换服务并签发新票据。失败时保留原目录和旧程序，避免两处同时写入。旧客户端需同步升级到 IPC 13 并核对契约。

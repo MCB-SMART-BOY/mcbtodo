@@ -2,7 +2,7 @@
 
 [统一蓝图](blueprint-review.md)登记当前交付范围、仍在旧库的功能、原十二步场景和下一个用户目标。修改业务前先确定谁持有根、由谁裁决、哪些窗口需要刷新。完成一个前置时，用户要能核对完成事件、新解锁的工作和其他窗口看到的同一次决定。
 
-本文描述[开发版核心 0.12.0 与 SDK 0.13.0](error-contract.md)。[同一个模型](meros-integration.md)定义实时任务图和导出投影的对象与关系。Desktop 0.13.0 使用工作区 IPC 13。Desktop 0.10.1 使用工作区 IPC 5，配套的核心与 SDK 见[历史版本说明](release-0.9.1.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
+本文描述[核心 0.12.0 与 SDK 0.13.0](error-contract.md)。[同一个模型](meros-integration.md)定义实时任务图和导出投影的对象与关系。Desktop 0.13.0 使用工作区 IPC 13。Desktop 0.10.1 使用工作区 IPC 5，配套的核心与 SDK 见[历史版本说明](release-0.9.1.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
 
 ## 一个核心程序，多个进程
 
@@ -23,6 +23,10 @@ Linux 上，Markdown 工作流每次尝试都由服务重新执行自身，子�
 [根 Scope 与 Vault 格式](vault-standard.md)和[工程架构](vault-architecture.md)已批准。用 `mcbtodo workspace init NAME` 建库。Linux 上遇到单根标记时，Daemon 把独占工作区交给 Meros Runtime。CLI 的日常动作、工作区请求、日历和游标追赶进入同一个 [Resident](workspace-resident.md)。提交决定来自 SQLite。Runtime 负责串行执行和短期变化共享。标题、可执行顺序、日历各自追赶。
 
 [单根工作台](workspace-desk.md)由 [Resident](../crates/application/src/workspace.rs) 统一裁决工作变更和计划。CLI 与 MCP 共享结构化编辑输入。TUI 与 GUI 共享[会话状态和命令](../crates/client/src/desk.rs)，各自处理绘制、输入、焦点和后台请求。根范围与子范围使用同一协议。Scope 决定操作上下文，连接能力和操作者身份分开考虑。[会话凭据](../crates/protocol/src/workspace/access.rs)绑定根和世代。[权限检查](../crates/application/src/workspace/access.rs)由 Resident 在处理请求时执行，每次重新验证当前 User、会话、Scope 和授权路径。管理资格取决于根 Scope 上有效的个人或团队管理授权，使用管理权还需本机绑定或专用管理票据。SQLite 保存授权事实，设备保存凭据和输入程序配置。
+
+[单项执行通道](../crates/application/src/workspace/assigned.rs)用当前主体、工作归属和成员指派核对可执行状态。提交时重新校验版本、前置、当前运行和执行者。经确认的单项成员变更把工作、运行、操作与结果状态写入原回执。跨进程核对时同时检查当前授权、原会话、根和世代。MCP 只提供受限工具，原票据的普通读写能力保持不变。
+
+[本机项目](agent-programs.md)由 Desktop 本人选择。SDK 把程序、目录、身份和会话绑定在一起，显式提问前复核目标。程序沿用本机环境和自身审批。受限连接、独立终端及后台 Worker 各自维持原有执行方式。
 
 Linux 的单根 SQLite 服务默认只接受同一操作系统账号的本地套接字连接。显式启用 [TLS 监听](../apps/mcbtodo-daemon/src/workspace/tls.rs)后，同机其他账号可通过回环地址访问，跨设备成员可访问服务器的网络地址。客户端按票据中的 CA 校验服务器，服务端按票据识别会话。本地与 TLS 请求进入同一工作区队列，出队时按当前权限裁决。交接管理权不会改变进程所属的系统账号或数据库文件的属主。详见[按 Scope 授权](scope-authorization.md)。
 
@@ -71,7 +75,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## Cargo 工作区
 
-[根清单](../Cargo.toml)列出 19 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)在独立仓库维护 Cargo 清单、锁文件、测试及发行流水线。其唯一直接依赖的 mcbtodo 业务包是 [mcbtodo-client](../crates/client/src/lib.rs)，开发时从[同级核心检出](../CONTRIBUTING.md#在本地运行)解析。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
+[根清单](../Cargo.toml)列出 19 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)在独立仓库维护 Cargo 清单、锁文件、测试及发行流水线。其唯一直接依赖的 mcbtodo 业务包是 [mcbtodo-client](../crates/client/src/lib.rs)，正式版从 crates.io 精确锁定。联调未发布的 SDK 时，按[开发指南](../CONTRIBUTING.md#在本地运行)使用本仓库检出。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
 
 在[历史桌面版本 0.10.1](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/v0.10.1) 中，[桌面窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/v0.10.1/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/v0.10.1/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的协议与工作区校验。独立构建只需桌面仓库和注册表依赖。Linux 运行时先连接已有的 IPC 5 服务，需要启动或维护时才查找核心程序。macOS 和 Windows 首次打开工作区时需要满足该契约的本地核心。
 

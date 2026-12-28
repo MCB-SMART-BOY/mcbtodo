@@ -9,7 +9,7 @@
 | 位置 | 可以据此做的决定 |
 |---|---|
 | 历史版本 [0.3.1](release-0.3.md) 和 [0.4.1](release-0.4.md) | 复验旧版时使用原程序和原库副本。升级 0.3.1 的 SQLite 库需完整原库及配套 WAL。请按[升级说明](migration.md#升级旧-sqlite-工作区)转换到新目录 |
-| [0.11.0](release-0.11.md) 的单根 SQLite | 产品主线。从[首次启动](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)到项目日期、依赖图草稿、[分段排期](workspace-segments.md)、[跨库引用](vault-sources.md)、授权与查询、撤回和[离线换机](migration.md) |
+| [0.12.0](release-0.12.md) 的单根 SQLite | 产品主线。从[首次启动](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)到项目日期、依赖图草稿、[分段排期](workspace-segments.md)、[跨库引用](vault-sources.md)、授权与查询、撤回和[离线换机](migration.md) |
 | Markdown 库与事件库 | 计时、提醒、原有视图、工作流、报表和外部编辑的实现与对照样本。两套入口独立启动，不会共同提交。不能把两个库各跑通一半当成一次端到端成功 |
 
 核对入口为 [CLI 分流](../apps/mcbtodo/src/lib.rs)、[Daemon 分流](../apps/mcbtodo-daemon/src/lib.rs)和[单根请求](../crates/domain/src/workspace/service.rs)。每条验收都要标清根、主体、操作、可观察结果及失败后的状态。模拟器通过只证明模拟器覆盖的语义。

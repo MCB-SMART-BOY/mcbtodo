@@ -1,6 +1,6 @@
 # 资料来源与长期跨 Vault 关系
 
-工作区使用 [IPC 12](release-0.11.md)，资料来源独立使用资源协议 v1。请核对核心和客户端 `--build-info` 的 `workspace_ipc` 与 `workspace_contract`。在 Linux 上按下文配置本地来源。
+工作区使用 [IPC 13](release-0.12.md)，资料来源独立使用资源协议 v1。请核对核心和客户端 `--build-info` 的 `workspace_ipc` 与 `workspace_contract`。在 Linux 上按下文配置本地来源。
 
 ## 谁拥有哪条事实
 
@@ -59,7 +59,7 @@ mcbmail --dir "$trial/mail" serve
 
 ## 升级与复验
 
-IPC 12 与 IPC 9、10 和两种 IPC 11 预览均不互通。先停写并备份，再用[现有离线升级流程](migration.md)转换到新目录。原有私有引用契约可导入，不会向旧授权增加 citations。恢复或正式升级到新的工作区世代会关闭旧会话、撤销普通授权。旧边仍指向原世代，不按显示名重连。
+IPC 13 无法与 IPC 12 或更早的客户端混用。0.11.0 的正常 SQLite 工作区无需转换，更早格式请查[升级指南](release-0.12.md#升级和回退)。原有私有引用契约可导入，不会向旧授权增加 citations。恢复或正式升级到新的工作区世代会关闭旧会话、撤销普通授权。旧边仍指向原世代，不按显示名重连。
 
 ```bash
 cargo build --locked -p mcbtodo

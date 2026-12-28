@@ -1,12 +1,12 @@
 # 备份、迁移和恢复 Vault
 
-**先核对程序和工作区格式。** 下文使用 [mcbtodo 0.11.0](release-0.11.md)。从 0.10 系列、两种 IPC 11 预览或更早的 SQLite 工作区升级时，先离线转换到新目录。客户端和服务都须支持 IPC 12 及 `segments-v2.plan-set-v1.vault-v1`。旧客户端需保留配套旧核心和原库。下文的 Bash 演练以 Linux 为例。
+**先核对程序与工作区格式。** 下文使用 [mcbtodo 0.12.0](release-0.12.md)。核心 0.11.0 的正常 SQLite 工作区可以在停写备份后直接打开。更早格式先核对下表，仅对支持的旧库离线转换到新目录。客户端和服务统一使用 IPC 13，旧程序与旧库成套保留。Bash 演练以 Linux 为例。
 
 Linux、macOS、Windows 均支持通过桌面和配套核心离线升级、备份及恢复单根 SQLite 工作区。先关闭所有使用该根的窗口，等私有核心子进程退出。Linux 上另停常驻服务。Windows 仅支持本机 NTFS 卷，源根、备份和新根都要选用本地路径。Markdown 备份和私有提案限 Unix。
 
 | 目标 | 使用什么 | 能恢复什么 |
 | --- | --- | --- |
-| [升级旧 SQLite 工作区](#升级旧-sqlite-工作区) | `mcbtodo upgrade 源根 新根` | 一次性转换[支持的旧契约](release-0.11.md#可转换的-sqlite-工作区)，保留原库，在新目录接管 |
+| [升级旧 SQLite 工作区](#升级旧-sqlite-工作区) | `mcbtodo upgrade 源根 新根` | 一次性转换[支持的旧契约](release-0.12.md#可转换的-sqlite-工作区)，保留原库，在新目录接管 |
 | [单根 SQLite 换机或恢复](#单根-sqlite-换机演练) | 默认根或 `--vault 路径` 创建备份，恢复到**新根目录** | 当前业务状态、历史、回执、所有引用的资源修订及未接纳的普通文件 |
 | [Markdown 完成日志升级](exchange.md#离线升级-markdown-完成日志) | `mcbtodo --vault 目录 vault upgrade-completions` | 先在副本校验，再显式加 `--apply` 转换 v1、v2 和没有日志身份的早期 v3 |
 | [默认 Markdown 工作区换机](#默认-markdown-工作区) | 默认库创建备份，恢复到**新 HOME** | 默认 Vault、日计划与撤回依据、视图、偏好、历史和工作流。设备授权单独处理 |
@@ -15,7 +15,7 @@ Linux、macOS、Windows 均支持通过桌面和配套核心离线升级、备�
 
 ## 升级旧 SQLite 工作区
 
-先查[可转换的 SQLite 工作区](release-0.11.md#可转换的-sqlite-工作区)。程序依据清单、数据库的完整契约和持久历史判断。当前格式直接打开，未知格式停止处理。不要修改 `.mcb/manifest.toml` 来绕过检查。
+先查[可转换的 SQLite 工作区](release-0.12.md#可转换的-sqlite-工作区)。程序依据清单、数据库的完整契约和持久历史判断。当前格式直接打开，未知格式停止处理。不要修改 `.mcb/manifest.toml` 来绕过检查。
 
 `upgrade` 只接收工作区目录。持有 0.4.0 起受支持的单根 SQLite 备份时，可先用 `mcbtodo backup --verify 备份目录` 试恢复，再用 `mcbtodo restore 备份目录 新根` 在新目录转换和恢复。0.3.0、0.3.1 没有单根 SQLite 备份入口，需保留完整旧根和配套 WAL。Markdown 目录另按下方专节处理。
 

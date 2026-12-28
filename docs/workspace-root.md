@@ -1,10 +1,10 @@
-# 从空目录完成一批工作，再按原请求重试
+# 从空目录完成一批工作，再查原回执
 
 用 `mcbtodo workspace` 管理默认 SQLite 根，或加 `--vault 路径` 指定另一处。Linux 上的[日常命令和 Daemon](workspace-resident.md)使用相同请求、回执和游标。未运行服务时，持有本机管理绑定的账号可独占打开本地根。[具名会话](scope-shell.md)要求 Daemon 在线。工作区快照与日志属于管理数据，包含用户、授权及会话信息，请勿用作公开导出。除 `resource read` 输出原文外，`workspace` 的正常结果均为 JSON。
 
 **已有工作区先核对路径。** 显式指定 `--vault` 优先。省略时沿用已保存的本机选择，选中的目录缺失或根身份变化时请重新选择。尚无选择时先检查 `~/.mcbtodo/vault`。若该处没有单根工作区，还会查找原桌面入口建立的 `~/.mcbtodo/desktop-workspace`。用 `mcbtodo --vault 路径 workspace head` 核对目标根，用 `mcbtodo --vault 路径 workspace use` 保存选择。
 
-**从旧版升级。** [核心 0.11.0](release-0.11.md) 使用 IPC 12，不能直接打开旧契约的 SQLite 工作区。请同时升级到 Desktop 0.12.0 或保留配套旧程序和原库。切换前先停服，保留完整旧根、配套文件和旧程序。按[升级旧 SQLite 工作区](migration.md#升级旧-sqlite-工作区)核对来源，在新目录运行 `mcbtodo upgrade 源根 新根`。没有本机绑定且有多位管理者时，追加 `--manager USER_ID`。核对新根、回执及[管理授权](scope-authorization.md#旧工作区转换)后再选择新根。转换保留源目录，新根关闭旧会话并撤销普通授权。Markdown 库不会自动导入。
+**从旧版升级。** 核心 0.12.0 和 Desktop 0.13.0 使用 IPC 13。先停写并核验备份。0.11.0 的正常 SQLite 工作区可直接打开，待审计划要重新查看。更早的库按[升级指南](release-0.12.md#可转换的-sqlite-工作区)决定是否离线转换。
 
 **从空目录试用。** 以下演练隔离 HOME 和配置，保留原库。建库前停用同一 HOME 下的 Daemon。TUI 和 MCP 共用[范围会话和计划](workspace-desk.md)。现已支持[离线备份与换机恢复](migration.md#单根-sqlite-换机演练)。跨设备成员可通过 [TLS 会话](scope-authorization.md#同机跨账号与跨设备)直接访问共享 Scope。工作区仍由服务端独占，客户端不复制数据库。
 
@@ -24,7 +24,7 @@ mcb_workspace init 研发
 mcb_workspace head
 ```
 
-`init` 接受新路径或空目录。工作区本身就是根 Scope。初始游标的 `root` 是它的 UUID，`epoch` 标识世代，`seq` 从 0 开始。重试时请保留含 `digest` 的完整游标。`.mcb/` 下的声明、数据库、`confirmed` 确认记录和资源库都由程序管理。正常关闭后 `-wal` 与 `-shm` 可能消失。请勿自行修改或单独复制控制文件。
+`init` 接受新路径或空目录。工作区本身就是根 Scope。初始游标的 `root` 是它的 UUID，`epoch` 标识世代，`seq` 从 0 开始。准备请求时请保留含 `digest` 的完整游标。`.mcb/` 下的声明、数据库、`confirmed` 确认记录和资源库都由程序管理。正常关闭后 `-wal` 与 `-shm` 可能消失。请勿自行修改或单独复制控制文件。
 
 ## 按日期找项目
 
@@ -65,7 +65,7 @@ mcb_workspace remove "$review" "$write"
 
 ## 指派与实际执行
 
-工作在 Scope 中的归属和收录不决定谁来执行。运行 `mcbtodo show 工作UUID --json`，查看 `rows[].item.execution` 的当前指派和历次运行。未指派、未运行的旧记录省略该字段。工作被其他范围收录后，仍在归属范围 `home` 指派、开始、结束和复核。角色不会授予权限。Agent 会话附带的工作、沙箱内的查询和 MCP 工具均不提供这些执行记录。
+工作在 Scope 中的归属和收录不决定谁来执行。运行 `mcbtodo show 工作UUID --json`，查看 `rows[].item.execution` 的当前指派和历次运行。未指派、未运行的旧记录省略该字段。工作被其他范围收录后，仍在归属范围 `home` 指派、开始、结束和复核。角色不会授予权限。普通 MCP、受限程序查询和工作附件不返回执行历史。[单项通道](mcp-daily.md#allow-run)只提供本人受派工作的最小执行状态和原请求回执。它要求独立的具名非管理会话和固定范围，不能改派、复核或完成工作。
 
 - **成员**使用 `{"member":"用户UUID"}`。执行者、复核人必须有归属范围当前有效的 `write`，旁观者需要 `read`。只有对应账号可以开始、提交自己的执行结果或进行指定的复核。每次写入重新核对身份与授权链。共享计划的 `decide` 权限不能替代工作写入权限。
 
@@ -73,6 +73,18 @@ mcb_workspace remove "$review" "$write"
 - **改派**由仍有写入权限的原指派人或管理者操作。运行只能由启动账号结束。若启动者已失去全部有效写入权限，管理者可以记录失败或停止并填写原因，不能代交成功。撤权不改写历史，恢复授权后原账号可继续参与。关闭一张票据与撤销成员权限是两项独立操作。
 
 运行中或待复核的工作不可移回收件箱。运行中保留原归属，待复核时移入其他范围要求复核账号在目的范围有写入权。可以继续调整计划和收录，也可以移出收录。旧库中已经在收件箱的未结工作可先移出收件箱，再核对执行记录。
+
+**先预览，再由当前操作者决定是否提交。** 下面的命令都加前缀 `mcbtodo --scope 范围UUID --prepare`。远端另带 `--require-remote`。用 `whoami` 和 `show 工作UUID --json` 核对登录用户与工作归属。将输出保存在私有文件，检查 `request_id`、`base` 的根、世代、序号和摘要，以及 `actions` 中的角色、工作与运行编号。该文件不携带操作者凭据或负责选择的 Scope。预览不写入，也不会锁定当前授权。
+
+| 操作 | 命令余下部分 | 标准输入 |
+| --- | --- | --- |
+| 指派人替换全部角色 | `workspace assign 工作UUID 成员UUID [--reviewer 复核人UUID] [--observer 旁观者UUID]` | 无。多个旁观者重复传参 |
+| 受派成员开始一轮 | `workspace run start 工作UUID 新运行UUID` | 无。此命令记录开始，不启动外部程序 |
+| 本人交回结果 | `workspace run finish 工作UUID 运行UUID success` 或末尾用 `failure` | 非空结果，最多 8192 字节 |
+| 中止 | `workspace run stop 工作UUID 运行UUID` | 非空原因，最多 8192 字节 |
+| 复核人批准或退回 | `workspace run review 工作UUID 运行UUID approve` 或末尾用 `return` | 反馈最多 4096 字节，退回必填，批准无意见时从 `/dev/null` 读取 |
+
+标准输入为 UTF-8，换行计入上限。超长、含 NUL 或必填项全是空白时拒绝。核对无误后，同一操作者沿用原连接与范围执行 `mcbtodo --scope 范围UUID workspace apply < 请求文件`。远端继续指定 `--require-remote`。提交时服务再次核对当前用户、角色、权限、版本和运行状态。若回复中断，请只查询原 `workspace receipt 请求UUID`。完整示例见[委派与核对](human-led-work.md)。
 
 原生 `workspace apply` 接受以下动作。每次用[完整请求](#怎样组装或重试请求)提交，只组合指派和运行动作，每批最多 24 项，每项工作至多一次。以下示意一项指派。
 
@@ -117,25 +129,25 @@ request=$(jq -er '.request_id' "$demo/request.json")
 mcb_workspace apply < "$demo/request.json" > /dev/null
 mcb_workspace receipt "$request" > "$demo/receipt.json"
 jq '{commit, cursor, completed, unlocked, events}' "$demo/receipt.json"
-mcb_workspace apply < "$demo/request.json" > "$demo/retry.json"
+mcb_workspace receipt "$request" > "$demo/retry.json"
 cmp "$demo/receipt.json" "$demo/retry.json"
 ```
 
-`--prepare` 生成待提交请求，业务校验在 `apply` 时完成。这里故意丢弃第一次应答。下一进程按 `request_id` 查回结果，再用原请求重试。`cmp` 成功时没有输出。应看到 `completed` 依次列出写稿和审阅，`events` 中两条事件共用一次提交序号，`unlocked` 只列发布。
+`--prepare` 生成待提交请求，业务校验在 `apply` 时完成。这里故意丢弃唯一一次写入的应答。两个新进程分别按 `request_id` 查询回执，`cmp` 成功时没有输出。应看到 `completed` 依次列出写稿和审阅，`events` 中两条事件共用一次提交序号，`unlocked` 只列发布。
 
 ## 撤回和核对历史
 
 ```bash
 commit=$(jq -er '.commit' "$demo/receipt.json")
 mcb_workspace undo "$commit"
-mcb_workspace apply < "$demo/request.json" > "$demo/after-undo.json"
+mcb_workspace receipt "$request" > "$demo/after-undo.json"
 cmp "$demo/receipt.json" "$demo/after-undo.json"
 mcb_workspace show | jq '{cursor, items, events}'
 ```
 
 `undo` 接受完成批次的 **提交 ID**。它会追加一次提交和两条重新打开的事件，保留之前的完成事件。若目标工作已有影响撤回的后续修订，或还有已完成的后继依赖它，撤回会失败。当前只支持整批撤回完成操作。
 
-撤回后再次提交原请求仍会得到当初的成功回执，工作保持待办。用 `head` 或 `show` 看现在的状态。若确实要再次完成，重新生成请求。
+撤回后查询原请求仍会得到当初的成功回执，工作保持待办。用 `head` 或 `show` 看现在的状态。若确实要再次完成，重新生成请求。
 
 ## 怎样组装或重试请求
 
@@ -165,4 +177,4 @@ mcb_workspace apply < "$demo/setup.json"
 | 同一请求 ID 的内容不同 | 找回原请求核对。修改业务意图后生成新请求 |
 | 尚未提交的请求基于旧游标 | 用 `show` 检查变化并重新准备，避免直接替换旧请求的 `base` |
 
-演示请求可能包含完整正文。实际使用时将待重试请求保存在自己能控制的位置，并保留到结果核对完成。完整格式和长期目标见 [Vault 标准](vault-standard.md)。
+演示请求可能包含完整正文。实际使用时将完整请求保存在自己能控制的位置，并保留到结果核对完成。完整格式和长期目标见 [Vault 标准](vault-standard.md)。

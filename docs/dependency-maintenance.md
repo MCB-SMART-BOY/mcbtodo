@@ -2,7 +2,7 @@
 
 <a name="dependency-maintenance"></a>
 
-开发与 CI 跟随 Rust stable。按[开发指南](../CONTRIBUTING.md#在本地运行)并排检出源码。根 [Cargo.toml](../Cargo.toml) 同时声明外部路径和版本。路径包在 [Cargo.lock](../Cargo.lock) 中没有注册表来源或校验和，锁文件也不记录相邻仓库的提交。使用 `cargo metadata --locked --all-features --format-version 1` 核对实际来源，记录每个检出的提交和工作树状态。CI 配对提交见[检出步骤](../.github/actions/checkout-meros/action.yml)。
+开发与 CI 使用最新 stable Rust。从[本仓库](../CONTRIBUTING.md#在本地运行)的 [Cargo.toml](../Cargo.toml) 和 [Cargo.lock](../Cargo.lock) 解析公开依赖。当前锁定 `meros 0.5.0`、`meros-dag 0.2.0` 和 `libmeros 0.2.0`。使用 `cargo metadata --locked --all-features --format-version 1` 核对完整图与 `source`。相邻仓库的修改不会进入这份构建。
 
 普通 Linux [CI](../.github/workflows/ci.yml)运行 `cargo xtask ci` 和 `cargo xtask check-clients`。手动或版本标签触发的 Linux CI 另做打包与发行检查。[发布准备](../.github/workflows/release-preparation.yml)保留解包编译、独立 Nix 发行输入检查和发布预演。
 
@@ -10,7 +10,7 @@
 
 ## 准备发行
 
-按依赖顺序核实 libmeros、meros-dag 和 Meros 已发布。发行检出须将跨仓依赖改为对应的 crates.io 版本，重新解析各份锁，核对来源、唯一版本和校验和，并将开发期检查同级路径的边界测试同步切换为验证注册表来源。先用完整的 `--locked` 解析验证，再按[发布检查](../.agents/workflows/release.md)复查许可、通知、解包和发布顺序。单独源码包和 [Nix](../distro/nix/README.md) 收不到相邻仓的源码。反复运行 `cargo xtask crate-check` 时使用新的 `CARGO_TARGET_DIR`，避免复用同名同版本旧包。
+用干净检出对照公开的 .crate 文件、锁文件中的 crates.io 来源和 SHA-256。根工作区、`apps/android/native`、`apps/android-owner`、`examples/sdk-daily` 与 `xtask/src/android_device/ime-fixture` 各有锁文件，在各项目运行完整的 `cargo metadata --locked --all-features --format-version 1`。每份图只检查实际用到的包，缺失、重复或混合来源时先核实清单和锁。按[发布检查](../.agents/workflows/release.md)验证通知、解包和发布顺序。[Nix 配方](../distro/nix/README.md)也只接收单仓发行源码。重复验证同名同版本候选时给 `cargo xtask crate-check` 新的 `CARGO_TARGET_DIR`。
 
 ## 修改根依赖
 
@@ -30,7 +30,7 @@ cargo run --locked --bin mcbtodo -- --vault tests/fixtures/vault --timezone Asia
 
 ## 桌面 GUI 依赖
 
-[mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 的开发清单使用同级核心中的 SDK，保留独立锁文件。先在核心仓库运行 `cargo build --locked -p mcbtodo`。以下命令在桌面根目录运行，假设两仓都使用默认 target 路径。正式发行前把 SDK 依赖切换到已发布的精确版本，更新锁并执行 `cargo xtask check-sdk`。该检查应拒绝开发路径。
+[mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 的正式清单锁定已发布的 SDK，使用独立锁文件并执行 `cargo xtask check-sdk`。联调本地 SDK 时可用路径依赖和 `check-pair` 核验配套。下方示例将两个检出放在同一父目录，先在核心仓库运行 `cargo build --locked -p mcbtodo`，再到桌面根目录执行。
 
 ```sh
 cargo build --locked

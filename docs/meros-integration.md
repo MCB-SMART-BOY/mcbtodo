@@ -56,7 +56,7 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 
 ## Meros 0.5.0 的模型与业务身份
 
-[适配器](../crates/meros-adapter/Cargo.toml)使用[同级源码](../CONTRIBUTING.md#在本地运行)中的 `meros 0.5.0`，启用 `runtime`，Store 和编号来自同一份 `libmeros 0.2.0`。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.2.0`，关闭 `meros-graph` 后仍能独立校验 DAG。无需安装额外服务、转换 Markdown 或重写投影文件。
+[适配器](../crates/meros-adapter/Cargo.toml)使用[锁文件](../Cargo.lock)指定的 `meros 0.5.0`，启用 `runtime`，Store 和编号来自同一份 `libmeros 0.2.0`。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.2.0`，关闭 `meros-graph` 后仍能独立校验 DAG。无需安装额外服务、转换 Markdown 或重写投影文件。
 
 [适配器模型](../crates/meros-adapter/src/model.rs)把六类对象和五种引用声明在同一个 `adapter_model()` 中。实时图、单次快照和候选检查用 `.store()?` 创建普通 Store。投影消费者用 `.bound(store_id)?` 创建带代次标识的 Store。已有调用方仍可通过 `register_adapter` 向自己的 Store 注册同一组声明。
 
@@ -104,7 +104,7 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 
 ## 如何验证
 
-先用[依赖边界测试](../xtask/tests/dependency_boundary.rs)核对[同级源码来源](dependency-maintenance.md)和工作区依赖，再验证实时图、投影和回退。应用层测试明确检查查询实际选用了 Meros 路径。
+先用[依赖边界测试](../xtask/tests/dependency_boundary.rs)核对[注册表来源](dependency-maintenance.md)和工作区依赖，再验证实时图、投影和回退。应用层测试明确检查查询实际选用了 Meros 路径。
 
 ```sh
 cargo test --locked -p mcbtodo-xtask --test dependency_boundary
