@@ -1013,18 +1013,27 @@ fn deadline_proposals_are_idempotent_revision_checked_and_leave_vault_unchanged(
 
 #[cfg(not(unix))]
 #[test]
-fn unsupported_proposal_tool_reports_the_capability_error_without_creating_state() {
+fn unsupported_proposal_tool_is_hidden_and_rejected_without_creating_state() {
     let home = tempfile::tempdir().unwrap();
     let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let name = "propose_capture_task";
+    let title = "Review the next change";
     let responses = exchange_in(
         fixture(),
         &paths,
-        &[call(1, "propose_capture_task", json!({}))],
+        &[
+            modern(json!(1), "tools/list", json!({})),
+            call(2, name, json!({"project_id": PROJECT, "title": title})),
+        ],
     );
-    assert_eq!(responses[0]["result"]["isError"], true);
-    assert_eq!(
-        responses[0]["result"]["content"][0]["text"],
-        "The private proposal queue is unavailable on this platform."
-    );
+    assert_eq!(responses.len(), 2);
+    let tools = responses[0]["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().all(|tool| tool["name"] != name));
+    let denied = &responses[1];
+    assert_eq!(denied["id"], 2);
+    assert_eq!(denied["error"]["code"], -32602);
+    assert!(denied.get("result").is_none());
     assert!(!paths.data_dir().exists());
+    let vault = Vault::load(fixture(), chrono_tz::Asia::Shanghai).unwrap();
+    assert!(!vault.outline().iter().any(|row| row.title == title));
 }
