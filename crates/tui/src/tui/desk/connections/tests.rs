@@ -266,6 +266,7 @@ fn isolated_services_round_trip_cross_window_and_terminal_review() -> Result<()>
     const ISOLATED: &str = "MCBTODO_TEST_CONNECTIONS_HOME";
     if std::env::var_os(ISOLATED).is_none() {
         let temp = tempfile::tempdir()?;
+        std::os::unix::fs::symlink("/usr/bin/true", temp.path().join("codex"))?;
         let module = module_path!().split_once("::").unwrap().1;
         let name =
             format!("{module}::isolated_services_round_trip_cross_window_and_terminal_review");
@@ -274,6 +275,7 @@ fn isolated_services_round_trip_cross_window_and_terminal_review() -> Result<()>
             .stdin(std::process::Stdio::null())
             .env_clear()
             .env("HOME", temp.path())
+            .env("PATH", temp.path())
             .env(ISOLATED, temp.path())
             .status()?;
         ensure!(result.success(), "connection child failed");
@@ -333,6 +335,27 @@ fn isolated_services_round_trip_cross_window_and_terminal_review() -> Result<()>
         )
     };
     let mut ui = Ui::new(open_fixture()?);
+    // The same local owner can review a native project on Desktop. Neither
+    // a valid executable nor the reviewed Desktop choice grants it to a TUI.
+    let desktop = Desk::calendar(
+        &paths,
+        paths.vault_root(),
+        chrono_tz::UTC,
+        Some("2026-12-19".parse()?),
+        None,
+    )?;
+    let project = tempfile::tempdir()?;
+    let reviewed = desktop.review_agent_project("codex", project.path())?;
+    assert_eq!(ui.desk.user_id(), desktop.user_id());
+    assert!(ui.desk.is_owner() && ui.desk.session_id().is_none());
+    assert!(!ui.desk.can_select_project_agent());
+    assert!(
+        ui.desk
+            .review_agent_project("codex", project.path())
+            .is_err()
+    );
+    assert!(ui.desk.select_project_agent(reviewed).is_err());
+    assert!(ui.desk.agent_project().is_none());
     let dispatch = |ui: &mut Ui, mut op: Request| -> Result<()> {
         op.run(&mut ui.desk)?;
         receive(ui, op);

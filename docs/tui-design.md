@@ -548,6 +548,11 @@ a user's data.
   It checks preflight cancellation, changed revisions, missing replies
   and recall followed by a recipient switch. [The execution test](../crates/tui/src/tui/desk/items/tasks/tests.rs)
   also reads the running timer after a rejected draft or a disconnect.
+- [The connection test](../crates/tui/src/tui/desk/connections/tests.rs)
+  opens Desktop and terminal sessions as the same local owner. Desktop
+  can review a project. The terminal must reject both a fresh review
+  and the choice passed from Desktop. The separate interactive terminal
+  still requires the owner's confirmation.
 - [The terminal journeys](../xtask/src/journeys/tui.rs) run an account
   with read and draft rights. A reply containing `/done` stays text,
   a proposal remains a draft and the owner checks the acting identity.
