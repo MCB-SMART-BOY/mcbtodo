@@ -11,17 +11,20 @@ notes_home=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
 printf '文件库练习目录 %s\n' "$notes_home"
 ```
 
-定义一个只在练习目录中执行命令的函数。
+记下打印的绝对路径。创建失败就停下。把这两个函数一起复制到当前窗口。它们只在子进程里切换 HOME，保留图形会话的 `DISPLAY` 和 `XDG_RUNTIME_DIR`。
 
 ```bash
-notes_cli() (
+notes_env() (
   set -eu
-  cd "${notes_home:?请先建临时目录}"
+  : "${notes_home:?请先指定刚才打印的练习目录}"
+  [[ $notes_home =~ ^/tmp/tmp[.][[:alnum:]]+$ && -d $notes_home && -O $notes_home && ! -L $notes_home ]] || return 1
+  cd "$notes_home" || return 1
   export HOME="$notes_home"
-  unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR
+  unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
   unset MCB_SESSION MCB_RUNTIME_DIR MCB_VAULT
-  exec mcbtodo "$@"
+  exec "$@"
 )
+notes_cli() { notes_env mcbtodo "$@"; }
 ```
 
 ```bash
@@ -34,7 +37,11 @@ notes_cli init
 notes_cli serve
 ```
 
-保持服务前台运行。**第二个 Bash 窗口**也要能在 PATH 里找到同一程序。执行 `read -r notes_home`，输入刚才打印的目录路径。只复制上面的 `notes_cli` 函数定义，跳过创建目录和初始化。执行 `notes_cli next`。空库没有输出也算成功。若报连接失败，先看上面同一窗口的服务输出，核对工作目录和程序版本。若服务已退出，查明原因后再启动，别另开第二个写入进程。
+让服务在第一个窗口保持运行。**每开一个新 Bash 窗口**，先确认 PATH 能找到同一个核心程序。执行 `read -r notes_home`，粘贴刚才打印的绝对路径并回车。重新复制上面的 `notes_env` 和 `notes_cli` 两个函数，跳过建目录和初始化。若记不清路径、目录已丢失或不属于你，先停下。
+
+执行 `notes_cli next`，空库会提示 `No work is ready`。若报连接失败，先核对第一个窗口的服务输出、目录和程序版本。若服务已退出，查明原因后再启动，别另开第二个写入进程。
+
+**从桌面接续练习**时，在已核对的第二个窗口运行 `notes_env mcbtodo-desktop --markdown`。不要在普通终端直接运行 `mcbtodo-desktop --markdown`，它会沿用原来的 HOME，可能打开日常库。「Markdown 独立模式」只表示打开了文件库，两个库的窗口标题可以完全相同。先和 `notes_cli next` 核对工作。若桌面要求初始化或显示其他工作，请退出并检查练习目录。
 
 ## 先走一遍
 
@@ -108,7 +115,7 @@ notes_cli inbox --ids
 | 转入收件箱笔记时中断 | 先查来源与目标。工作和来源链接分两步发布。仅当内容仍匹配时，用来源 UUID 重试转入以补齐关联。有分歧时保留两边原文 |
 | 没有收到提交结果 | 先用 `show`、`inbox` 或 `plan show` 核实。详见[错误码与恢复](recovery-daily.md) |
 
-接下来可以[处理昨天留下的工作](resume.md)、[和 Agent 一起排期](day-plans.md)，或在[终端](tui-daily.md#markdown-工作区)打开文件库。图形工作台使用独立的 SQLite 根。
+接下来可以[处理昨天留下的工作](resume.md)、[和 Agent 一起排期](day-plans.md)，或在[终端](tui-daily.md#markdown-工作区)打开文件库。桌面默认入口使用单独的 SQLite 工作区。Linux 上显式加 `--markdown` 才会打开本页的文件库，接续练习时请用[同一目录和启动函数](#准备默认工作区)。
 
 ## 验收记录
 
