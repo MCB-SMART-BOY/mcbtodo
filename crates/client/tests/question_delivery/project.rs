@@ -104,6 +104,11 @@ set -eu
 [[ -z ${MSGVAULT_SECRET+x} && -z ${OPENCODE_SERVER_PASSWORD+x} ]]
 [[ $# == 1 && ($1 == app-server || $1 == acp) ]]
 printf '%s\n' "$1" >> "$HOME/launches"
+if [[ -f "$HOME/early" ]]; then
+  read -r init
+  printf '%s\n' 'private-diagnostic' >&2
+  exit 1
+fi
 exec "/usr/bin/${0##*/}" "$@"
 "#,
     )?;
@@ -214,6 +219,13 @@ fn desktop_project_env() -> Result<()> {
         desk.question_reply().unwrap().text,
         format!("{name} · {ANSWER}")
     );
+    fs::write(home.join("early"), "")?;
+    let error = desk.ask_checked(question(), &[], |_| Ok(())).unwrap_err();
+    assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
+    let diagnostic = format!("{error:#}");
+    assert!(!diagnostic.contains("private-diagnostic"));
+    assert!(!diagnostic.contains("bubblewrap"), "{diagnostic}");
+    assert!(diagnostic.contains("本机"), "{diagnostic}");
     let first = desk.conversation_id();
     desk.execute(DeskAction::NewChat("other".into()))?;
     assert!(desk.agent_project().is_none());
@@ -230,7 +242,7 @@ fn desktop_project_env() -> Result<()> {
     assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
     assert_eq!(
         fs::read_to_string(home.join("launches"))?.lines().count(),
-        1
+        2
     );
     Ok(())
 }
