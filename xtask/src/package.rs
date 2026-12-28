@@ -398,35 +398,93 @@ pub(crate) fn exercise(root: &Path, bin: &Path, out: &Path, sandbox: bool) -> Re
 }
 
 #[cfg(target_os = "linux")]
+const SOURCE_GUIDE: &[&str] = &[
+    "README.md",
+    "assets/brand/logo-light.svg",
+    "assets/brand/logo-dark.svg",
+    "docs/README.md",
+    "docs/first-project.md",
+    "docs/images/film-before.png",
+    "docs/images/film-done.png",
+    "docs/compatibility.md",
+    "docs/migration.md",
+    "docs/workspace-segments.md",
+    "docs/tui-daily.md",
+    "docs/mcp-first-run.md",
+    "docs/client-sdk.md",
+    "docs/human-led-work.md",
+    "docs/release-0.12.md",
+    "docs/error-contract.md",
+    "docs/third-party-notices.md",
+    "deploy/systemd/README.md",
+    "distro/README.md",
+    "examples/README.md",
+    "examples/sdk-daily/README.md",
+];
+
+#[cfg(target_os = "linux")]
 fn source_tar(root: &Path, commit: &str, out: &Path) -> Result<()> {
     let version = env!("CARGO_PKG_VERSION");
-    crate::engineering::run(
-        Command::new("git")
-            .current_dir(root)
-            .arg("archive")
-            .arg(format!("--prefix=mcbtodo-{version}/"))
-            .args([
-                "--format=tar",
-                commit,
-                "Cargo.toml",
-                "Cargo.lock",
-                "rust-toolchain.toml",
-                "LICENSE",
-                "README.md",
-                "CONTRIBUTING.md",
-                "docs/human-led-work.md",
-                "docs/release-0.12.md",
-                "docs/error-contract.md",
-                "docs/third-party-notices.md",
-                ".cargo",
-                "apps",
-                "crates",
-                "xtask",
-                "examples/sdk-daily",
-                "distro/nix",
-            ])
-            .stdout(std::process::Stdio::from(fs::File::create(out)?)),
-    )
+    // AUR verifies the exact bytes of an older release from its Git tree.
+    // Never select that release's files using the working copy's guide.
+    let guide = Command::new("git")
+        .current_dir(root)
+        .args([
+            "ls-tree",
+            "--name-only",
+            commit,
+            "--",
+            "docs/first-project.md",
+        ])
+        .output()?;
+    ensure!(guide.status.success(), "cannot inspect source tree");
+    let mut git = Command::new("git");
+    git.current_dir(root)
+        .arg("archive")
+        .arg(format!("--prefix=mcbtodo-{version}/"))
+        .args([
+            "--format=tar",
+            commit,
+            "--",
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "LICENSE",
+            "README.md",
+            "CONTRIBUTING.md",
+            ".cargo",
+            "apps",
+            "crates",
+            "xtask",
+            "examples/sdk-daily",
+            "distro/nix",
+        ]);
+    if guide.stdout.is_empty() {
+        git.args([
+            "docs/human-led-work.md",
+            "docs/release-0.12.md",
+            "docs/error-contract.md",
+            "docs/third-party-notices.md",
+        ]);
+    } else {
+        git.args([
+            "SECURITY.md",
+            ":(glob)docs/**/*.md",
+            "docs/contracts/schema",
+            "docs/contracts/vectors",
+            "docs/images/sqlite-approval.png",
+            "docs/images/film-before.png",
+            "docs/images/film-done.png",
+            "assets/brand/logo-light.svg",
+            "assets/brand/logo-dark.svg",
+            "deploy/systemd/README.md",
+            "distro/README.md",
+            "distro/aur/README.md",
+            "examples/README.md",
+            "examples/workflow",
+        ]);
+    }
+    crate::engineering::run(git.stdout(std::process::Stdio::from(fs::File::create(out)?)))
 }
 
 #[cfg(target_os = "linux")]
@@ -459,16 +517,16 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
         "Cargo.lock",
         "rust-toolchain.toml",
         "CONTRIBUTING.md",
-        "docs/human-led-work.md",
-        "docs/release-0.12.md",
-        "docs/error-contract.md",
         "apps/mcbtodo/src/main.rs",
         "crates/client/src/lib.rs",
         "crates/platform/assets/mcbtodo-daemon.service",
         "examples/sdk-daily/Cargo.toml",
         "examples/sdk-daily/Cargo.lock",
         "examples/sdk-daily/tests/roundtrip.rs",
-    ] {
+    ]
+    .into_iter()
+    .chain(SOURCE_GUIDE.iter().copied())
+    {
         let expected = format!("mcbtodo-{version}/{path}");
         ensure!(
             entries.lines().any(|entry| entry == expected),
@@ -529,6 +587,39 @@ pub(crate) fn check_elf(path: &Path, arch: &str) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn source_includes_the_offline_guide() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        if !root.join(".git").exists() {
+            for path in SOURCE_GUIDE {
+                ensure!(root.join(path).is_file(), "missing unpacked guide: {path}");
+            }
+            return Ok(());
+        }
+        let tar = tempfile::NamedTempFile::new()?;
+        source_tar(root, "HEAD", tar.path())?;
+        let output = Command::new("tar").arg("-tf").arg(tar.path()).output()?;
+        ensure!(output.status.success(), "cannot list source tar");
+        let entries = String::from_utf8(output.stdout)?;
+        let prefix = format!("mcbtodo-{}/", env!("CARGO_PKG_VERSION"));
+        for path in SOURCE_GUIDE {
+            let expected = format!("{prefix}{path}");
+            ensure!(
+                entries.lines().any(|entry| entry == expected),
+                "missing guide: {path}"
+            );
+        }
+        for path in ["tests/", "benchmarks/", "evidence/", ".agents/", ".github/"] {
+            let omitted = format!("{prefix}{path}");
+            ensure!(
+                !entries.lines().any(|entry| entry.starts_with(&omitted)),
+                "unexpected source input: {path}"
+            );
+        }
+        Ok(())
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
