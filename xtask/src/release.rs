@@ -2,7 +2,7 @@
 //! Rehearsals exercise the same pipeline, then discard the staging directory.
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+#[cfg(any(target_os = "linux", windows, test))]
 use serde_json::json;
 use std::{path::Path, process::Command};
 
@@ -10,7 +10,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Provenance identifies the exact executable. Its package version is not an
 // input to Desktop's runtime requirements.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn check_core_contract(exe: &Path, version: &str) -> Result<()> {
     let home = tempfile::tempdir()?;
     let output = Command::new(exe.canonicalize()?)
@@ -30,7 +30,7 @@ pub(crate) fn check_core_contract(exe: &Path, version: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+#[cfg(any(target_os = "linux", windows, test))]
 fn validate_contract(info: &Value, version: &str) -> Result<()> {
     ensure!(
         *info
@@ -74,7 +74,7 @@ pub(crate) fn check_vcs(bytes: &[u8], head: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", windows))]
 mod native {
     use super::*;
     use crate::engineering::{artifacts, cargo, digest};
@@ -151,8 +151,6 @@ mod native {
 
     fn compile(source: &Path, target: &Path) -> Result<PathBuf> {
         let mut cmd = cargo(source);
-        #[cfg(target_os = "macos")]
-        crate::macos::configure(&mut cmd)?;
         cmd.args(["build", "--release", "-p", "mcbtodo", "--target-dir"])
             .arg(target);
         for (key, _) in env::vars_os() {
@@ -190,6 +188,7 @@ mod native {
     }
 
     pub(crate) fn distribute(root: &Path, destination: Option<&Path>) -> Result<()> {
+        crate::targets::require_host()?;
         let head = checkout(root, destination.is_some())?;
         let out = destination.map(|dir| root.join(dir));
         let stage = if let Some(dir) = &out {
@@ -216,7 +215,7 @@ mod native {
             crate::package::exercise(root, &bin, &output, true)?;
             crate::client_dist::build(root, &bin, &output, &head)?;
         }
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(windows)]
         crate::portable_dist::build(root, &bin, &output)?;
         ensure!(
             digest(&bin.join(&core))? == core_hash,
@@ -311,7 +310,7 @@ mod native {
         assert!(validate(&dependency).is_err());
     }
 }
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) use native::distribute;
 
 #[test]

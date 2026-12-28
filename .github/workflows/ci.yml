@@ -83,8 +83,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: xcode-27
-            target: aarch64-apple-darwin
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
           - runner: windows-11-arm

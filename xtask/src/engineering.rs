@@ -454,9 +454,6 @@ fn exact_sdk_test(test: &mut Command, name: &str) -> Result<()> {
 
 #[cfg(any(windows, target_os = "macos"))]
 fn portable_clients(root: &Path) -> Result<()> {
-    let mut build = cargo(root);
-    #[cfg(target_os = "macos")]
-    crate::macos::configure(&mut build)?;
     run(cargo(root).args([
         "check",
         "--locked",
@@ -489,10 +486,9 @@ fn portable_clients(root: &Path) -> Result<()> {
             "--exact",
         ],
     )?;
+    let mut build = cargo(root);
     build.args(["build", "-p", "mcbtodo"]);
     let bin = artifacts(build, &["mcbtodo"], |_| Ok(()))?;
-    #[cfg(target_os = "macos")]
-    crate::macos::check_machine(&bin.join("mcbtodo"))?;
     paired_core(root, &bin)?;
     test(
         "mcbtodo-tui",

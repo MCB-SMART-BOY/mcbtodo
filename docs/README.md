@@ -20,7 +20,7 @@
 | 当前任务 | 操作指南 |
 | --- | --- |
 | 每天从哪里开始 | [常驻服务和命令表](workspace-resident.md) · [CLI 排期与撤回](cli-review.md#在-sqlite-工作区安排一天) · [终端键位](tui-daily.md) · [设置](settings.md#单根工作区与桌面设置) |
-| 选择服务和连接方式 | Linux 多进程用[用户服务](../deploy/systemd/README.md)。跨账号或跨设备按[会话和 TLS](scope-authorization.md#同机跨账号与跨设备)连接。macOS 和 Windows 见[平台范围](architecture.md#平台验证范围) |
+| 选择服务和连接方式 | Linux 多进程用[用户服务](../deploy/systemd/README.md)。跨账号或跨设备按[会话和 TLS](scope-authorization.md#同机跨账号与跨设备)连接。Windows 和社区构建见[平台范围](architecture.md#平台验证范围) |
 | 一起排期、比较草稿 | [工作台与日计划](workspace-desk.md) · [创建依赖图草稿](workspace-desk.md#从一份草稿创建依赖图) · [项目活动期](workspace-root.md#按日期找项目) · [范围目录与集合](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作环境和集合) |
 | 让 AI 帮忙，控制本次交给它的内容 | [本机项目和受限连接](agent-programs.md) · [会话](scope-shell.md#本机对话和流式回复) · [资料页 Q 和来源授权](vault-sources.md) |
 | 授权、派工和审核 | [账号与会话](scope-shell.md) · [成员授权](scope-shell.md#在桌面核对成员授权) · [指派和执行记录](workspace-root.md#指派与实际执行) · [MCP 单项工具](mcp-daily.md#allow-run) |

@@ -36,7 +36,7 @@ Linux 上可在仓库根目录运行 `cargo build --locked --release -p mcbtodo 
 
 ### 按平台安装
 
-下表使用核心 0.12.0 的文件名。macOS 和 Windows 核心提供离线终端和 SQLite 子进程，都支持[离线升级、备份和恢复单根 SQLite 工作区](../docs/migration.md)。Windows 仅支持本机 NTFS 卷。
+官方桌面版覆盖 Linux 和 Windows，各有 x86_64 与 aarch64 两种架构。下表使用核心 0.12.0 的文件名。Windows 核心提供离线终端和 SQLite 子进程，支持[离线升级、备份和恢复单根 SQLite 工作区](../docs/migration.md)。Windows 仅支持本机 NTFS 卷。
 
 | 平台 | 下载或安装 |
 | --- | --- |
@@ -45,11 +45,10 @@ Linux 上可在仓库根目录运行 `cargo build --locked --release -p mcbtodo 
 | RPM 发行版 | `sudo dnf install ./mcbtodo-0.12.0-1.x86_64.rpm`。ARM64 使用 `aarch64` |
 | 多用户 Nix | 用 [Nix 配方](nix/README.md)从本次发行源码构建核心 |
 | 其他 Linux | 按 `uname -m` 选择 `x86_64` 或 `aarch64`，可在独立目录试用 |
-| macOS，Apple Silicon | `mcbtodo-cli-macos-aarch64.tar.gz`，将解压出的 `mcbtodo` 放在同架构的 `.app` 旁边 |
 | Windows | `mcbtodo-cli-windows-<架构>.zip` |
 | Android | 正式工作台自带本地核心。请按[应用 ID 选择迁移方式](../apps/android/README.md)，公开旧版可同签名覆盖安装，`.preview` 和 Desktop Lab 各自迁出。请勿先卸载或清除数据 |
 
-**下一版 Mac 只支持 Apple Silicon，最低系统为 macOS 27.0。** 在“关于本机”中核对芯片和系统版本。从主分支[自行编译或安装](../docs/engineering.md#在-mac-上编译核心)时，只给对应的 Cargo 命令设置 `MACOSX_DEPLOYMENT_TARGET=27.0`。Intel Mac 请保留原有配套程序。已发布的核心 0.12.0 和 Desktop 0.13.0 仍可按各自标签查找原包和校验文件。
+**已有 Mac 安装请保留配套程序。** 新版不再发布 macOS 包。历史版本的下载与校验文件仍在[核心 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) 和 [Desktop 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0)。Apple Silicon 用户可参考[社区源码构建](../docs/engineering.md#在-mac-上编译核心)。
 
 从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)下载匹配 `uname -m` 的 Linux 包和同名 `.sha256` 文件。在只放这次下载文件的目录打开 Bash。下面的函数先核对本次文件名和摘要，解压到新的私有目录，确认版本与帮助页可读，最后才改变当前终端的 PATH。它不会安装系统服务。
 
@@ -99,7 +98,7 @@ cargo xtask linux-dist --out-dir target/dist
 - `source-archive` 从核心标签提交导出核心、SDK 示例、构建输入、锁文件、服务单元、许可与第三方声明。GitHub 自动生成的源码包还包含回归输入等材料，二者的校验值不能混用。
 - `linux-dist` 从源码构建核心，验证沙箱和解包后的 SDK 消费程序，生成核心归档、SDK 归档、来源清单与校验文件。安装依赖见[发行工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/release-preparation.yml)。标签创建前可用 `cargo xtask linux-dist --check` 在干净提交上完成同样的演练，结束时丢弃临时包。开发中可运行 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 单独复测核心。用 `cargo xtask smoke --bin-dir DIR` 可以演练已有程序。核心正式打包不接收外部程序目录。
 - [Nix 检查](nix/README.md)单独验证两种 Linux 架构的核心与隔离工作流。
-- 在 macOS 27 的 Apple Silicon 主机和 Windows 的两种架构上分别用 `cargo xtask portable-dist --out-dir target/dist` 构建并验证配套核心。另在原生环境运行[SDK 工作区测试](../docs/client-sdk.md#验证与切换)。标签创建前可用 `cargo xtask portable-dist --check` 演练。Mac 解包验收检查实际 Mach-O 的架构、最低系统和 SDK。正式发布时将 `provenance-macos-aarch64.json` 与核心归档及两份同名 `.sha256` 一起核对。
+- 在 Windows 的两种架构上分别用 `cargo xtask portable-dist --out-dir target/dist` 构建并验证配套核心。另在原生环境运行[SDK 工作区测试](../docs/client-sdk.md#验证与切换)。标签创建前可用 `cargo xtask portable-dist --check` 演练。正式发布时按架构核对 ZIP、`provenance-windows-<架构>.json` 和各自的 `.sha256`。
 
 ### Linux 组合包
 

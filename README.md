@@ -27,7 +27,7 @@
 
 首次试用准备一个核心程序就够了。Linux 用户可从 [0.12.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) 下载预编译包，按[下载与校验](distro/README.md#按平台安装)核对摘要并把解压出的 `usr/bin` 绝对路径放到当前终端 `PATH` 开头。已有 Rust stable 的用户也可运行 `cargo install --locked --version '=0.12.0' mcbtodo`。
 
-**已有数据请先看[配对和备份](docs/compatibility.md)。** 正在运行的服务、桌面和脚本都要考虑。Linux、macOS、Windows 和 Android 的安装方式见[平台表](distro/README.md#按平台安装)。
+**已有数据请先看[配对和备份](docs/compatibility.md)。** 正在运行的服务、桌面和脚本都要考虑。Linux、Windows 和 Android 的安装方式见[平台表](distro/README.md#按平台安装)。
 
 <a id="试用单根工作区"></a>
 

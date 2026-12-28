@@ -238,10 +238,7 @@ pub(crate) fn check_version(path: &Path, name: &str, version: &str) -> Result<()
 
 #[cfg(target_os = "linux")]
 pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
-    ensure!(
-        matches!(ARCH, "aarch64" | "x86_64"),
-        "packaging requires a native Linux aarch64 or x86_64 build"
-    );
+    crate::targets::require_host()?;
     let staging = tempfile::tempdir().context("creating package staging directory")?;
     stage_native(root, bin_dir, staging.path())?;
     fs::create_dir_all(out_dir).with_context(|| format!("creating {}", out_dir.display()))?;

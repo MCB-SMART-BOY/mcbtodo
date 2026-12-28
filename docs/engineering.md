@@ -33,7 +33,7 @@ cargo xtask bench --list
 | 生成 Linux 组合归档 | [双标签命令](../distro/README.md#linux-组合包) | 核对标签提交、架构、SDK、IPC、程序摘要与文件归属 |
 | 准备 Cargo 包 | `cargo xtask crate-check` | 按[发行依赖要求](dependency-maintenance.md)准备干净检出，打包、解包编译并检查来源、元数据与许可。[发布工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/release-preparation.yml)加 `--publish-dry-run` 预演，不会上传。单独复查已有归档用 `cargo xtask verify-crate-packages` |
 
-macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设置、离线读取与能力诊断检查，Linux 专属验收另行执行。
+Windows 和 Mac 社区构建中的 `verify` 与 `ci` 运行各自支持的客户端、设置、离线读取与能力诊断检查，Linux 专属验收另行执行。
 
 在 Linux 上，`cargo xtask ci` 的 `question_delivery` 用临时项目和合成进程核对发送、审批边界及恢复，不要求安装模型客户端。另一个目标 `installed_project` 分别检查 `/usr/bin/codex` 和 `/usr/bin/opencode`。找到哪一个就用该程序、临时主目录和本地回环应答实跑对应测试。缺失项逐个列出。已安装的程序启动失败或实际执行数不为一都会使检查失败。回环应答只验证本机集成，无法证明真实账号或在线服务可用。
 
@@ -41,7 +41,7 @@ macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设�
 
 ### 在 Mac 上编译核心
 
-请使用 Apple Silicon、macOS 27、Xcode 27 和 macOS 27 SDK。工作流使用 GitHub 的 `xcode-27` 原生运行器与 Rust stable。核对日志中的 `uname -m`、`sw_vers`、Xcode 和 SDK 版本，以及 Rust 主机 `aarch64-apple-darwin`。验收与打包都为核心程序设置 `MACOSX_DEPLOYMENT_TARGET=27.0`，并检查实际 Mach-O 的最低系统和 SDK。独立使用 Rust 客户端库时仍由调用项目选择部署目标。
+官方工作流只为 Linux 和 Windows 构建、验证和分发桌面程序。Mac 上可以自行编译并运行本地检查。下面以 Apple Silicon、macOS 27 和 Xcode 27 为例，Rust 主机应为 `aarch64-apple-darwin`。独立使用 Rust 客户端库时由调用项目选择部署目标。
 
 在 Apple Silicon 上从仓库自行构建时，请仅为这条命令指定最低系统。以下两种方式任选其一。第一条在 Cargo 构建目录生成程序，第二条将程序装入临时目录，方便单独试用。两者都不生成正式发行包。
 

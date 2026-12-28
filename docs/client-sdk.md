@@ -127,7 +127,7 @@ SDK 0.13.0、Desktop 0.13.0 配套核心 0.12.0。先比对 `mcbtodo --build-inf
 
 Linux 上，`host::connect` 连接正在运行的服务，不要求本机另有核心程序。需要创建、恢复、升级或按需启动服务时，先调用 `host::installed()`。它会通过 `--build-info` 验证所选程序的身份和工作区契约，返回 `InstalledCore`，用 `path()` 读取实际路径。Linux 上 SDK 在探测和调用本地命令时使用同一个打开的程序文件。契约错误会在创建目标和准备状态目录前返回。
 
-macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::connect` 或 `Desk::calendar` 让 SDK 查找匹配的核心并启动[工作区子进程](../apps/mcbtodo/src/attached.rs)。本机部署可把 `MCB_RUNTIME_DIR` 设为核心程序所在目录的绝对路径。Windows 把 `mcbtodo.exe` 放在桌面程序旁，macOS 把 `mcbtodo` 放在 `.app` 旁。本机核心发现不搜索 PATH。窗口分别持有状态和游标，同一进程内同一设备与工作区的窗口共用[私有管道](../crates/protocol/src/workspace/attached.rs)。`host::connect` 只能复用本进程中已建立的连接。具名会话不能代替所有者启动进程。最后一个连接释放后，子进程退出。
+Windows 桌面和 macOS 社区构建启用 `host` 和 `interactive`，通过 `Target::connect` 或 `Desk::calendar` 让 SDK 查找匹配的核心并启动[工作区子进程](../apps/mcbtodo/src/attached.rs)。本机部署可把 `MCB_RUNTIME_DIR` 设为核心程序所在目录的绝对路径。Windows 把 `mcbtodo.exe` 放在桌面程序旁，macOS 把 `mcbtodo` 放在 `.app` 旁。本机核心发现不搜索 PATH。窗口分别持有状态和游标，同一进程内同一设备与工作区的窗口共用[私有管道](../crates/protocol/src/workspace/attached.rs)。`host::connect` 只能复用本进程中已建立的连接。具名会话不能代替所有者启动进程。最后一个连接释放后，子进程退出。
 
 Android 由应用宿主先打开私有库，SDK 核对根后附着到进程内服务。建库与导入由应用宿主负责。
 

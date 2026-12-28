@@ -13,27 +13,18 @@ const CLIENT: &str = "mcbtodo";
 fn tar() -> Result<Command> {
     // A runner may have Git's GNU tar first in PATH. We need the system
     // libarchive tar on Windows for ZIP and native drive-letter support.
-    #[cfg(windows)]
     let exe =
         std::path::PathBuf::from(std::env::var_os("SystemRoot").context("missing SystemRoot")?)
             .join("System32/tar.exe");
-    #[cfg(not(windows))]
-    let exe = "/usr/bin/tar";
-    let mut tar = Command::new(exe);
-    tar.env("COPYFILE_DISABLE", "1");
-    Ok(tar)
+    Ok(Command::new(exe))
 }
 
 fn guide() -> String {
-    let (cli, system) = if cfg!(windows) {
-        (r".\mcbtodo.exe", "Windows 使用 PowerShell。")
-    } else {
-        ("./mcbtodo", "需要 Apple Silicon 和 macOS 27.0 或更高版本。")
-    };
+    let cli = r".\mcbtodo.exe";
     format!(
         r#"# mcbtodo {} · {OS} {ARCH}
 
-解压后在此目录打开终端。{system}
+解压后在此目录打开 PowerShell。
 下面的命令只读随包附带的示例 Markdown 工作区，不需要后台服务或在线账号。
 
 ```text
@@ -49,7 +40,7 @@ fn guide() -> String {
 这里提供终端程序。图形界面、Daemon、Worker 和后台自动化不包含在内。
 
 请保留原核心和原工作区。使用兼容桌面版时，先核对桌面和核心的 `--build-info` 中 `workspace_ipc` 均为 {}，`workspace_contract` 均为 `{}`，再确认工作区磁盘格式兼容。
-核对后可将核心程序放在同架构的桌面程序或 .app 旁边。桌面按需启动私有子进程，同一进程中的窗口共用一个工作区写锁。常驻后台服务、原生 Agent 适配器仍限 Linux。Markdown 备份和私有提案仅适用于 Unix。
+核对后可将核心程序放在同架构的桌面程序旁边。桌面按需启动私有子进程，同一进程中的窗口共用一个工作区写锁。常驻后台服务、原生 Agent 适配器仍限 Linux。Markdown 备份和私有提案仅适用于 Unix。
 
 ### 当前 SQLite 工作区的备份与恢复
 
@@ -66,10 +57,6 @@ fn guide() -> String {
     )
 }
 
-#[cfg(target_os = "macos")]
-use crate::macos::check_machine;
-
-#[cfg(windows)]
 fn check_machine(exe: &Path) -> Result<()> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = fs::File::open(exe)?;
@@ -143,14 +130,8 @@ fn exercise(dir: &Path) -> Result<()> {
 }
 
 pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
-    #[cfg(windows)]
-    ensure!(
-        matches!(ARCH, "aarch64" | "x86_64"),
-        "unsupported architecture {ARCH}"
-    );
     let stem = format!("mcbtodo-cli-{OS}-{ARCH}");
-    let suffix = if cfg!(windows) { "zip" } else { "tar.gz" };
-    let name = format!("{stem}.{suffix}");
+    let name = format!("{stem}.zip");
     fs::create_dir_all(out)?;
     let staging = tempfile::tempdir_in(out)?;
     let stage = staging.path();

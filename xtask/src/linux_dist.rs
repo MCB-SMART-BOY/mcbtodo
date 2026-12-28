@@ -582,10 +582,7 @@ pub(crate) struct Suite {
 
 impl CorePackages {
     fn prepare(&self, root: &Path) -> Result<(tempfile::TempDir, Value)> {
-        ensure!(
-            matches!(ARCH, "x86_64" | "aarch64"),
-            "unsupported native architecture {ARCH}"
-        );
+        crate::targets::require_host()?;
         let out = root.join(&self.out_dir);
         ensure!(!out.try_exists()?, "choose a new output directory");
         let parent = out.parent().context("missing output parent")?;

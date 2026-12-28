@@ -132,7 +132,7 @@ film tui
 
 逐行执行。没有其他写入时 `head` 的 JSON 应包含 `"seq":4`，根编号与建库时相同，试放仍受阻。确认无误才执行最后一行。按 [TUI 影展练习](tui-daily.md#在影展中核对字幕)在 F8 选字幕，按 `x` 完成、`u` 撤回。若出现另一个库或初始化提示，先退出，核对路径和程序。
 
-Linux 图形客户端可以在这个服务上继续。先按[配对表](compatibility.md#当前组合)核对安装，再在第二个窗口用同一个临时环境启动。桌面操作见[工作台指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#从桌面完成第一项工作)。macOS 和 Windows 请从桌面自己的空库演练开始，不需要运行 Linux 服务。
+Linux 图形客户端可以在这个服务上继续。先按[配对表](compatibility.md#当前组合)核对安装，再在第二个窗口用同一个临时环境启动。桌面操作见[工作台指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#从桌面完成第一项工作)。Windows 请从桌面自己的空库演练开始，不需要运行 Linux 服务。
 
 ```bash
 film_env mcbtodo-desktop

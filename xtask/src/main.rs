@@ -2,16 +2,16 @@ mod agents;
 #[cfg(target_os = "linux")]
 mod android_device;
 mod engineering;
-#[cfg(any(target_os = "macos", test))]
-mod macos;
 mod package;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 mod portable_dist;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod recovery;
 mod release;
 #[cfg(target_os = "linux")]
 mod runner;
+#[cfg(any(target_os = "linux", windows, test))]
+mod targets;
 
 #[cfg(target_os = "linux")]
 mod bench;
@@ -50,7 +50,7 @@ struct Cli {
     command: Task,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", windows))]
 #[derive(clap::Args)]
 #[group(required = true, multiple = false)]
 struct Distribution {
@@ -113,7 +113,7 @@ enum Task {
     #[cfg(target_os = "linux")]
     SuiteDist(linux_dist::Suite),
     /// Build, extract and exercise the native offline client distribution.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(windows)]
     PortableDist(Distribution),
     /// Check both Arch recipes or pin them to verified release files.
     #[cfg(target_os = "linux")]
@@ -355,7 +355,7 @@ fn main() -> Result<()> {
         Task::CoreUpgradeFixture(options) => options.upgrade_fixture(root),
         #[cfg(target_os = "linux")]
         Task::LinuxDist(options) => release::distribute(root, options.out_dir.as_deref()),
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(windows)]
         Task::PortableDist(options) => release::distribute(root, options.out_dir.as_deref()),
         #[cfg(target_os = "linux")]
         Task::Aur { build, pin } => package::aur(root, build, pin.as_deref()),

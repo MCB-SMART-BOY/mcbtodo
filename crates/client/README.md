@@ -16,7 +16,8 @@ If the connection drops, look up the same request before making another decision
 
 Use the default SDK with a running service. It leaves SQLite, service startup
 and authorization decisions to the core. Use the [host adapters](#optional-features)
-for desktop windows on Linux, macOS and Windows. Make blocking calls off the UI thread.
+for desktop windows on Linux and Windows. On macOS, build and test the matching core yourself.
+Make blocking calls off the UI thread.
 For a command-line workflow without Rust, start with the
 [core CLI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/README.md).
 

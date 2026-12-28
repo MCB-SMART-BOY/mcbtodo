@@ -35,3 +35,6 @@ mcbtodo-ports.workspace = true
 mcbtodo-protocol.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "mount", "pty", "termios", "time"] }
 vt100 = "0.18.1"
+
+[dev-dependencies]
+serde-saphyr.workspace = true

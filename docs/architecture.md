@@ -20,7 +20,7 @@ CLI、Shell、TUI、MCP 和交互式 Agent 使用[按需选择能力的 Rust SDK
 
 核心只构建一个可执行程序 [mcbtodo](../apps/mcbtodo/src/main.rs)。Linux 上 `mcbtodo serve` 运行[工作区服务](../apps/mcbtodo-daemon/src/lib.rs)，`mcbtodo service install` 安装用户单元。`mcbtodo mcp serve` 继续使用独立的标准输入输出协议。单根、Markdown 和一次性离线命令仍按原有规则选定根与写入者。GUI 使用独立的 `mcbtodo-desktop`，没有把图形依赖链接进核心。
 
-macOS 和 Windows 上，SDK [为同一进程内的窗口启动并共享核心子进程](../crates/client/src/desk/startup.rs)。[私有管道](../crates/protocol/src/workspace/attached.rs)两端只在父子进程间传递。[子进程](../apps/mcbtodo/src/attached.rs)独占打开工作区，串行调用同一个 `Resident::handle_as`。退出最后一个使用该工作区的窗口并释放连接后，子进程结束。其他进程不能附加到该管道。
+Windows 和 macOS 社区构建中，SDK [为同一进程内的窗口启动并共享核心子进程](../crates/client/src/desk/startup.rs)。[私有管道](../crates/protocol/src/workspace/attached.rs)两端只在父子进程间传递。[子进程](../apps/mcbtodo/src/attached.rs)独占打开工作区，串行调用同一个 `Resident::handle_as`。退出最后一个使用该工作区的窗口并释放连接后，子进程结束。其他进程不能附加到该管道。
 
 Android 正式工作台的[应用内宿主](../apps/android-owner/src/desk.rs)独占打开应用私有目录中的工作区。窗口通过 SDK 共享进程内的 `Attached` 连接，把身份和请求交给同一个 `Resident::handle_as`。提交结果不明确时，宿主停止响应并保留未决请求，待重开后按原请求核对。[本机持有者的快照方法](../crates/application/src/workspace.rs)只能在请求之间使用，工作区 IPC 不接受客户端提供的备份路径。首次打开和迁移发布共用设置锁，旧应用数据与待核对记录的去向见[Android 迁移说明](../apps/android/README.md)。
 
@@ -101,9 +101,9 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## 平台验证范围
 
-[持续集成](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/ci.yml)在 Linux AArch64 与 x86_64 检查核心与沙箱，在 macOS 27 Apple Silicon 和 Windows 的 x86_64、ARM64 环境运行[原生客户端检查](../xtask/src/engineering.rs)，包括 SQLite 写入与重开、丢失回执后的重试和配套 SDK 的多窗口数据刷新。三端均能用 `whoami`、`user list`、`grants`、`session list`、`audit` 核对副本。[恢复检查](../xtask/src/recovery.rs)用同一次构建创建临时工作区，验证备份恢复、原件保护和未知格式拒绝。[发行流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/release-preparation.yml)覆盖上述五种组合。Mac 仅构建 `aarch64-apple-darwin`，最低系统为 macOS 27.0。桌面仓库[单独构建与验证](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/actions)。SDK 集成测试不覆盖窗口绘制、输入法或系统安装。实际执行结果见对应提交的工作流记录。
+[持续集成](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/ci.yml)在 Linux AArch64 与 x86_64 检查核心与沙箱，在 Windows 的 x86_64、ARM64 环境运行[原生客户端检查](../xtask/src/engineering.rs)，包括 SQLite 写入与重开、丢失回执后的重试和配套 SDK 的多窗口数据刷新。两个系统均能用 `whoami`、`user list`、`grants`、`session list`、`audit` 核对副本。[恢复检查](../xtask/src/recovery.rs)用同一次构建创建临时工作区，验证备份恢复、原件保护和未知格式拒绝。[发行流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/release-preparation.yml)覆盖上述四种组合。[Mac 源码构建](engineering.md#在-mac-上编译核心)由社区自行验证。桌面仓库[单独构建与验证](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/actions)。SDK 集成测试不覆盖窗口绘制、输入法或系统安装。实际执行结果见对应提交的工作流记录。
 
-Daemon、Worker、systemd、桌面通知适配器和外部 Agent 的运行目标是 Linux。Linux、macOS 与 Windows 的桌面通过配套核心处理[单根 SQLite 离线升级、备份和恢复](migration.md)。操作前释放写锁，升级和恢复均写到新目录。Windows 只支持本机 NTFS 卷。Markdown 备份和私有提案仅适用于 Unix。其他移植项目见 [#27](https://github.com/MCB-SMART-BOY/mcbtodo/issues/27)。
+Daemon、Worker、systemd、桌面通知适配器和外部 Agent 的运行目标是 Linux。Linux 与 Windows 的桌面通过配套核心处理[单根 SQLite 离线升级、备份和恢复](migration.md)。操作前释放写锁，升级和恢复均写到新目录。Windows 只支持本机 NTFS 卷。Markdown 备份和私有提案仅适用于 Unix。其他移植项目见 [#27](https://github.com/MCB-SMART-BOY/mcbtodo/issues/27)。
 
 ## 执行与部署
 
