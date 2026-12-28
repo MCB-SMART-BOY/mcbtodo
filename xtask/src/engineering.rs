@@ -165,25 +165,18 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
         crate::journeys::resident(&bin)?;
         crate::journeys::sdk(root, &bin)?;
         if matches!(profile, Profile::Ci) {
-            run(cargo(root)
-                .args([
-                    "test",
-                    "--locked",
-                    "-p",
-                    "mcbtodo-client",
-                    "--all-features",
-                    "--test",
-                    "team_access",
-                    "--test",
-                    "background_recovery",
-                    "--test",
-                    "question_delivery",
-                    "--",
-                    "--ignored",
-                ])
-                .env("MCB_RUNTIME_DIR", bin.canonicalize()?)
-                .env_remove("MCB_VAULT")
-                .env_remove("MCB_SESSION"))?;
+            let runtime = bin.canonicalize()?;
+            run(sdk_tests(root, &runtime).args([
+                "--test",
+                "team_access",
+                "--test",
+                "background_recovery",
+                "--test",
+                "question_delivery",
+                "--",
+                "--ignored",
+            ]))?;
+            installed_projects(root, &runtime)?;
             let minimal = target(root)?.join("minimal");
             let mut compile = cargo(root);
             compile
@@ -397,22 +390,54 @@ fn validate_example(root: &Path) -> Result<()> {
 pub(crate) fn paired_core(root: &Path, dir: &Path) -> Result<()> {
     crate::recovery::check(dir)?;
     let bin = dir.canonicalize()?;
-    let test = || {
-        let mut cmd = cargo(root);
-        cmd.args(["test", "--locked", "-p", "mcbtodo-client", "--all-features"])
-            .env("MCB_RUNTIME_DIR", &bin)
-            .env_remove("MCB_VAULT")
-            .env_remove("MCB_SESSION");
-        cmd
-    };
     // These attached-owner tests probe the login service on Linux. Its
     // isolated workspace and SDK journeys run separately on that platform.
     #[cfg(any(windows, target_os = "macos"))]
-    run(test().args(["--test", "desktop_host", "--", "--ignored"]))?;
-    // An obsolete --exact filter exits successfully with zero tests.
+    run(sdk_tests(root, &bin).args(["--test", "desktop_host", "--", "--ignored"]))?;
     let name = "desk::workspace::migration::tests::restore_rejects_changes_after_review_and_keeps_the_original";
-    let result = test()
-        .args(["--lib", "--", "--ignored", "--exact", name])
+    exact_sdk_test(sdk_tests(root, &bin).arg("--lib"), name)
+}
+
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+fn sdk_tests(root: &Path, runtime: &Path) -> Command {
+    let mut cmd = cargo(root);
+    cmd.args(["test", "--locked", "-p", "mcbtodo-client", "--all-features"])
+        .env("MCB_RUNTIME_DIR", runtime)
+        .env_remove("MCB_VAULT")
+        .env_remove("MCB_SESSION");
+    cmd
+}
+
+// The replay endpoint is local, but these two tests execute installed clients.
+// Check each path independently. A broken installation must fail its test.
+#[cfg(target_os = "linux")]
+fn installed_projects(root: &Path, runtime: &Path) -> Result<()> {
+    for (path, name) in [
+        ("/usr/bin/codex", "installed_codex"),
+        ("/usr/bin/opencode", "installed_opencode"),
+    ] {
+        match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("Not running {name}: missing {path}");
+            }
+            Err(e) => return Err(e).with_context(|| format!("checking {path}")),
+            Ok(_) => {
+                eprintln!("Found {path}: running {name}");
+                exact_sdk_test(
+                    sdk_tests(root, runtime).args(["--test", "installed_project"]),
+                    name,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+fn exact_sdk_test(test: &mut Command, name: &str) -> Result<()> {
+    // An obsolete --exact filter exits successfully with zero tests.
+    let result = test
+        .args(["--", "--ignored", "--exact", name])
         .stderr(std::process::Stdio::inherit())
         .output()?;
     let report = String::from_utf8(result.stdout)?;

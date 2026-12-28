@@ -33,6 +33,8 @@ cargo xtask bench --list
 
 macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设置、离线读取与能力诊断检查，Linux 专属验收另行执行。
 
+在 Linux 上，`cargo xtask ci` 的 `question_delivery` 用临时项目和合成进程核对发送、审批边界及恢复，不要求安装模型客户端。另一个目标 `installed_project` 分别检查 `/usr/bin/codex` 和 `/usr/bin/opencode`。找到哪一个就用该程序、临时主目录和本地回环应答实跑对应测试。缺失项逐个列出。已安装的程序启动失败或实际执行数不为一都会使检查失败。回环应答只验证本机集成，无法证明真实账号或在线服务可用。
+
 在完整源码检出中运行。发布用精简源码包仅承诺构建。Linux 烟测默认使用 Cargo 报告的同版发行程序，支持自定义 `CARGO_TARGET_DIR`。显式指定 `--bin-dir DIR` 时记录摘要并跳过重新构建，当前核心演练只要求目录内有 `mcbtodo`。[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)使用 `MCB_RUNTIME_DIR` 选择核心。来源需要另行核实。套接字可连接仍不足以证明服务能处理日常请求，启动后还会执行一次 `next`。
 
 ## Android 独立验收
