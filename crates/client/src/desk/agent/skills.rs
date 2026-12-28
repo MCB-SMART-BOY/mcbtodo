@@ -43,7 +43,7 @@ impl Desk {
         Ok(vec![])
     }
 
-    /// Discover only .agents/skills/<name>/SKILL.md. Callers must present
+    /// Discover only `.agents/skills/<name>/SKILL.md`. Callers must present
     /// this exact text and get explicit consent before attaching a selection.
     pub fn vault_skills(&self) -> Result<Vec<VaultSkill>> {
         #[cfg(all(target_os = "linux", feature = "native-agent"))]
