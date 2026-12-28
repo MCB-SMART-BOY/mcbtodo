@@ -66,11 +66,13 @@ mcbmail --dir "$trial/mail" serve
 
 IPC 13 无法与 IPC 12 或更早的客户端混用。0.11.0 的正常 SQLite 工作区无需转换，更早格式请查[升级指南](release-0.12.md#升级和回退)。原有私有引用契约可导入，不会向旧授权增加 citations。恢复或正式升级到新的工作区世代会关闭旧会话、撤销普通授权。旧边仍指向原世代，不按显示名重连。
 
-在完整检出的核心仓库根目录用 Linux Bash、jq 和 Rust stable，按本机默认目标构建。以下只在子 Shell 里指定本次构建的程序目录。`native_citation` 会启动两个临时工作区，不需要私人信件。
+在完整检出的核心仓库根目录用 Linux Bash、jq 和 Rust stable，按本机默认目标构建。以下只在测试子进程中指定本次构建的程序目录、清除会话和库选择变量，并选用短临时路径。`native_citation` 会启动两个临时工作区，不需要私人信件。
 
 ```bash
 (
   set -euo pipefail
+  unset MCB_SESSION MCB_VAULT
+  export TMPDIR=/tmp
   bin=$(cargo +stable metadata --locked --no-deps --format-version 1 |
     jq -er '.target_directory + "/debug"')
   cargo +stable build --locked -p mcbtodo --bin mcbtodo

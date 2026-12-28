@@ -53,14 +53,16 @@
 
 ## 如何复核
 
-在 Linux 完整检出的核心仓库根目录按需选择。先跑 SDK 测试，改动跨层时再按[工程检查](engineering.md)选择 `cargo +stable xtask quick`、`verify` 或 `ci`。针对某一端可单独跑对应的 `smoke`。省略 `--bin-dir` 时，xtask 会构建本机程序并从 Cargo 取得实际路径，无需猜测 `CARGO_TARGET_DIR`。每一组使用临时工作区。
+在 Linux 完整检出的核心仓库根目录按需选择。以下只为临时样本隔离子进程，单独运行也请用[独立开发终端](engineering.md#从故障选入口)。先跑 SDK 测试，改动跨层时再按[工程检查](engineering.md)选择 `cargo +stable xtask quick`、`verify` 或 `ci`。针对某一端可单独跑对应的 `smoke`。省略 `--bin-dir` 时，xtask 会构建本机程序并从 Cargo 取得实际路径，无需猜测 `CARGO_TARGET_DIR`。每一组使用临时工作区。
 
 ```bash
 (
   set -e
+  unset MCB_SESSION MCB_VAULT
+  export TMPDIR=/tmp
   cargo +stable test --locked -p mcbtodo-client --all-features
   for check in daily shell mcp tui sdk; do
-    env -u MCB_SESSION TMPDIR=/tmp cargo +stable xtask smoke "$check"
+    cargo +stable xtask smoke "$check"
   done
 )
 ```

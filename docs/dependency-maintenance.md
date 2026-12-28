@@ -19,6 +19,8 @@
 3. 只更新核心时调整 `workspace.package.version` 和对应包的 registry 约束。SDK 与 domain、platform、ports、workflow、protocol 在各自清单独立声明版本。只有这些包本身变化时才相应更新它们的版本和根清单的精确构建依赖。检查根目录和 `examples/sdk-daily`、`apps/android/native`、`apps/android-owner` 四份锁解析到同一份 DAG 源码。`xtask/src/android_device/ime-fixture` 另有独立锁，完整解析时也要检查。运行 `cargo xtask check-clients` 和 `cargo xtask smoke sdk`。`xtask` 和独立 GUI 均不发布到 crates.io。
 4. GitHub Action 更新保留不可变提交 SHA，审核对应的版本注释和工作流权限。涉及打包或构建工具时，按[发布工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/workflows/release.md)检查包内容、发行归档和解包后的实际程序。
 
+请从[独立开发终端](engineering.md#从故障选入口)运行以下本地验证，避免测试服务继承其他工作区的票据或过长的临时路径。
+
 ```sh
 cargo xtask verify
 cargo test --locked -p mcbtodo-xtask --test dependency_boundary

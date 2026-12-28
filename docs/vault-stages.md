@@ -42,7 +42,7 @@
 
 ## 今日和日历共享的工作区
 
-在有可靠 inotify 的 Linux 本地文件系统上，用短路径的 `TMPDIR` 运行。输出路径放在仓库外。
+在有可靠 inotify 的 Linux 本地文件系统上，从[独立开发终端](engineering.md#从故障选入口)运行，使用短路径的 `TMPDIR`。输出路径放在仓库外。
 
 ```sh
 out=$(mktemp -d)
@@ -67,7 +67,7 @@ cargo xtask smoke overflow
 ```bash
 (
   set -euo pipefail
-  unset MCB_SESSION
+  unset MCB_SESSION MCB_VAULT
   export TMPDIR=/tmp
   out=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
   printf '结果目录 %s\n' "$out"

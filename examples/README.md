@@ -6,7 +6,7 @@
 
 ## 建库与跨日
 
-在仓库根目录用一个 Bash 按顺序执行。这个练习用 SQLite，独立于日常库。要一次检查全流程，可在 Linux 完整检出运行 `cargo +stable xtask smoke resident`，它还会启动并重启临时服务，核对回执、变化页、撤回和重开结果。
+在仓库根目录用一个 Bash 按顺序执行。这个练习用 SQLite，独立于日常库。要一次检查全流程，可在 Linux 完整检出的[独立开发终端](../docs/engineering.md#从故障选入口)运行 `env -u MCB_SESSION TMPDIR=/tmp cargo +stable xtask smoke resident`，它还会启动并重启临时服务，核对回执、变化页、撤回和重开结果。
 
 ### 记录新库和程序的位置
 

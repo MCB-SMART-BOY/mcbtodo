@@ -10,6 +10,8 @@
 
 [应用命令](../crates/application/src/lib.rs)的 `apply_plan` 一次提交一项计划决定。支持修改已有 Project、Task、WorkUnit 的截止日，替换 WorkUnit 的直接前置列表，以及把 WorkUnit 移到同项目的另一个 Task 下。后者修改父引用，保留文件路径和工作单元 UUID。截止日表单和依赖编辑共用[计划校验](../crates/vault/src/persistence/plan.rs)。CLI 的即时设置和清除截止日直接使用锁内版本，已打开的表单和批次仍须提供所读版本。
 
+以下只操作本人新建的本地 Markdown 样本。若当前以受托身份工作，保留原会话，另开自己的练习终端。子进程只对样本使用本地读写权限，结束后父终端的环境不变。
+
 在 Linux 完整 Git 检出的根目录执行 `work=$(mktemp -d /tmp/mcb-plan.XXXXXXXX)`，把下列 JSON 保存为 `"$work/plan.json"`。它对应 [Demo](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault) 两份原始 Markdown 的小写 SHA-256，依赖方向翻转，第二份同时清空截止日。任一字节变化都会令原版本失效。
 
 ```json
@@ -33,9 +35,15 @@
 ```
 
 ```bash
-cp -R tests/fixtures/projection-vault "$work/vault"
-cargo run --locked -- --vault "$work/vault" --timezone UTC vault apply-plan < "$work/plan.json"
-cargo run --locked -- --vault "$work/vault" --timezone UTC validate
+(
+  set -eu
+  [[ $work = /tmp/mcb-plan.???????? && -d $work && -O $work && ! -L $work ]] &&
+  [[ -f $work/plan.json && ! -e $work/vault && ! -L $work/vault ]] &&
+  unset MCB_SESSION MCB_VAULT &&
+  cp -R tests/fixtures/projection-vault "$work/vault" &&
+  cargo run --locked -- --vault "$work/vault" --timezone UTC vault apply-plan < "$work/plan.json" &&
+  cargo run --locked -- --vault "$work/vault" --timezone UTC validate
+)
 ```
 
 - `written` 返回实际替换的文件数，`revisions` 为所有目标 UUID 到最终摘要的映射。产生持久决议时，`receipt` 带有决议摘要、库身份、实际变化的前后版本和有序事件 ID。普通单文件计划和无变化的计划返回 `null`。再次发送相同的过期版本会失败。当前接口没有跨请求的操作编号和持久化应答，连接中断后先核对结果。
@@ -54,14 +62,25 @@ cargo run --locked -- --vault "$work/vault" --timezone UTC validate
 3. 逐项复核暂存的字节、类型、链接和目标权限、原文。计划按 UUID 顺序替换，完成操作按依赖顺序替换。按父目录去重，同步慢时并行等待。核对最终目标与只读输入，完成操作在 SQLite 事务返回后再次核对。检查并移除决议后再次同步根目录。会话据此安装候选和已验证的拓扑变化，继续核对监听回声。
 4. 协作读取者取得已有锁的共享访问权，锁忙时等待或报错。原先没有锁且捕获期间出现首个写锁时，放弃该次观察。未完成的决策会阻止正常加载、发布、备份校验和投影导出。Linux 监听也处理只有决策文件出现或消失的情况。
 
-**遇到发布结果不确定时**，暂停外部编辑，按[恢复指南](recovery-daily.md#仍有待恢复的写入)保留整个库、隐藏文件和本机私有状态。先核对原根目录、时区、使用者和版本。上例的 `vault="$work/vault"`、`tz=UTC` 只指练习副本。真实恢复时把 `vault` 设为原库绝对路径，`tz` 设为原时区，保留原来的 HOME，使用同版本程序。不要在陌生目录试写。
+**遇到发布结果不确定时**，暂停外部编辑，按[恢复指南](recovery-daily.md#仍有待恢复的写入)保留整个库、隐藏文件和本机私有状态。下面只适用于有权恢复该本地 Markdown 库的维护者。先核对备份、同版本程序、原使用者和 HOME。持有受托票据时，请交由库主核对，不能靠移除会话变量取得授权。
+
+在自己的 Bash 中，将 `vault` 和 `tz` 分别设为原库的绝对路径和原时区。用 Bash 数组明确指定核过版本的原程序，例如 `restore_cli=("/原安装目录/usr/bin/mcbtodo")`，把示意路径换成已核对的绝对路径。按提示从事前保存的记录中输入原库的规范路径、`vault_id` 与时区，用 jq 对照。记录不全、身份文件缺失或目录不一致时停下，不要用待确认目录里的值替代原记录。
+
+仅在上面的练习中，留在同一检出根目录，执行 `vault="$work/vault"`、`tz=UTC` 和 `restore_cli=(cargo run --locked --)`。沿用提交计划时的源码和锁，无需安装 `mcbtodo`。按提示分别输入该练习目录下 `vault` 的完整路径、`11111111-1111-4111-8111-111111111111` 和 `UTC`。练习正常结束时应看到 `recovered: false`。
 
 ```bash
 (
   set -eu
-  [[ $vault = /* && -d $vault && -n $tz ]]
-  mcbtodo --vault "$vault" --timezone "$tz" vault recover-plan
-  mcbtodo --vault "$vault" --timezone "$tz" validate
+  [[ -n ${restore_cli[0]} ]] &&
+  [[ $vault = /* && -d $vault && -n $tz && -f $vault/.mcbtodo-vault.json ]] &&
+  read -r -p '原库规范路径 ' original &&
+  read -r -p '原库 vault_id ' identity &&
+  read -r -p '原时区 ' zone &&
+  [[ -n $original && $original == "$(realpath -e -- "$vault")" && -n $identity && $zone == "$tz" ]] &&
+  jq -e --arg id "$identity" '.vault_id == $id' "$vault/.mcbtodo-vault.json" >/dev/null &&
+  unset MCB_SESSION MCB_VAULT &&
+  "${restore_cli[@]}" --vault "$vault" --timezone "$tz" vault recover-plan &&
+  "${restore_cli[@]}" --vault "$vault" --timezone "$tz" validate
 )
 ```
 

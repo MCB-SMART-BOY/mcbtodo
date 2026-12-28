@@ -12,6 +12,8 @@
 
 ## 从故障选入口
 
+以下维护命令从完整 Git 检出的根目录启动。本地合成实验需要独立的开发终端，未设置 `MCB_SESSION` 和 `MCB_VAULT`，临时目录采用可写的短路径（Linux 上通常为 `/tmp`）。继承受托票据可能使测试连接错误的工作区，过长的路径可能无法创建 Unix 套接字。若当前正在处理受托工作，另开干净的开发环境，不要更改正在使用的会话。需要真实授权、用户服务或专用凭据的检查按各自说明执行。
+
 ```sh
 cargo xtask list
 cargo xtask quick
@@ -73,7 +75,7 @@ cargo xtask replay --baseline /path/to/baseline/mcbtodo --candidate /path/to/can
 | `cargo xtask smoke mcp` | [协议](../xtask/src/journeys/mcp.rs)与[共享计划](../xtask/src/journeys/plan.rs)，默认不调用其他客户端。可加 `--codex /usr/bin/codex` 实测工具发现与调用，无模型回合 |
 | `cargo xtask smoke tui`、[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行) | 真实伪终端或 [Xvfb 窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#linux-窗口复测)。核对持久业务结果，不以截图变化代替业务断言 |
 | `cargo xtask smoke overflow` | 使用独立 inotify 描述符证明真实队列溢出，开放与受管理两种模式都必须放弃不完整证据 |
-| `cargo xtask smoke-effect-receipts` | 在单独的 `effect-crash` 构建目录启用进程中断，逐点检查意图、工作项可见性和回执。与开发用程序隔离 |
+| [复现任务创建中断与回执恢复](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/tests/fixtures/workflow-effect-receipts/README.md) | 在单独的 `effect-crash` 构建目录启用进程中断，逐点检查意图、工作项可见性和回执。与开发用程序隔离 |
 | `cargo xtask smoke workspace --sandbox` | 需要 Bubblewrap、用户命名空间及工作流样例使用的 Bash、Nushell。systemd 用户会话另用 [smoke-systemd](../deploy/systemd/README.md) |
 
 常规工程驱动只使用 Rust。产品工作流仍验证真实脚本，AUR 使用平台要求的 PKGBUILD。工具不要求 Python、Node 或 Bun。[文件检查](../xtask/tests/engineering.rs)逐路径列明例外。开发助手按[工作流和技能](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/README.md)读取必要上下文。项目里的用户数据与 Agent 授权独立于此目录。

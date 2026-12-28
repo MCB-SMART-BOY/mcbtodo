@@ -37,7 +37,7 @@ out_dir=$(mktemp -d "/tmp/workflow demo.XXXXXXXX") &&
 
 `report.create` 和 `task.create` 节点可指定 `action_version: 1`。此时发布摘要也固定所有 Action 节点的版本、输入输出类型和实现标识。当前编译器也接受仅使用这两种内建 Action 且未指定版本的定义，选用的快照封装取决于定义是否声明了动作版本。
 
-`project.exists` 查询默认 Vault 中的项目 UUID 并输出布尔值 `exists`，`text.concat` 拼接两个字符串并输出 `text`。两者都要求显式指定 `action_version: 1`。编译和加载时会拒绝未知版本或不匹配的契约。要在 Linux 验证实际分派，进入完整 Git 检出根目录执行 `cargo +stable xtask smoke-action-registry`。工具会按 Cargo 返回的路径构建并定位程序。构建源码包不含这项检查的 `tests/fixtures/workflow-action-registry/observed.json`。详见[发布加载检查](storage-and-sync.md#published-workflow-compatibility)和[实际执行示例](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/tests/fixtures/workflow-action-registry/README.md)。
+`project.exists` 查询默认 Vault 中的项目 UUID 并输出布尔值 `exists`，`text.concat` 拼接两个字符串并输出 `text`。两者都要求显式指定 `action_version: 1`。编译和加载时会拒绝未知版本或不匹配的契约。要在 Linux 验证实际分派，在完整 Git 检出根目录执行 `env -u MCB_SESSION TMPDIR=/tmp cargo +stable xtask smoke-action-registry`。此命令为临时测试服务选用短路径，避免继承日常会话。工具会按 Cargo 返回的路径构建并定位程序。构建源码包不含这项检查的 `tests/fixtures/workflow-action-registry/observed.json`。详见[发布加载检查](storage-and-sync.md#published-workflow-compatibility)和[实际执行示例](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/tests/fixtures/workflow-action-registry/README.md)。
 
 在 `task.create` 节点显式设置 `action_version: 2` 并重新发布，可启用本地 Task 创建的崩溃恢复。恢复会验证原始意图和 Vault 对象，确认后继续运行。
 

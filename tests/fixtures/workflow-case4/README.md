@@ -32,7 +32,7 @@
 
 复核两次运行时，比较 `build-1/manifest.json` 与 `build-2/manifest.json` 中的逻辑轨迹、报告及脚本日志摘要、任务编号和文档摘要。原始回执还保存每次尝试的 UUID 和宿主记录时间，因此只在同一次运行中比较原始回执字节。
 
-若要在写入过程中主动中断服务，再按[任务创建回执](../workflow-effect-receipts/README.md)运行 `cargo xtask smoke-effect-receipts`。任务已被移动、修改或删除而无法核实时，结果应保持 `outcome_unknown`，保留原有步骤，不自动补写。
+若要在写入过程中主动中断服务，按[任务创建回执中的独立测试步骤](../workflow-effect-receipts/README.md#复现中断和恢复)运行。任务已被移动、修改或删除而无法核实时，结果应保持 `outcome_unknown`，保留原有步骤，不自动补写。
 
 ## 联合 SHA 接线
 

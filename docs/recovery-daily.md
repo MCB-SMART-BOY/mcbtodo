@@ -144,7 +144,20 @@ Linux AArch64，Rust 1.100.1 release。单项目、单任务、二叉依赖树�
 
 ## 复测
 
-在 mcbtodo 仓库根目录运行。真实进程实验只用临时目录，自动关闭自行创建的 Daemon。可将 `TMPDIR` 设成 Btrfs 上的私有空目录以复测，CPU 编号按机器调整。以下是历史实验规模。需要 Linux、jq、Rust stable 和主机默认编译目标。先用 Cargo 返回的实际输出目录定位本机程序，单次验证路径可将最后两个参数减为 `128 1`。
+在 Linux 完整检出的根目录使用 Bash、jq、Rust stable 与主机默认编译目标。以下小样在子进程里移除已有会话与库路径，只为临时样本启动服务，结束后关闭自己创建的进程。父终端及实际工作区的设置不变。输出应包括正常启动、原样重启、外部编辑和损坏缓存后恢复等场景。任一命令失败就停下，不用截断的输出比较时间。
+
+```bash
+(
+  set -euo pipefail
+  unset MCB_SESSION MCB_VAULT
+  export TMPDIR=/tmp
+  cargo build --release --locked -p mcbtodo --bin mcbtodo -p mcbtodo-daemon --example daily_queries
+  out=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.target_directory + "/release"')
+  "$out/examples/daily_queries" "$out/mcbtodo" 128 1
+)
+```
+
+若要沿用历史规模，在[独立开发终端](engineering.md#从故障选入口)按需逐项执行下面的命令。CPU 编号仅对应原机，可移除 `taskset -c` 和紧随的编号，或用 `taskset -pc $$` 确认可用范围。复测旧版大样本时，将上例最后一行改为 `taskset -c 15-19 "$out/examples/daily_queries" "$out/mcbtodo" 128,1024,10000 16`，同样按本机调整。要改用 Btrfs，先核实挂载点，再把示例中的 `/tmp` 换成该卷上可写的短路径。
 
 ```sh
 cargo test --locked -p mcbtodo-vault --lib session::recovery
@@ -153,9 +166,6 @@ MCB_RECOVERY_SIZES=128,1024,10000 MCB_RECOVERY_ROUNDS=6 taskset -c 15-19 cargo x
 MCB_RECOVERY_SIZES=100000 MCB_RECOVERY_ROUNDS=2 taskset -c 15-19 cargo xtask bench recovery
 taskset -c 16,17 cargo xtask bench daily
 taskset -c 16,17 cargo xtask bench fan-in
-cargo build --release --locked -p mcbtodo --bin mcbtodo -p mcbtodo-daemon --example daily_queries
-out=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.target_directory + "/release"') &&
-  taskset -c 15-19 "$out/examples/daily_queries" "$out/mcbtodo" 128,1024,10000 16
 ```
 
 </details>

@@ -59,13 +59,12 @@ env -i HOME="$demo" PATH=/usr/bin:/bin "$core" serve
 
 ## 如何复验
 
-从仓库根目录执行。仅测试服务库时先 `cargo build --locked -p mcbtodo`，使库单测能启动相同 Cargo 配置下的真实核心。非图形产物数量由 [Cargo 元数据测试](../xtask/tests/dependency_boundary.rs)约束。单独构建主程序、精简构建和崩溃注入构建使用不同的目标目录。Cargo 包检查要求干净检出。`release-check` 只演练核心，正式包按[切换指南](release-0.7.md#复验入口)从对应版本标签重新构建。
+在[独立开发终端](engineering.md#从故障选入口)从完整仓库根目录按需逐项执行。创建任务时的进程中断和回执恢复另按[专用测试步骤](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/tests/fixtures/workflow-effect-receipts/README.md)运行。仅测试服务库时先 `cargo build --locked -p mcbtodo`，使库单测能启动相同 Cargo 配置下的真实核心。非图形产物数量由 [Cargo 元数据测试](../xtask/tests/dependency_boundary.rs)约束。单独构建主程序、精简构建和崩溃注入构建使用不同的目标目录。Cargo 包检查要求干净检出。`release-check` 只演练核心，正式包按[切换指南](release-0.7.md#复验入口)从对应版本标签重新构建。
 
 ```sh
 cargo xtask quick
 cargo xtask verify
 cargo xtask ci
-cargo xtask smoke-effect-receipts
 cargo xtask release-check --sandbox
 cargo xtask publish-plan
 cargo xtask crate-check
