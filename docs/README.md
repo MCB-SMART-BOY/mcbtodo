@@ -1,46 +1,52 @@
 # mcbtodo 使用与开发手册
 
-先选一件要做的事。日常工作、计划、执行和复核都在同一个 SQLite 工作区。已有 Markdown 库的用户请看[独立入口](#markdown-路径的日常操作)。
+**第一次使用**，准备[程序和 jq](../distro/README.md#按平台安装)，从[核对字幕到全片试放](first-project.md)。先体会前置怎样阻止一次过早的完成，再用回执撤回决定。需要 AI 时再接入。**已有数据**，先看[版本和工作区配对](compatibility.md)，再看[本次变化与回退](release-0.12.md)。
 
-| 现在要做什么 | 第一步 | 接下来 |
-| --- | --- | --- |
-| 开始使用或更新旧程序 | [版本与升级](release-0.12.md) | [电脑安装](../distro/README.md) · [Android](release-0.12.md#android) · [检查 Linux 服务](../deploy/systemd/README.md) |
-| 把任务交出去，保留决定权 | [亲自演练委派和复核](human-led-work.md) | [指派和执行记录](workspace-root.md#指派与实际执行) · [单项 MCP](mcp-daily.md#allow-run) |
-| 决定下一步，整理日历 | [终端](tui-daily.md) · [桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md) | [跨客户端排期](workspace-desk.md) · [命令行](workspace-resident.md) |
-| 在本机项目里请 AI 协助 | [选项目和接收方](agent-programs.md) | [材料和范围](scope-shell.md) · [核实引用](vault-sources.md) |
-| 和另一账号或设备协作 | [最小授权与 TLS](scope-authorization.md) | [签发、撤权和交接](scope-testing.md) |
-| 命令断开或结果不确定 | [按请求编号查回执](workspace-root.md#批量完成模拟丢失应答) | [错误与处理](error-contract.md) · [备份、迁移与恢复](migration.md) |
-| 开发客户端或修改核心 | [SDK 入门](client-sdk.md) · [各端差异](sdk-consumers.md) | [架构](architecture.md) · [工程验收](engineering.md) · [贡献指南](../CONTRIBUTING.md) |
+## 从一个空目录学会一件事
 
-Linux 常驻服务供多个已授权进程访问。macOS 和 Windows 的桌面窗口在同一个进程内共享私有连接。支持范围见[平台矩阵](architecture.md#平台验证范围)。[统一产品蓝图](blueprint-review.md)另列长期方向。
+| 想亲手验证 | 操作和结果 |
+| --- | --- |
+| 提前试放能否完成 | [从空库到第一次撤回](first-project.md)，核对原请求成功、当前已经撤回 |
+| 在不同界面看同一个决定 | 在[同一演练库](first-project.md#换到终端或桌面)打开 [TUI](tui-daily.md#在影展中核对字幕) 或 [Desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#从桌面完成第一项工作)，比较日历和关系图 |
+| 给工作分两段时间 | [在上一步的影展库里改期](workspace-segments.md)，只移除周四的时段，保留周二和截止日 |
+| 让 Agent 起草，人复核 | [交给另一身份再收回权限](human-led-work.md)，另起临时库，核对草稿、采纳和完成的区别 |
+| 让程序参与 | [MCP 影展练习](mcp-first-run.md)和 [Rust 客户端示例](../examples/sdk-daily/README.md)各用独立库，看宿主怎样读取和提交 |
+| 管理跨项目的工作 | 用[源码示例](../examples/README.md)建独立 SQLite 库，核对一次批量完成的解锁和变化页 |
 
 ## 运行单根工作区
 
-[给同一份工作安排多个时段](workspace-segments.md)介绍桌面分段拖动、开始提醒、撤回、CLI 和 SDK 接入。
+本节的工作、资料引用、计划和执行记录归一个 SQLite 根管理。工作说明可以用 Markdown 写。若你已有一组作为原始数据的 Markdown 文件，请转到[文件库](#markdown-路径的日常操作)。手机应用把自己的库保存在手机上，详见[安装和备份](release-0.12.md#android)。
 
-按[示例](../examples/README.md)从空目录生成默认 Vault，再看[工作区请求、撤回和文档修订](workspace-root.md)与[常驻日常命令、游标和实测](workspace-resident.md)。单根 CLI、TUI、GUI 和 MCP 的共同入口见[今日工作台与各范围会话](workspace-desk.md)。[Scope Shell 操作手册](scope-shell.md)说明怎样为独立 User 签发会话、委托、切换输入程序和撤权。主体、接入方式和验收责任的区别见[设计检验清单](mcbtodo-design-principles.md)。桌面支持[范围目录与集合](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作环境和集合)、[本机多会话](scope-shell.md#本机对话和流式回复)、[新建依赖图草稿](workspace-desk.md#从一份草稿创建依赖图)、[项目活动期](workspace-root.md#按日期找项目)和[单根离线换机](migration.md)。0.3.1 的 SQLite 工作区请先按升级说明转换到新目录。
+| 当前任务 | 操作指南 |
+| --- | --- |
+| 每天从哪里开始 | [常驻服务和命令表](workspace-resident.md) · [CLI 排期与撤回](cli-review.md#在-sqlite-工作区安排一天) · [终端键位](tui-daily.md) · [设置](settings.md#单根工作区与桌面设置) |
+| 选择服务和连接方式 | Linux 多进程用[用户服务](../deploy/systemd/README.md)。跨账号或跨设备按[会话和 TLS](scope-authorization.md#同机跨账号与跨设备)连接。macOS 和 Windows 见[平台范围](architecture.md#平台验证范围) |
+| 一起排期、比较草稿 | [工作台与日计划](workspace-desk.md) · [创建依赖图草稿](workspace-desk.md#从一份草稿创建依赖图) · [项目活动期](workspace-root.md#按日期找项目) · [范围目录与集合](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作环境和集合) |
+| 让 AI 帮忙，控制本次交给它的内容 | [本机项目和受限连接](agent-programs.md) · [会话](scope-shell.md#本机对话和流式回复) · [资料页 Q 和来源授权](vault-sources.md) |
+| 授权、派工和审核 | [账号与会话](scope-shell.md) · [成员授权](scope-shell.md#在桌面核对成员授权) · [指派和执行记录](workspace-root.md#指派与实际执行) · [MCP 单项工具](mcp-daily.md#allow-run) |
 
 ## Markdown 路径的日常操作
 
-| 场景 | 从这里开始 |
+独立 Markdown 库与 SQLite 分开初始化，依赖各自的版本和恢复流程。用独立目录演练，避免两种服务争用同一个用户端点。
+
+| 场景 | 操作指南 |
 | --- | --- |
-| 收集想法、添加依赖、设置截止日和时间块 | [从空库到第一次解锁](daily-loop.md) · [可运行的示例库](../examples/README.md) |
-| 过了一晚，昨天的工作怎么办 | [跨日整理、调整依赖、重开与撤回](resume.md) |
-| 人和 Agent 一起排一天 | [MCP 配置与权限](mcp-daily.md) → [看差异、调整、部分采纳、提交与撤回](day-plans.md) |
-| 接入本机 Agent 或编写自己的程序 | [终端、ACP、CLI 与配置](agent-programs.md) · [一个程序接入工作台和工作流](agent-workflow-bridge.md) |
-| 管理 OpenCode、Codex、服务与权限 | [桌面设置](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#打开桌面设置) · [成员授权](scope-shell.md#在桌面核对成员授权) · [本机限制](scope-shell.md#限制本机-agent) |
-| 换成终端或桌面操作 | [TUI](tui-daily.md) · [Linux 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md) · [路径、时区、主题与键位](settings.md) |
-| 找空闲、移动时间块、重复任务和提醒 | [日历与可用时间](calendar.md) · [专注计时与日报](focus-reports.md) |
-| 查看大纲、依赖、工作项和常用筛选 | [工作区与原生 WorkItem](workitems.md) · [查询、编辑和保存视图](workitem-query.md) |
-| 脚本一次处理多件事 | [标准输入与解锁管道](complete-pipelines.md) · [批次顺序和发布规则](done-batch.md) |
-| 让脚本在服务里运行 | [验证、发布、授权和调度](workflows.md) · [工作流示例](../examples/workflow/README.md) |
+| 开始或继续 | [空库、截止日、解锁](daily-loop.md) · [跨日整理、重开与撤回](resume.md) · [路径、时区、主题与键位](settings.md#markdown-工作台偏好) |
+| 一起安排一天 | [MCP 配置与权限](mcp-daily.md) → [看差异、部分采纳、提交与撤回](day-plans.md) |
+| 找空闲、移动时间块和设置提醒 | [日历与可用时间](calendar.md) · [专注计时与日报](focus-reports.md) |
+| 查看大纲和筛选 | [工作区与原生 WorkItem](workitems.md) · [查询、编辑和保存视图](workitem-query.md) |
+| 脚本和工作流 | [输入与解锁管道](complete-pipelines.md) · [批次顺序和发布规则](done-batch.md) · [授权和调度](workflows.md) · [样本模拟](../examples/workflow/README.md) · [Agent 接入](agent-workflow-bridge.md) |
 
 ## 遇到问题时
 
-- **刚做错一步**。先看[日常撤回和异常恢复](recovery-daily.md)。一次计划决定用[整批撤回](day-plans.md)，文件迁移用[迁移事务](migration.md)。
-- **今天的日期或内容不对**。先查[时区与默认库](settings.md)，再查[服务是否同版](../deploy/systemd/README.md)。外部编辑后可在 TUI 用 `:reload`。
-- **换机器或升级格式**。先查[备份包含哪些数据](storage-and-sync.md)，再做[备份、试恢复和迁移](migration.md)。[离线交换和只读投影](exchange.md)只传递选中的信息。
-- **程序已经写入，客户端没收到结果**。先保留现场，按[业务批次与恢复](vault-plans.md)核对，避免重复提交。工作流的外部效果另看[执行回执](workflows.md)。
+- **写入后失联**。保留原始请求。SQLite 按[请求编号查回执](workspace-root.md#批量完成模拟丢失应答)或重新打开原计划。Markdown 核对[业务批次与恢复](vault-plans.md)。外部程序的执行效果见[执行记录](workflows.md)。查不到回执不能证明失败。
+- **想撤回**。SQLite 先[预览提交](first-project.md#撤回一次完成)或[核对整份计划](workspace-desk.md#找回上一步)。Markdown 按[日常撤回](recovery-daily.md)或[计划撤回](day-plans.md)处理。
+- **库或日期看起来不对**。依次查[实际选择和时区](settings.md)、[运行中的服务](../deploy/systemd/README.md)、[版本配对](compatibility.md)。看到意外的建库提示时停下核对原路径。
+- **换机或升级**。先查[备份范围](storage-and-sync.md)，再做[试恢复和迁移](migration.md)。[离线交换和只读投影](exchange.md)只传递选中的信息。
+
+## 查询接口和处理结果
+
+[18 个公开包](naming.md#cargo-packages) · [Rust SDK](client-sdk.md) · [客户端操作对照](sdk-consumers.md) · [MCP 工具与授权](mcp-daily.md) · [报错和回执](error-contract.md) · [投影样本](contracts/vectors/README.md) · [命令行请求](workspace-root.md)
 
 ## 理解当前实现
 
@@ -69,7 +75,7 @@ Linux 常驻服务供多个已授权进程访问。macOS 和 Windows 的桌面�
 
 ## 产品方向与设计原文
 
-[设计书](design.md)定义产品目标。[统一蓝图](blueprint-review.md)、[工作区决策](workspace-decisions.md)与 [CLI 评估](cli-review.md)保留场景、取舍和候选方案。另见 [TUI 设计系统](tui-design.md)、[RBIC / MAS 草案](standards/README.md)与[参考材料来源](references/README.md)。使用安装包时以同版命令帮助和操作手册为准。
+[设计书](design.md)定义产品目标。[设计检验清单](mcbtodo-design-principles.md)区分使用者、执行者与复核者。[统一蓝图](blueprint-review.md)、[工作区决策](workspace-decisions.md)与 [CLI 评估](cli-review.md)保留场景、取舍和候选方案。另见 [TUI 设计系统](tui-design.md)、[RBIC / MAS 草案](standards/README.md)与[参考材料来源](references/README.md)。使用安装包时以同版命令帮助和操作手册为准。
 
 ## 参与开发
 
@@ -88,6 +94,8 @@ Linux 常驻服务供多个已授权进程访问。macOS 和 Windows 的桌面�
 [返回项目首页](../README.md)
 
 ## 历史发行说明
+
+按[旧版配对表](compatibility.md#历史组合)选择对应说明，仅用来识别保留的程序和原始副本。当前安装看[本次发行](release-0.12.md)。
 
 [0.11.0 版本配对与旧库转换](release-0.11.md)
 

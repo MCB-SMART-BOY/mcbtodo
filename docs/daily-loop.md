@@ -1,23 +1,49 @@
 # 从空库到下一项可执行工作
 
-本页说明 Markdown 路径的日常工作台。Linux 上的单根 SQLite 工作区见[常驻服务与日常命令](workspace-resident.md)和[空库示例](../examples/README.md)。
-
-用两项工作试一次完整流程。先写交付说明，写完才能提交复核。你会看到安排时间、设置截止日和解除阻塞分别改变了什么。
+想把原始工作存成可用编辑器打开的文件，可以试独立 Markdown Vault。你将安排一次交付，核对截止日和排期的区别，再完成前置工作。**影展练习和手机工作区用的是 SQLite**，要在原库继续请回[影展](first-project.md)。本例另开空目录，没有导入、转换或同步步骤。
 
 ## 准备默认工作区
 
-在 Linux 上使用同一份 `mcbtodo` 启动命令行和服务。第一次运行 `mcbtodo init`，检查它打印的配置和 Vault 路径。默认时区是 UTC。要按北京时间排期，在启动服务前把 `~/.config/mcbtodo/config.toml` 中的 `timezone` 设为 `"Asia/Shanghai"`。
+Linux 上用 Bash，先确认 PATH 中的 `mcbtodo --version` 是 0.12.0。照下面顺序操作，保留这个窗口。**本页的 `notes_cli` 只操作临时库。** 使用自己的库前先[确认路径和时区](settings.md#markdown-工作台的数据位置)，不要混用两个库的命令。
 
-如果尚未启动服务，在一个终端运行 `mcbtodo serve`，在同一账户的另一个终端运行 `mcbtodo next`。空库没有输出也是成功。日常命令会写入这个账户的默认 Vault。想先用独立数据练习，可从[示例副本](../examples/README.md)开始。
+```bash
+notes_home=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
+printf '文件库练习目录 %s\n' "$notes_home"
+```
+
+定义一个只在练习目录中执行命令的函数。
+
+```bash
+notes_cli() (
+  set -eu
+  cd "${notes_home:?请先建临时目录}"
+  export HOME="$notes_home"
+  unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR
+  unset MCB_SESSION MCB_RUNTIME_DIR MCB_VAULT
+  exec mcbtodo "$@"
+)
+```
+
+```bash
+notes_cli init
+```
+
+`init` 准备配置和空目录。检查两条路径都在 `$notes_home` 下，配置文件中 `timezone` 默认为 `"UTC"`。想按北京时间排期，可在启动前改临时配置 `$notes_home/.config/mcbtodo/config.toml`，把时区设为 `"Asia/Shanghai"`。本例沿用 UTC。
+
+```bash
+notes_cli serve
+```
+
+保持服务前台运行。**第二个 Bash 窗口**也要能在 PATH 里找到同一程序。执行 `read -r notes_home`，输入刚才打印的目录路径。只复制上面的 `notes_cli` 函数定义，跳过创建目录和初始化。执行 `notes_cli next`。空库没有输出也算成功。若报连接失败，先看上面同一窗口的服务输出，核对工作目录和程序版本。若服务已退出，查明原因后再启动，别另开第二个写入进程。
 
 ## 先走一遍
 
 ### 1. 创建工作，检查先后顺序
 
-```sh
-mcbtodo add 编写交付说明
-mcbtodo add 提交复核 --after 编写交付说明
-mcbtodo why 提交复核
+```bash
+notes_cli add 编写交付说明
+notes_cli add 提交复核 --after 编写交付说明
+notes_cli why 提交复核
 ```
 
 第一项显示 `[ready]`，第二项显示 `[blocked]`。`why` 会列出还没完成的直接前置。多次使用 `--after` 可以指定多个前置，必须全部满足。
@@ -26,42 +52,48 @@ mcbtodo why 提交复核
 
 以下用固定日期，方便在不同日期复现。想安排自己的工作，可把日期换成实际工作日。
 
-```sh
-mcbtodo due 编写交付说明 2026-12-20
-mcbtodo schedule 编写交付说明 2026-12-18T09:00 10:00 --preview
+```bash
+notes_cli due 编写交付说明 2026-12-20
+notes_cli schedule 编写交付说明 2026-12-18T09:00 10:00 --preview
 ```
 
 先核对预览中的日期、时区偏移和冲突。**去掉 `--preview` 就会保存，即使有时间冲突。** 预览不会占位，服务保存时会重新计算重叠。首尾相接允许，移动时排除原时段，同一工作的其他时段及忙碌的重复事件、全天事件仍会参与检查。
 
-```sh
-mcbtodo schedule 编写交付说明 2026-12-18T09:00 10:00
-mcbtodo move 编写交付说明 2026-12-18T09:30 10:30 --preview
-mcbtodo move 编写交付说明 2026-12-18T09:30 10:30
-mcbtodo today --date 2026-12-18
-mcbtodo show 编写交付说明
+```bash
+notes_cli schedule 编写交付说明 2026-12-18T09:00 10:00
+notes_cli move 编写交付说明 2026-12-18T09:30 10:30 --preview
+notes_cli move 编写交付说明 2026-12-18T09:30 10:30
+notes_cli today --date 2026-12-18
+notes_cli show 编写交付说明
 ```
 
-18 日只留下 09:30–10:30 这一段。截止日仍是 20 日。只设置截止的工作不会占用忙碌时间，完成或取消的工作不能再排期。未排期的工作可以在 `mcbtodo next` 或 `mcbtodo review` 找到。
+18 日只留下 09:30–10:30 这一段。截止日仍是 20 日。只设置截止的工作不会占用忙碌时间，完成或取消的工作不能再排期。未排期的工作可以在 `notes_cli next` 或 `notes_cli review` 找到。
 
 ### 3. 完成并转到下一项
 
-```sh
-mcbtodo done 编写交付说明 --ids | mcbtodo show --stdin
-mcbtodo next
+```bash
+notes_cli done 编写交付说明 --ids | notes_cli show --stdin
+notes_cli next
 ```
 
 管道只显示本次解锁的“提交复核”。重复完成同一项不会再次报告解锁。想保留完成事件编号，用 [`done --json`](complete-pipelines.md) 代替这次管道提交。
 
 ### 4. 先记下来，稍后再决定
 
-```sh
-mcbtodo inbox 核对术语
-mcbtodo inbox
-mcbtodo inbox file 核对术语
-mcbtodo inbox --ids
+```bash
+notes_cli inbox 核对术语
+notes_cli inbox
+notes_cli inbox file 核对术语
+notes_cli inbox --ids
 ```
 
-转入前，这条笔记只在收件箱里。转入后会保留正文、标签和来源关联，并从待整理列表消失。要记录字面标题 `file`，用 `mcbtodo inbox -- file`。
+转入前，这条笔记只在收件箱里。转入后会保留正文、标签和来源关联，并从待整理列表消失。要记录字面标题 `file`，用 `notes_cli inbox -- file`。
+
+### 5. 结束练习
+
+在第一个窗口按 Ctrl+C 停止刚才启动的服务。
+
+临时文件仍在 `$notes_home`。下表和其他文件库指南显示的是日常安装的命令名。若要在这个练习库继续，先启动对应服务，把命令开头的 `mcbtodo` 换成 `notes_cli`。
 
 ## 编辑的承诺和边界
 
@@ -76,7 +108,7 @@ mcbtodo inbox --ids
 | 转入收件箱笔记时中断 | 先查来源与目标。工作和来源链接分两步发布。仅当内容仍匹配时，用来源 UUID 重试转入以补齐关联。有分歧时保留两边原文 |
 | 没有收到提交结果 | 先用 `show`、`inbox` 或 `plan show` 核实。详见[错误码与恢复](recovery-daily.md) |
 
-接下来可以[处理昨天留下的工作](resume.md)、[和 Agent 一起排期](day-plans.md)，或切换到[终端](tui-daily.md)和[桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。
+接下来可以[处理昨天留下的工作](resume.md)、[和 Agent 一起排期](day-plans.md)，或在[终端](tui-daily.md#markdown-工作区)打开文件库。图形工作台使用独立的 SQLite 根。
 
 ## 验收记录
 

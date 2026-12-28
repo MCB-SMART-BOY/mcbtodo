@@ -6,6 +6,8 @@
 
 ## 开始使用
 
+**如果正在跟影展练习，请继续用 `film serve` 和 `film` 前缀。** 本节下面的命令面向你选定的日常库。远端脚本请按[会话指南](scope-authorization.md#同机跨账号与跨设备)逐条使用原具名会话和 `--require-remote`，避免意外访问本机默认库。
+
 安装[配套核心](compatibility.md)，命令行和服务使用同一文件。首次练习先用[独立 HOME](first-project.md#换到终端或桌面)，源码演练可看[发布准备示例](../examples/README.md)。在自己的默认路径 `~/.mcbtodo/vault` 建库时，先停止该账户下的服务，确认目标目录为空或不存在。在第一个终端执行以下命令。
 
 ```sh
@@ -36,7 +38,7 @@ mcbtodo serve
 1. [CLI](../apps/mcbtodo/src/workspace_cli.rs)和[日常入口](../apps/mcbtodo/src/daily/workspace.rs)生成同一类请求。先读完管道，再申请持有权。没有监听者时可本地独占执行相同的应用服务。连接被接纳后，超时、错误根、权限失败和断流都不会触发本地重交。`calendar --daemon` 强制走服务。单次离线 `status` 的计数只反映该进程。
 2. [Daemon](../apps/mcbtodo-daemon/src/workspace.rs)验证同用户和规范路径，四个 I/O 线程收发有界消息，每次收发给 10 秒，客户端连接与收发总预算 60 秒。[协议](../crates/protocol/src/workspace.rs)用 64 KiB 分片传递最多 65 MiB 的完整封装。命令排入一个 Meros Runtime。所有者串行读写，慢客户端在所有者外等待。
 3. [Vault](../crates/vault/src/workspace.rs)验证标记、持有权、文件身份与 SQLite 外部变更，按请求 UUID 和内容查回执。已有决议立即返回。新意图必须匹配根、世代、序号和摘要。[领域层](../crates/domain/src/workspace/daily.rs)合并同一项的属性、同一对依赖的最终意图。单叶插入、局部属性和边变更可增量规划。复杂结构批次仍需构造候选、核对归属与图，并复用验证过的结果。
-4. [SQLite](../crates/storage-sqlite/src/workspace.rs)在一个事务持久化当前行、事件、变化、游标与回执。同步[决议确认记录](workspace-commit.md#怎样判断是否丢失提交)后才安装内存结果。[应用服务](../crates/application/src/workspace.rs)用已有前后值、解锁与重新阻塞集合分类一次。无净变更保留决议，不推进业务游标。丢失应答时在同一世代按原请求查询或重试。结果未知时 CLI 返回 7。数据库提交或后续确认无法核实时，Daemon 终止服务，重开核验后按同键恢复。
+4. [SQLite](../crates/storage-sqlite/src/workspace.rs)在一个事务持久化当前行、事件、变化、游标与回执。同步[决议确认记录](workspace-commit.md#怎样判断是否丢失提交)后才安装内存结果。[应用服务](../crates/application/src/workspace.rs)用已有前后值、解锁与重新阻塞集合分类一次。无净变更保留决议，不推进业务游标。丢失应答时先沿用原身份、范围和世代按原请求查询，不要自动重发。结果未知时 CLI 返回 7。数据库提交或后续确认无法核实时，Daemon 终止服务，重开核验后按同键恢复。
 5. [视图](../crates/application/src/workspace/views.rs)只取所需索引。今日、回顾和日历共享日期索引并读取领域阻塞计数。只有下一步和工作台需要可执行顺序。工作台一次取得同游标的行，再按需要归类。跨日切换、时区和夏令时不产生提交。
 
 Meros 提供分区执行、确定性 DAG 和进程内变化窗口。根身份、事务、工作状态、依赖含义、索引和恢复策略由 mcbtodo 管理。运行时票据只表达作业交付。进程重启后能查回的事实由持久化决议确定。

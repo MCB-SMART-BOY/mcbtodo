@@ -4,7 +4,7 @@
 
 [核心 0.12.0 和 SDK 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) · [版本检查、升级与回退](../docs/release-0.12.md) · [系统包工作流](https://github.com/MCB-SMART-BOY/mcbtodo/actions/workflows/suite.yml) · [English quick start](../README.md#english-quick-start)
 
-**核心 0.12.0、SDK 0.13.0 和 [Desktop 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0) 使用工作区 IPC 13。** 运行 `mcbtodo --build-info`，使用桌面时也运行 `mcbtodo-desktop --build-info`。确认两端的 `workspace_ipc` 为 `13`，`workspace_contract` 为 `segments-v2.plan-set-v2.vault-v1.errors-v1`。
+只想在终端试用，可以直接跳到[Linux 解压步骤](#按平台安装)。升级前先查[当前与历史配对](../docs/compatibility.md)，核对将要运行的服务、程序路径、协议和完整契约。保留原程序和旧库备份。
 
 在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.12.0' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。已有 SQLite 工作区请先停服、备份并核对[旧工作区转换](../docs/scope-authorization.md#旧工作区转换)要求。
 
@@ -19,9 +19,7 @@
 | Linux 终端和服务 | `mcbtodo-linux-<架构>.tar.gz` 包含核心、用户服务单元和许可文件 |
 | 开发自有客户端 | `mcbtodo-client-0.13.0.tar.gz` 提供 Rust SDK 源码，按[客户端说明](../crates/client/README.md)接入服务 |
 | 单独管理系统包 | 核心 0.12.0 的 DEB 和 RPM 提供 `mcbtodo-workspace-ipc-13-segments-v2.plan-set-v2.vault-v1.errors-v1`。核心可单独安装。已安装桌面时，请先核对它依赖的完整能力名 |
-| 保留 IPC 12 组合 | [核心 0.11.0、SDK 和 Desktop 0.12.0](../docs/release-0.11.md) 请与切换前的完整工作区一同保留 |
-| 保留 IPC 9 组合 | [核心 0.10.1、SDK 0.11.1](../docs/release-0.10.1.md) 配 Desktop [0.11.1](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/v0.11.1) 至 [0.11.4](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/v0.11.4)。旧核心包提供 `mcbtodo-workspace-ipc-9` |
-| 保留 IPC 5 组合 | [核心 0.9.1、SDK 0.10.1 和 Desktop 0.10.1](../docs/release-0.9.1.md) 沿用原工作区，见[当时的安装说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#按平台安装) |
+
 
 **区分发行来源。** 核心仓库的[原始 v0.7.0 资产](#v070)保持不变。下载该批文件时使用其 `provenance-linux-<架构>.json` 和 `compatibility-linux-<架构>.json`。桌面拆分后，从各自的发布页核对仓库、标签、提交、平台、协议、构建配置以及程序和归档的 SHA-256。同名、同版本的文件也要核对来源。
 
@@ -51,20 +49,26 @@
 | Windows | `mcbtodo-cli-windows-<架构>.zip` |
 | Android | 正式工作台自带本地核心。请按[应用 ID 选择迁移方式](../apps/android/README.md)，公开旧版可同签名覆盖安装，`.preview` 和 Desktop Lab 各自迁出。请勿先卸载或清除数据 |
 
-试用 Linux 核心时，从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)下载对应归档和同名 `.sha256` 文件，核对来源后在下载目录运行。以下命令将程序解压到临时目录，仅查看版本和帮助。
+试用 Linux 核心时，从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)下载对应归档和同名 `.sha256` 文件，核对来源后在下载目录的 Bash 里逐行执行。若校验失败请停下，重新核对下载、版本和架构。下例只改变当前 Bash 的 PATH，不安装系统服务。
 
-```sh
+```bash
 archive="mcbtodo-linux-$(uname -m).tar.gz"
 sha256sum -c "$archive.sha256" || exit 1
 prefix=$(mktemp -d "$HOME/mcbtodo-trial.XXXXXXXX") || exit 1
 tar -xzf "$archive" -C "$prefix" || exit 1
-"$prefix/usr/bin/mcbtodo" --version
-"$prefix/usr/bin/mcbtodo" help today
+export PATH="$prefix/usr/bin:$PATH"
+type -P mcbtodo
+mcbtodo --version
+mcbtodo help today
 ```
+
+输出路径应以刚解压的 `$prefix/usr/bin` 开头，版本应为 `mcbtodo 0.12.0`。接着在同一窗口试[完成与撤回](../docs/first-project.md)。另开窗口后要重新设置 PATH。Linux 归档的许可证和第三方通知在 `usr/share/licenses/mcbtodo/`。
 
 长期使用时请选固定路径。归档自带的用户单元调用 `/usr/bin/mcbtodo serve`。手动安装到其他目录需要按[服务路径说明](../deploy/systemd/README.md)生成并检查单元。
 
 ## Release source
+
+**下载过 0.12.0 的构建源码包？** 该附件只选取部分文档。要看同版的完整说明，请从[对应 Git 标签的手册](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/README.md)进入。发布件中通知页指向包外的链接可从标签下的[原文](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/third-party-notices.md)打开。源码、工作区测试夹具和发行验证请使用完整 Git 检出。
 
 以下是拆分后的流程。核心和桌面各自从干净的版本标签独立构建。确认 GitHub 上的提交与本地 HEAD 一致。在 Linux 的 x86_64 和 AArch64 主机上分别执行[发布准备](../.github/workflows/release-preparation.yml)和 [CI](../.github/workflows/ci.yml)。以下命令只验证并生成文件，不会上传。请为每次正式发行指定尚不存在的输出目录。
 

@@ -4,6 +4,16 @@
 
 本文描述[核心 0.12.0 与 SDK 0.13.0](error-contract.md)。[同一个模型](meros-integration.md)定义实时任务图和导出投影的对象与关系。Desktop 0.13.0 使用工作区 IPC 13。Desktop 0.10.1 使用工作区 IPC 5，配套的核心与 SDK 见[历史版本说明](release-0.9.1.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
 
+## 为什么完成和解锁共用一次决定
+
+在[影展练习](first-project.md)里，核对字幕的人只确认了一件工作。试放员看到的“可以开始”来自同一份前置状态。若每个客户端各改一份清单，断线、换人或撤回后就得再判断哪份清单可信。
+
+1. 提交方带上身份、范围、读到的版本和这次操作的编号。服务核对当前授权和前置关系。
+2. [工作区事务](workspace-commit.md)把变化和回执一起保存。即使回包丢了，提交方也能按原请求查证。工作编号无法区分对这项工作做过的多次修改。
+3. [读者](workspace-resident.md#两种追赶语义)凭游标更新显示。执行记录、工作状态与日历排期各有自己的用途。撤回完成会改变现在能做的事，仍保留原决定。
+
+这需要有人维护真实的前置关系，并让同一根只有一个持有者。各客户端看到的内容也会因范围和刷新时间而异。未接入的放映设备不会自动停止。更多边界见[授权](scope-authorization.md)、[外部执行](workflows.md)和[存储](storage-and-sync.md)。
+
 ## 一个核心程序，多个进程
 
 CLI、Shell、TUI、MCP 和交互式 Agent 使用[按需选择能力的 Rust SDK](client-sdk.md)。服务和宿主命令共用工作区 IPC 13 和 `segments-v2.plan-set-v2.vault-v1.errors-v1`。Worker 私有协议保持 v2，[资料来源](vault-sources.md)单独使用资源协议 v1。在对外契约不变的前提下，核心可独立升级。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。

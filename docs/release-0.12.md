@@ -11,13 +11,7 @@
 
 ## 版本与下载
 
-| 入口 | 版本 | 安装要点 |
-| --- | --- | --- |
-| [核心与终端](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) | 0.12.0 | [选平台和架构](../distro/README.md#按平台安装)，按对应 SHA-256 核对下载 |
-| [Desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0) | 0.13.0 | macOS 和 Windows 便携版将同架构核心放在应用旁。Windows MSI 默认含私有核心，工作区放在本地 NTFS 卷 |
-| [Android GPUI](#android) | 0.13.0 | 应用自带核心，保留已安装应用及数据 |
-| [Rust SDK](client-sdk.md) | 0.13.0 | 重新编译客户端，按阶段、原因和回执处理写入 |
-| [可选邮件来源](https://github.com/MCB-SMART-BOY/mcbmail/releases/tag/v0.2.0) | 0.2.0 | 在支持的平台上单独启用[资料来源](vault-sources.md) |
+[按平台选文件并核对 SHA-256](../distro/README.md#按平台安装)。已有数据时先查[程序和数据配对表](compatibility.md)。手机使用[带核心的独立 APK](#android)。自己写应用时，从[SDK 示例](client-sdk.md)开始。
 
 Windows 程序和 MSI 没有发布者签名。macOS 应用使用临时签名，未经 Apple 公证。遵循设备的信任策略。Linux 支持常驻服务和外部 Agent。macOS 和 Windows 的桌面窗口在同一个进程内共享私有连接。
 
@@ -37,10 +31,13 @@ Windows 程序和 MSI 没有发布者签名。macOS 应用使用临时签名，�
 
 ## 可转换的 SQLite 工作区
 
-IPC 版本用于程序间通信。SQLite 能否打开取决于清单、数据库契约和完整历史。此版沿用 0.11.0 的 SQLite 格式和[可转换的旧格式清单](release-0.11.md#可转换的-sqlite-工作区)。仅对受支持的旧格式执行离线 `mcbtodo upgrade 源根 新根`。按[迁移指南](migration.md#升级旧-sqlite-工作区)核对新根再切换，重新授权并签发会话。未知格式保留原件，勿手改清单。Markdown 库单独使用[转换演练](vault-markdown.md)。
+IPC 版本用于程序间通信。SQLite 能否打开取决于清单、数据库契约和完整历史。[清单识别代码](../crates/platform/src/workspace/manifest.rs)不根据 IPC 号猜测磁盘格式。此版沿用 0.11.0 的 SQLite 格式和[可转换的旧格式清单](release-0.11.md#可转换的-sqlite-工作区)。仅对受支持的旧格式执行离线 `mcbtodo upgrade 源根 新根`。按[迁移指南](migration.md#升级旧-sqlite-工作区)核对新根再切换，重新授权并签发会话。未知格式保留原件，勿手改清单。Markdown 库单独使用[转换演练](vault-markdown.md)。
 
 ## Android
 
 从 [android-v0.13.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0) 下载 `mcbtodo-android-0.13.0.apk`，与 `SHA256SUMS-android` 核对。一个包支持 Android 8.0 及以上 ARM64 和 x86_64 设备。手机上的工作区独立保存在本机。
 
 从 GPUI 0.12.0 更新时，先在应用内核对未决操作并导出备份，确认已回读、条数和摘要正确，妥善保管未加密的备份。正式包名为 `io.github.mcbsmartboy.mcbtodo`，版本码从 5 升至 6。直接覆盖更新，再核对原工作区和回执。若要求卸载、签名不符或提示重新建库，立即停止，保留原应用和数据。旧原生版或预览版请先按[对应迁出说明](../apps/android/README.md)识别来源。
+
+
+本版在 ARM64 Android 17 Cuttlefish 和 x86_64 API 35 模拟器上做过验证。ARM64 演练还检查了从原版覆盖升级和显式恢复后的历史。实体设备的系统文件选择器与后台限制可能不同。

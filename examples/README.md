@@ -9,12 +9,16 @@
 从仓库根目录依次运行。若只想检查整个流程，直接执行 `cargo xtask smoke resident`。它还会启动并重启真实 Daemon，核对回执、变化页、撤回和重新打开的结果。
 
 ```bash
-cargo build --locked -p mcbtodo --bin mcbtodo
+cargo +stable build --locked -p mcbtodo --bin mcbtodo
 bin=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
-demo=$(mktemp -d)
-demo_mcb() {
-    HOME="$demo" XDG_CONFIG_HOME="$demo/config" "$bin/mcbtodo" "$@"
-}
+demo=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
+demo_mcb() (
+    : "${demo:?请先创建演练目录}"
+    export HOME="$demo" XDG_CONFIG_HOME="$demo/config"
+    export XDG_DATA_HOME="$demo/data" XDG_CACHE_HOME="$demo/cache" XDG_STATE_HOME="$demo/state"
+    unset MCB_SESSION MCB_VAULT MCB_RUNTIME_DIR XDG_RUNTIME_DIR
+    "$bin/mcbtodo" "$@"
+)
 demo_day() {
     demo_mcb --timezone Asia/Shanghai "$@"
 }
@@ -46,13 +50,21 @@ demo_mcb workspace apply < "$demo/request.json" > "$demo/receipt.json"
 jq '{completed, unlocked, commit}' "$demo/receipt.json"
 demo_mcb next --ids
 demo_mcb workspace changes --after - < "$demo/base.json" | jq '.batches | length'
-demo_mcb undo "$(jq -er '.commit' "$demo/receipt.json")"
-demo_mcb workspace apply < "$demo/request.json" | cmp - "$demo/receipt.json"
+commit=$(jq -er '.commit' "$demo/receipt.json")
+demo_mcb undo "$commit" --preview --json > "$demo/undo.json"
+jq '{changes, conflicts}' "$demo/undo.json"
+```
+
+确认只有两件工作回到未完成，`conflicts` 为空。批量撤回需要先审阅，再提交原预览的证明。不要重复发送批量完成请求。
+
+```bash
+demo_mcb undo "$commit" --confirm "$(jq -er .proof "$demo/undo.json")"
+demo_mcb workspace receipt "$(jq -er .request_id "$demo/request.json")" | cmp - "$demo/receipt.json"
 demo_mcb next --ids
 printf '演示库 %s\n' "$demo/.mcbtodo/vault"
 ```
 
-第一次 `next` 只列发送通知，变化页含一笔提交。撤回后按原请求重试，回执相同，最后一次 `next` 只列编写说明。以上命令可以独立执行。要在此库上保留常驻索引，在这个终端前台运行 `HOME="$demo" XDG_CONFIG_HOME="$demo/config" "$bin/mcbtodo" serve`，另一个终端使用相同的 HOME 和配置目录。
+第一次 `next` 只列发送通知，变化页含一笔提交。撤回后查原请求编号，回执相同，最后一次 `next` 只列编写说明。所有代码块按顺序在同一个 Bash 里执行。要在此库上保留常驻索引，在这个终端前台运行 `demo_mcb serve`，另一个终端使用相同的 `demo` 和 `bin` 路径，重新定义两个函数，用 `demo_mcb workspace head` 核对根。
 
 <a id="用-workflow-路由测试结果"></a>
 
