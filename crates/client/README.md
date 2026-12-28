@@ -3,10 +3,10 @@
 A blocking Rust SDK for reading an mcbtodo workspace, previewing changes and
 checking what the service actually saved.
 
-[API](https://docs.rs/mcbtodo-client/0.13.0/mcbtodo_client/) ·
+[API](https://docs.rs/mcbtodo-client/0.14.0/mcbtodo_client/) ·
 [First read](#install) · [Lost reply](#dispatch-and-recovery) ·
-[SDK guide in Chinese](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/client-sdk.md) ·
-[Downloads](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)
+[SDK guide in Chinese](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/docs/client-sdk.md) ·
+[Downloads](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.1)
 
 Can the projectionist start the full screening? The board can show **two**
 items while only the subtitle check is ready. Read `Row::ready()` for the
@@ -19,16 +19,16 @@ and authorization decisions to the core. Use the [host adapters](#optional-featu
 for desktop windows on Linux and Windows. On macOS, build and test the matching core yourself.
 Make blocking calls off the UI thread.
 For a command-line workflow without Rust, start with the
-[core CLI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/README.md).
+[core CLI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/README.md).
 
 ## Install
 
-Pair SDK **0.13.0** and Desktop **0.13.0** with core **0.12.0**.
+Pair SDK **0.14.0** and Desktop **0.14.0** with core **0.12.1**.
 Check `mcbtodo --build-info` for `workspace_ipc` **13** and
 `workspace_contract` `segments-v2.plan-set-v2.vault-v1.errors-v1`.
 Compare these fields with `WORKSPACE_IPC` and `WORKSPACE_CONTRACT`.
 Stop older services before switching. For existing data, read the
-[upgrade and rollback instructions](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/release-0.12.md#升级和回退)
+[upgrade and rollback instructions](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/docs/release-0.12.1.md#升级和回退)
 and back up the workspace first.
 
 For this Linux example, install stable Rust and put the matching `mcbtodo`
@@ -40,17 +40,17 @@ executable on PATH. Choose one starting point.
 ```bash
 cargo new --bin film-board
 cd film-board
-cargo add mcbtodo-client@=0.13.0
+cargo add mcbtodo-client@=0.14.0
 ```
 
-* **Portable SDK.** Extract `mcbtodo-client-0.13.0.tar.gz` from the
-  [same release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0).
+* **Portable SDK.** Extract `mcbtodo-client-0.14.0.tar.gz` from the
+  [same release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.1).
   In the extracted directory containing `Cargo.toml`, keep the supplied
   `src/main.rs` and skip to the Bash block below. It builds `sdk-daily`
   from six bundled mcbtodo packages. The bundle needs a native build
   toolchain and access to third-party dependencies or their Cargo cache.
 
-For an existing Rust application, use `mcbtodo-client = "=0.13.0"` under
+For an existing Rust application, use `mcbtodo-client = "=0.14.0"` under
 `[dependencies]` and keep the application's lockfile.
 
 ## Connect and read
@@ -92,7 +92,7 @@ contains the sample workspace and build output.
   echo "$demo"
   cargo build --locked --target-dir "$demo/build"
   reader="$demo/build/debug/film-board"
-  if [[ -f sdk/mcbtodo-client-0.13.0/Cargo.toml ]]; then
+  if [[ -f sdk/mcbtodo-client-0.14.0/Cargo.toml ]]; then
     reader="$demo/build/debug/sdk-daily"
   fi
 
@@ -120,7 +120,7 @@ once you have checked the result.
 To try a write, keep the extracted SDK directory and start the
 [two-terminal exercise in Chinese](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/examples/sdk-daily/README.md)
 from the beginning. Terminal A creates a **fresh workspace** and keeps its
-service running. In terminal B, use the extracted `mcbtodo-client-0.13.0/`
+service running. In terminal B, use the extracted `mcbtodo-client-0.14.0/`
 directory and the new path from A. Check for `0 visible items at sequence 0`
 before adding work. The exercise uses `preview`, then `complete`. Press Enter
 to cancel or type the exact request ID to confirm. After a lost reply, use
@@ -130,7 +130,7 @@ A connection failure calls for checking the service log, paths and contract.
 `Credentials::from_env()` reads `MCB_SESSION` if set, otherwise it tries the
 local owner cookie. An invalid ticket fails closed. For a named session,
 pass `Credentials::from_file(ticket)?`. For a
-[Linux TLS ticket](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/scope-authorization.md#同机跨账号与跨设备),
+[Linux TLS ticket](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/docs/scope-authorization.md#同机跨账号与跨设备),
 use `Endpoint::remote()` with that ticket. Its address and trust anchor
 stay together. A remote failure never redirects a write to a local workspace.
 
@@ -252,7 +252,7 @@ explicitly choose a restricted connection instead.
 Enable `interactive` and open a `workspace::ToolSession` for a named,
 non-admin member in the assigned item's home scope. The trusted host keeps
 the member's read/write ticket and exposes only the
-[single-work MCP stream](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/mcp-daily.md#allow-run).
+[single-work MCP stream](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/docs/mcp-daily.md#allow-run).
 The ticket still grants ordinary read/write access. Processes under the
 same OS account share that account's access to files.
 
@@ -296,7 +296,7 @@ Show the actual text and destination returned by `Desk::review_for_agent`.
 Dropping the review cancels the operation. An explicit `ask` sends a single
 question without tools or chat history. Encoded material and question together
 must fit within 64 KiB. The model provider may retain input. See the
-[resource lifecycle and fixtures](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/vault-sources.md).
+[resource lifecycle and fixtures](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/docs/vault-sources.md).
 
 ## Development
 
@@ -307,7 +307,7 @@ review and revoked grants against a temporary service. Include both
 versions and a minimal synthetic example when reporting a bug. For
 vulnerabilities, follow the security policy and keep details private.
 
-[Contributing](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/CONTRIBUTING.md) ·
+[Contributing](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/CONTRIBUTING.md) ·
 [Report a problem](https://github.com/MCB-SMART-BOY/mcbtodo/issues) ·
-[Security](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/SECURITY.md) ·
-[Apache-2.0](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/LICENSE)
+[Security](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/SECURITY.md) ·
+[Apache-2.0](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/LICENSE)

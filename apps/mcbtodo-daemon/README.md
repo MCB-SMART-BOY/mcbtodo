@@ -4,10 +4,10 @@
 
 连接端可能在握手阶段退出，也可能在提交后丢失应答。前一种情况不得派发业务命令，后一种要查原请求。下例验证未完成握手的连接不会派发命令或中止服务。
 
-在 Linux 完整检出的 [mcbtodo v0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0) 仓库根目录验证，应看到此用例通过。
+在 Linux 完整检出的 [mcbtodo v0.12.1](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.1) 仓库根目录验证，应看到此用例通过。
 
 ```sh
 cargo +stable test --locked -p mcbtodo-daemon --lib disconnect_during_handshake_never_dispatches_or_stops_the_service
 ```
 
-[服务启动和客户端连接](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/workspace-resident.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/apps/mcbtodo-daemon/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.13.0)
+[服务启动和客户端连接](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/docs/workspace-resident.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.1/apps/mcbtodo-daemon/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.14.0)

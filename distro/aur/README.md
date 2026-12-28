@@ -15,9 +15,9 @@
 grep -E '^[[:space:]]*(pkgver|pkgrel|provides|conflicts) =' distro/aur/.SRCINFO distro/aur-bin/.SRCINFO
 ```
 
-核对 0.12.0-1 时，两份配方都应有 `pkgver = 0.12.0`、`pkgrel = 1`，并提供下面的完整 IPC 能力。若看到 0.11.0 或 IPC 12，请先核对配方出处，别靠改版本号强行配对。发行用的构建源码包没有这两份 `.SRCINFO`，不能在解包目录做配方维护。
+核对 0.12.1-1 时，两份配方都应有 `pkgver = 0.12.1`、`pkgrel = 1`，并提供下面的完整 IPC 能力。若看到 0.11.0 或 IPC 12，请先核对配方出处，别靠改版本号强行配对。发行用的构建源码包没有这两份 `.SRCINFO`，不能在解包目录做配方维护。
 
-**核对配方版本。** [核心 0.12.0](../../docs/release-0.12.md) 对应 `mcbtodo-workspace-ipc-13-segments-v2.plan-set-v2.vault-v1.errors-v1`。安装前请核对实际配方的 `.SRCINFO` 中的 `pkgver` 和 `provides`。
+**核对配方版本。** [核心 0.12.1](../../docs/release-0.12.1.md) 对应 `mcbtodo-workspace-ipc-13-segments-v2.plan-set-v2.vault-v1.errors-v1`。安装前请核对实际配方的 `.SRCINFO` 中的 `pkgver` 和 `provides`。
 
 `v0.12.0` 标签里的 `distro/aur` 与 `distro/aur-bin` 各有两类文件。
 

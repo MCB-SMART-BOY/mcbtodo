@@ -4,7 +4,7 @@
 
 第一次使用可先做[影展练习](mcp-first-run.md)。你将在空目录里扮演两方，完成一次查询、确认和撤回。已有项目请按下表选权限，再[连接服务](#连接默认工作区)。如果刚提交的修改没有应答，先[查原回执](#应答丢失时怎么核对)。
 
-这里讲 MCP 客户端通过标准输入输出调用 mcbtodo。[当前组合](compatibility.md#当前组合)是核心 0.12.0、SDK 和桌面端 0.13.0、工作区 IPC 13。下表用于 SQLite。已有 Markdown 目录请直接看[独立的 Markdown Vault](#独立的-markdown-vault)。要从 mcbtodo 启动外部 Agent，见[出站 Agent](agent-adapter.md)。
+这里讲 MCP 客户端通过标准输入输出调用 mcbtodo。[当前组合](compatibility.md#当前组合)是核心 0.12.1、SDK 和桌面端 0.14.0、工作区 IPC 13。下表用于 SQLite。已有 Markdown 目录请直接看[独立的 Markdown Vault](#独立的-markdown-vault)。要从 mcbtodo 启动外部 Agent，见[出站 Agent](agent-adapter.md)。
 
 | 要委托的事 | `mcp serve` 额外参数 | 给具名成员的授权 |
 | --- | --- | --- |

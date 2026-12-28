@@ -6,7 +6,7 @@
 
 ## 运行独立示例
 
-**想先看到结果**，在 Linux 上按[两个终端的影展练习](../examples/sdk-daily/README.md)从临时空库开始。使用 [0.12.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)中的核心程序和 `mcbtodo-client-0.13.0.tar.gz`，也可以使用源码中的 `examples/sdk-daily`。练习包含一次取消、一次确认和一次撤回。
+**想先看到结果**，在 Linux 上按[两个终端的影展练习](../examples/sdk-daily/README.md)从临时空库开始。使用 [0.12.1 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.1)中的核心程序和 `mcbtodo-client-0.14.0.tar.gz`，也可以使用源码中的 `examples/sdk-daily`。练习包含一次取消、一次确认和一次撤回。
 
 | 演练进度 | `sdk-daily` 看到的看板 | 从服务核对 |
 |---|---|---|
@@ -22,10 +22,10 @@
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.13.0"
+mcbtodo-client = "=0.14.0"
 ```
 
-SDK 0.13.0、Desktop 0.13.0 配套核心 0.12.0。先比对 `mcbtodo --build-info` 与 SDK 的 `WORKSPACE_IPC`、`WORKSPACE_CONTRACT`，应为 `13` 与 `segments-v2.plan-set-v2.vault-v1.errors-v1`。`SDK_VERSION` 标识实际链接的包版本。服务端构建号可供排查，握手还会验证能力、票据、库类型和身份。遇到旧进程先查看[配套关系](compatibility.md#当前组合)，不要直接转换数据库。
+SDK 0.14.0、Desktop 0.14.0 配套核心 0.12.1。先比对 `mcbtodo --build-info` 与 SDK 的 `WORKSPACE_IPC`、`WORKSPACE_CONTRACT`，应为 `13` 与 `segments-v2.plan-set-v2.vault-v1.errors-v1`。`SDK_VERSION` 标识实际链接的包版本。服务端构建号可供排查，握手还会验证能力、票据、库类型和身份。遇到旧进程先查看[配套关系](compatibility.md#当前组合)，不要直接转换数据库。
 
 ### 创建会话
 
@@ -203,7 +203,7 @@ Linux 桌面启用 `host,native-agent`。先读[由人安排工作](human-led-wo
 
 在线 Markdown 的 `daily`、`WorkspacePaths`、`DailyQuery` 和 `DailyResult` 可以从 `mcbtodo_client::daemon_client::markdown` 一起导入。所有 SDK 特性都排除核心存储。
 
-[默认依赖](../crates/client/Cargo.toml)通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和平台适配。默认路径不引入应用层、工作区 SQLite 存储、执行器、终端和 GUI。[Desktop 0.13.0 清单](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/4c177f998fc8eaf36f76a68b21135896d5aeffca/Cargo.toml)选择 `host,interactive,native-agent,markdown,msgvault`，默认特性 `vault-sources` 启用 `vault-service`。
+[默认依赖](../crates/client/Cargo.toml)通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和平台适配。默认路径不引入应用层、工作区 SQLite 存储、执行器、终端和 GUI。[Desktop 清单](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/Cargo.toml)选择 `host,interactive,native-agent,markdown,msgvault`，默认特性 `vault-sources` 启用 `vault-service`。
 
 ### 选择外部资料
 
@@ -222,7 +222,7 @@ Linux 桌面启用 `host,native-agent`。先读[由人安排工作](human-led-wo
 
 ### 从源码验证
 
-如果在相邻应用中联调，按[本地开发布局](../CONTRIBUTING.md#在本地运行)改用 `mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.13.0" }`。正式应用使用发布版本及对应注册表锁。跨仓检查见[依赖维护](dependency-maintenance.md#desktop-gui-dependencies)。
+如果在相邻应用中联调，按[本地开发布局](../CONTRIBUTING.md#在本地运行)改用 `mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.14.0" }`。正式应用使用发布版本及对应注册表锁。跨仓检查见[依赖维护](dependency-maintenance.md#desktop-gui-dependencies)。
 
 在 mcbtodo 仓库根目录使用 stable Rust。先检查文档示例与默认依赖，再运行 Linux 真实服务演练。
 

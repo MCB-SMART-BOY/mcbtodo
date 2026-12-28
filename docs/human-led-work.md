@@ -41,7 +41,7 @@ Agent 使用你的本机工作环境，可能读写文件、联网。它自身�
 
 ## 在终端演练一次交接
 
-在 Linux 上[安装核心](../distro/README.md)，确认 PATH 里有 mcbtodo 0.12.0、Bash 和 jq。你将分别扮演自己和校对助手，使用真实的工作区服务、两种身份和一份共享计划。练习不会调用模型、发送通知或启动桌面。日期固定，便于核对。
+在 Linux 上[安装核心](../distro/README.md)，确认 PATH 里有 mcbtodo 0.12.1、Bash 和 jq。你将分别扮演自己和校对助手，使用真实的工作区服务、两种身份和一份共享计划。练习不会调用模型、发送通知或启动桌面。日期固定，便于核对。
 
 ### 1. 只把练习数据放进新目录
 
@@ -60,7 +60,7 @@ set -euo pipefail
 umask 077
 cd "$GUIDE_HOME"
 test "$PWD" = "$HOME"
-mcbtodo --build-info | jq -e 'select(.version == "0.12.0" and .workspace_ipc == 13)'
+mcbtodo --build-info | jq -e 'select(.version == "0.12.1" and .workspace_ipc == 13)'
 mcbtodo workspace init 演练
 mcbtodo serve >service.log 2>&1 &
 service=$!

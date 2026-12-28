@@ -4,7 +4,7 @@
 
 子进程如果在开始后退出，外部效果可能已经发生。此时应记录结果未明，由人核对。下例在监督它的服务库中验证重启后仍不会重放这次尝试。
 
-在 Linux 完整检出的 [mcbtodo v0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0) 仓库根目录执行。测试需要 `/usr/bin/bash`、`/usr/bin/bwrap` 和可用的非特权用户命名空间。先编译真实的核心程序，测试会从同一构建目录找到它。自定义构建目录时，显式将 `MCBTODO_TEST_CORE` 设为刚生成的可执行文件绝对路径。
+在 Linux 完整检出的 [mcbtodo v0.12.1](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.1) 仓库根目录执行。测试需要 `/usr/bin/bash`、`/usr/bin/bwrap` 和可用的非特权用户命名空间。先编译真实的核心程序，测试会从同一构建目录找到它。自定义构建目录时，显式将 `MCBTODO_TEST_CORE` 设为刚生成的可执行文件绝对路径。
 
 ```sh
 cargo +stable build --locked -p mcbtodo --bin mcbtodo
@@ -13,4 +13,4 @@ cargo +stable test --locked -p mcbtodo-daemon --lib worker_crash_after_start_bec
 
 应有一个用例通过。若提示找不到 Worker，检查第一条命令是否成功，确认两次命令的构建目录和配置相同。
 
-[追踪尝试和执行回执](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/workflows.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/apps/mcbtodo-worker/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.13.0)
+[追踪尝试和执行回执](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/docs/workflows.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.1/apps/mcbtodo-worker/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.14.0)
