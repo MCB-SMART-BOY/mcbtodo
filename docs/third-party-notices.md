@@ -7,8 +7,8 @@ own code and documentation remain under Apache-2.0 as stated in the root
 
 ## Local model discovery
 
-The client uses the Apache-2.0 option for `ureq` 3.6.0,
-`ureq-proto` 0.7.2, `utf8-zero` 0.8.1, `percent-encoding` 2.3.2,
+The client uses the Apache-2.0 option for `ureq` 3.6.1,
+`ureq-proto` 0.7.3, `utf8-zero` 0.8.1, `percent-encoding` 2.3.2,
 `http` 1.6.0 and `httparse` 1.10.1. The MIT license for
 [bytes 1.12.2](https://crates.io/crates/bytes/1.12.2) follows.
 
@@ -144,49 +144,22 @@ export tool use the Apache-2.0 option in this distribution.
 | [`filetime`](https://crates.io/crates/filetime/0.2.30) | 0.2.30 |
 | [`hex`](https://crates.io/crates/hex/0.4.3) | 0.4.3 |
 | [`sha2`](https://crates.io/crates/sha2/0.11.3) | 0.11.3 |
-| [`jni`](https://crates.io/crates/jni/0.21.1) | 0.21.1 |
+| [`jni`](https://crates.io/crates/jni/0.22.5) | 0.22.5 |
+| [`jni-macros`](https://crates.io/crates/jni-macros/0.22.5) | 0.22.5 |
 | [`jni-sys`](https://crates.io/crates/jni-sys/0.3.1) | 0.3.1 |
 | [`jni-sys`](https://crates.io/crates/jni-sys/0.4.1) | 0.4.1 |
 | [`jni-sys-macros`](https://crates.io/crates/jni-sys-macros/0.4.1) | 0.4.1 |
-| [`cesu8`](https://crates.io/crates/cesu8/1.1.0) | 1.1.0 |
+| [`simd_cesu8`](https://crates.io/crates/simd_cesu8/1.2.1) | 1.2.1 |
 | [`ndk-sys`](https://crates.io/crates/ndk-sys/0.6.0+11769913) | 0.6.0+11769913 |
 | [`roxmltree`](https://crates.io/crates/roxmltree/0.21.3) | 0.21.3 |
-| [`thiserror`](https://crates.io/crates/thiserror/1.0.69) | 1.0.69 |
-| [`thiserror-impl`](https://crates.io/crates/thiserror-impl/1.0.69) | 1.0.69 |
-| [`thiserror`](https://crates.io/crates/thiserror/2.0.21) | 2.0.21 |
-| [`thiserror-impl`](https://crates.io/crates/thiserror-impl/2.0.21) | 2.0.21 |
+| [`thiserror`](https://crates.io/crates/thiserror/2.0.27) | 2.0.27 |
+| [`thiserror-impl`](https://crates.io/crates/thiserror-impl/2.0.27) | 2.0.27 |
 
 The Rust callback generator uses [sha1 0.11.0](https://crates.io/crates/sha1/0.11.0)
 and [adler2 2.0.1](https://crates.io/crates/adler2/2.0.1) under Apache-2.0
-at build time. The packaging tool uses [zip 9.10.0](https://crates.io/crates/zip/9.10.0).
+at build time. The packaging tool uses [zip 9.10.1](https://crates.io/crates/zip/9.10.1).
 See [Local model discovery](#local-model-discovery) for the MIT notice for
 bytes 1.12.2.
-
-[combine 4.6.10](https://crates.io/crates/combine/4.6.10) uses the following MIT license.
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Markus Westerlind
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
 
 The MIT license for the build-time zip dependency follows.
 
@@ -230,14 +203,13 @@ packages offer that choice and retain the additional notices below.
 | [rustls-webpki](https://github.com/rustls/webpki) | 0.103.17 | ISC |
 | [untrusted](https://github.com/briansmith/untrusted) | 0.9.0 | ISC |
 | [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause |
-| [aws-lc-rs](https://crates.io/crates/aws-lc-rs/1.18.1) | 1.18.1 | ISC and Apache-2.0 |
-| [aws-lc-sys](https://crates.io/crates/aws-lc-sys/0.45.0) | 0.45.0 | ISC, Apache-2.0, MIT and BSD-3-Clause |
+| [aws-lc-rs](https://crates.io/crates/aws-lc-rs/1.20.0) | 1.20.0 | ISC and Apache-2.0 |
+| [aws-lc-sys](https://crates.io/crates/aws-lc-sys/0.48.0) | 0.48.0 | ISC, Apache-2.0, MIT and BSD-3-Clause |
 
 The build tools include [cmake](https://github.com/rust-lang/cmake-rs)
 0.1.58, [dunce](https://gitlab.com/kornelski/dunce) 1.0.5 and
 [jobserver](https://github.com/rust-lang/jobserver-rs) 0.1.36 under
-Apache-2.0, and [fs_extra](https://github.com/webdesus/fs_extra) 1.3.0
-under MIT.
+Apache-2.0.
 
 Cargo also locks the optional [ring](https://github.com/briansmith/ring)
 0.17.14 provider (Apache-2.0 and ISC), `getrandom` 0.2.17, `windows-sys`
@@ -551,32 +523,6 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-### fs_extra build tool
-
-```text
-MIT License
-
-Copyright (c) 2017 Denis Kurilenko
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## Terminal avatars and clipboard
 
 The terminal interface imports PNG and JPEG avatars with
@@ -592,10 +538,10 @@ and the following crates in the image dependency tree. The accompanying
 | [`bytemuck`](https://crates.io/crates/bytemuck/1.25.2) | 1.25.2 |
 | [`crc32fast`](https://crates.io/crates/crc32fast/1.5.6) | 1.5.6 |
 | [`fdeflate`](https://crates.io/crates/fdeflate/0.3.7) | 0.3.7 |
-| [`flate2`](https://crates.io/crates/flate2/1.1.11) | 1.1.11 |
+| [`flate2`](https://crates.io/crates/flate2/1.2.0) | 1.2.0 |
 | [`png`](https://crates.io/crates/png/0.18.1) | 0.18.1 |
-| [`zune-core`](https://crates.io/crates/zune-core/0.5.5) | 0.5.5 |
-| [`zune-jpeg`](https://crates.io/crates/zune-jpeg/0.5.17) | 0.5.17 |
+| [`zune-core`](https://crates.io/crates/zune-core/0.5.6) | 0.5.6 |
+| [`zune-jpeg`](https://crates.io/crates/zune-jpeg/0.5.19) | 0.5.19 |
 
 `flate2/src/bufreader.rs` carries the notice “Copyright 2013 The Rust
 Project Developers.” The `zune-core` and `zune-jpeg` crates credit the
@@ -700,7 +646,7 @@ DEALINGS IN THE SOFTWARE.
 ### Image color management and mathematics
 
 [`moxcms` 0.8.2](https://crates.io/crates/moxcms/0.8.2) and
-[`pxfm` 0.2.2](https://crates.io/crates/pxfm/0.2.2) share the following
+[`pxfm` 0.2.5](https://crates.io/crates/pxfm/0.2.5) share the following
 BSD-3-Clause terms.
 
 ```text
@@ -822,6 +768,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+Cargo also locks [sirocco 0.4.3](https://crates.io/crates/sirocco/0.4.3) and
+[adler32furious 0.1.2](https://crates.io/crates/adler32furious/0.1.2) for the
+optional compression backend. Both offer the Apache-2.0 option.
+
 The lockfile also includes the optional
 [`zlib-rs` 0.6.10](https://crates.io/crates/zlib-rs/0.6.10) backend
 under the Zlib license.
@@ -854,10 +804,10 @@ The following crates use the Apache-2.0 option in this distribution.
 
 | Package | Version |
 | --- | --- |
-| [`icalendar`](https://crates.io/crates/icalendar/0.17.18) | 0.17.18 |
+| [`icalendar`](https://crates.io/crates/icalendar/0.17.20) | 0.17.20 |
 | [`rustix`](https://crates.io/crates/rustix/1.1.7) | 1.1.7 |
-| [`thiserror`](https://crates.io/crates/thiserror/2.0.24) | 2.0.24 |
-| [`thiserror-impl`](https://crates.io/crates/thiserror-impl/2.0.24) | 2.0.24 |
+| [`thiserror`](https://crates.io/crates/thiserror/2.0.27) | 2.0.27 |
+| [`thiserror-impl`](https://crates.io/crates/thiserror-impl/2.0.27) | 2.0.27 |
 | [`uuid`](https://crates.io/crates/uuid/1.30.0) | 1.30.0 |
 
 The `rustix` contributors retain their copyrights. Some files include
@@ -892,4 +842,57 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+The calendar parser [iso8601 0.6.11](https://crates.io/crates/iso8601/0.6.11)
+uses the following MIT license.
+
+```text
+Copyright (c) 2015 Jan-Erik Rediger, Hendrik Sollich
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+The optional js-sys dependency [tokio 1.55.1](https://crates.io/crates/tokio/1.55.1)
+uses the following MIT license.
+
+```text
+MIT License
+
+Copyright (c) Tokio Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

@@ -7,8 +7,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use jni::{
-    JNIEnv, NativeMethod,
-    objects::{GlobalRef, JObject, JString, JValue},
+    Env, EnvUnowned, NativeMethod, Outcome, jni_sig as sig, jni_str as js,
+    objects::{JObject, JString, JValue},
+    refs::Global,
 };
 use ndk_sys::ANativeActivity as Activity;
 use std::{
@@ -18,7 +19,7 @@ use std::{
 };
 
 struct Screen {
-    owner: Option<GlobalRef>,
+    owner: Option<Global<JObject<'static>>>,
     state: Flow,
 }
 static SCREEN: Mutex<Screen> = Mutex::new(Screen {
@@ -28,24 +29,32 @@ static SCREEN: Mutex<Screen> = Mutex::new(Screen {
 fn screen() -> MutexGuard<'static, Screen> {
     SCREEN.lock().unwrap_or_else(|e| e.into_inner())
 }
-fn current(env: &JNIEnv, activity: &JObject) -> Result<bool> {
-    let owner = screen().owner.clone();
-    Ok(owner.is_some_and(|o| env.is_same_object(o.as_obj(), activity).unwrap_or(false)))
+fn current(env: &Env, activity: &JObject) -> Result<bool> {
+    let active = screen();
+    let Some(owner) = &active.owner else {
+        return Ok(false);
+    };
+    Ok(env.is_same_object(owner.as_obj(), activity)?)
 }
-fn resource(env: &mut JNIEnv, a: &JObject, ty: &str, name: &str) -> Result<i32> {
+fn resource(env: &mut Env, a: &JObject, ty: &str, name: &str) -> Result<i32> {
     let resources = env
-        .call_method(a, "getResources", "()Landroid/content/res/Resources;", &[])?
+        .call_method(
+            a,
+            js!("getResources"),
+            sig!("()Landroid/content/res/Resources;"),
+            &[],
+        )?
         .l()?;
     let pkg = env
-        .call_method(a, "getPackageName", "()Ljava/lang/String;", &[])?
+        .call_method(a, js!("getPackageName"), sig!("()Ljava/lang/String;"), &[])?
         .l()?;
     let name = env.new_string(name)?;
     let ty = env.new_string(ty)?;
     let id = env
         .call_method(
             resources,
-            "getIdentifier",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+            js!("getIdentifier"),
+            sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
             &[
                 JValue::Object(&name),
                 JValue::Object(&ty),
@@ -56,25 +65,25 @@ fn resource(env: &mut JNIEnv, a: &JObject, ty: &str, name: &str) -> Result<i32> 
     ensure!(id != 0, "missing resource");
     Ok(id)
 }
-fn view<'a>(env: &mut JNIEnv<'a>, a: &JObject, name: &str) -> Result<JObject<'a>> {
+fn view<'a>(env: &mut Env<'a>, a: &JObject, name: &str) -> Result<JObject<'a>> {
     let id = resource(env, a, "id", name)?;
     let v = env
         .call_method(
             a,
-            "findViewById",
-            "(I)Landroid/view/View;",
+            js!("findViewById"),
+            sig!("(I)Landroid/view/View;"),
             &[JValue::Int(id)],
         )?
         .l()?;
     ensure!(!v.is_null(), "missing control");
     Ok(v)
 }
-fn text(env: &mut JNIEnv, a: &JObject, control: &JObject, name: &str) -> Result<()> {
+fn text(env: &mut Env, a: &JObject, control: &JObject, name: &str) -> Result<()> {
     let id = resource(env, a, "string", name)?;
-    env.call_method(control, "setText", "(I)V", &[JValue::Int(id)])?;
+    env.call_method(control, js!("setText"), sig!("(I)V"), &[JValue::Int(id)])?;
     Ok(())
 }
-fn render(env: &mut JNIEnv, a: &JObject) -> Result<()> {
+fn render(env: &mut Env, a: &JObject) -> Result<()> {
     if !current(env, a)? {
         return Ok(());
     }
@@ -84,9 +93,9 @@ fn render(env: &mut JNIEnv, a: &JObject) -> Result<()> {
     let active = !matches!(state, Flow::Picking | Flow::Writing);
     env.call_method(
         &action,
-        "setEnabled",
-        "(Z)V",
-        &[JValue::Bool(active.into())],
+        js!("setEnabled"),
+        sig!("(Z)V"),
+        &[JValue::Bool(active)],
     )?;
     let (caption, message) = match state {
         Flow::Idle | Flow::Picking => ("handoff_choice", None),
@@ -118,75 +127,80 @@ fn render(env: &mut JNIEnv, a: &JObject) -> Result<()> {
         };
         let id = resource(env, a, "string", name)?;
         let fmt = env
-            .call_method(a, "getString", "(I)Ljava/lang/String;", &[JValue::Int(id)])?
+            .call_method(
+                a,
+                js!("getString"),
+                sig!("(I)Ljava/lang/String;"),
+                &[JValue::Int(id)],
+            )?
             .l()?;
-        let fmt: String = env.get_string(&JString::from(fmt))?.into();
+        let fmt: String = env.cast_local::<JString>(fmt)?.try_to_string(env)?;
         let value = env.new_string(
             fmt.replace("%1$d", &count.to_string())
                 .replace("%2$s", &digest),
         )?;
         env.call_method(
             &status,
-            "setText",
-            "(Ljava/lang/CharSequence;)V",
+            js!("setText"),
+            sig!("(Ljava/lang/CharSequence;)V"),
             &[JValue::Object(&value)],
         )?;
     }
     env.call_method(
         &status,
-        "setVisibility",
-        "(I)V",
+        js!("setVisibility"),
+        sig!("(I)V"),
         &[JValue::Int(if visible { 0 } else { 8 })],
     )?;
     Ok(())
 }
 
-fn attach(env: &mut JNIEnv, a: &JObject) -> Result<()> {
+fn attach(env: &mut Env, a: &JObject) -> Result<()> {
     // NativeActivity otherwise routes both drawing and input directly to NDK.
     // Give ownership back to the framework before attaching ordinary Views.
     let w = env
-        .call_method(a, "getWindow", "()Landroid/view/Window;", &[])?
+        .call_method(a, js!("getWindow"), sig!("()Landroid/view/Window;"), &[])?
         .l()?;
     env.call_method(
         &w,
-        "takeSurface",
-        "(Landroid/view/SurfaceHolder$Callback2;)V",
+        js!("takeSurface"),
+        sig!("(Landroid/view/SurfaceHolder$Callback2;)V"),
         &[JValue::Object(&JObject::null())],
     )?;
     env.call_method(
         &w,
-        "takeInputQueue",
-        "(Landroid/view/InputQueue$Callback;)V",
+        js!("takeInputQueue"),
+        sig!("(Landroid/view/InputQueue$Callback;)V"),
         &[JValue::Object(&JObject::null())],
     )?;
     let id = resource(env, a, "layout", "handoff")?;
-    env.call_method(a, "setContentView", "(I)V", &[JValue::Int(id)])?;
+    env.call_method(a, js!("setContentView"), sig!("(I)V"), &[JValue::Int(id)])?;
     let action = view(env, a, "handoff_export")?;
     env.call_method(
         &action,
-        "setOnClickListener",
-        "(Landroid/view/View$OnClickListener;)V",
+        js!("setOnClickListener"),
+        sig!("(Landroid/view/View$OnClickListener;)V"),
         &[JValue::Object(a)],
     )?;
     render(env, a)
 }
 
-fn choose(env: &mut JNIEnv, a: &JObject) -> Result<()> {
+fn choose(env: &mut Env, a: &JObject) -> Result<()> {
     let action = env.new_string("android.intent.action.CREATE_DOCUMENT")?;
     let i = env.new_object(
-        "android/content/Intent",
-        "(Ljava/lang/String;)V",
+        js!("android/content/Intent"),
+        sig!("(Ljava/lang/String;)V"),
         &[JValue::Object(&action)],
     )?;
     for (method, s) in [
-        ("addCategory", "android.intent.category.OPENABLE"),
-        ("setType", "application/x-tar"),
+        (js!("addCategory"), "android.intent.category.OPENABLE"),
+        (js!("setType"), "application/x-tar"),
     ] {
         let value = env.new_string(s)?;
         env.call_method(
             &i,
             method,
-            "(Ljava/lang/String;)Landroid/content/Intent;",
+            sig!("(Ljava/lang/String;)Landroid/content/Intent;"),
             &[JValue::Object(&value)],
         )?;
     }
@@ -194,31 +208,33 @@ fn choose(env: &mut JNIEnv, a: &JObject) -> Result<()> {
     let name = env.new_string("mcbtodo-preview.tar")?;
     env.call_method(
         &i,
-        "putExtra",
-        "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+        js!("putExtra"),
+        sig!("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
         &[JValue::Object(&title), JValue::Object(&name)],
     )?;
     env.call_method(
         a,
-        "startActivityForResult",
-        "(Landroid/content/Intent;I)V",
+        js!("startActivityForResult"),
+        sig!("(Landroid/content/Intent;I)V"),
         &[JValue::Object(&i), JValue::Int(REQUEST)],
     )?;
     Ok(())
 }
 
-fn selected<'a>(env: &mut JNIEnv<'a>, intent: &JObject) -> Result<JObject<'a>> {
+fn selected<'a>(env: &mut Env<'a>, intent: &JObject) -> Result<JObject<'a>> {
     ensure!(!intent.is_null(), "missing document");
     let uri = env
-        .call_method(intent, "getData", "()Landroid/net/Uri;", &[])?
+        .call_method(intent, js!("getData"), sig!("()Landroid/net/Uri;"), &[])?
         .l()?;
     ensure!(!uri.is_null(), "empty document");
     let scheme = env
-        .call_method(&uri, "getScheme", "()Ljava/lang/String;", &[])?
+        .call_method(&uri, js!("getScheme"), sig!("()Ljava/lang/String;"), &[])?
         .l()?;
     ensure!(!scheme.is_null(), "missing scheme");
-    let scheme: String = env.get_string(&JString::from(scheme))?.into();
-    let flags = env.call_method(intent, "getFlags", "()I", &[])?.i()?;
+    let scheme: String = env.cast_local::<JString>(scheme)?.try_to_string(env)?;
+    let flags = env
+        .call_method(intent, js!("getFlags"), sig!("()I"), &[])?
+        .i()?;
     ensure!(
         scheme == "content" && flags & 3 == 3,
         "read and write grants required"
@@ -226,12 +242,12 @@ fn selected<'a>(env: &mut JNIEnv<'a>, intent: &JObject) -> Result<JObject<'a>> {
     Ok(uri)
 }
 
-fn write(env: &mut JNIEnv, a: &JObject, uri: JObject) -> Result<()> {
+fn write(env: &mut Env, a: &JObject, uri: JObject) -> Result<()> {
     let context = env
         .call_method(
             a,
-            "getApplicationContext",
-            "()Landroid/content/Context;",
+            js!("getApplicationContext"),
+            sig!("()Landroid/content/Context;"),
             &[],
         )?
         .l()?;
@@ -244,44 +260,49 @@ fn write(env: &mut JNIEnv, a: &JObject, uri: JObject) -> Result<()> {
         .spawn(move || {
             // A failed VM attachment also needs to wake the retry UI. The
             // foreground View schedules its own update while a write is active.
-            let summary = vm
-                .attach_current_thread()
-                .map_err(anyhow::Error::from)
-                .and_then(|mut worker| {
-                    let result = transfer::export(&mut worker, app.as_obj(), target.as_obj());
-                    drop((app, target));
-                    result
-                });
+            let summary = vm.attach_current_thread_for_scope(move |worker| {
+                transfer::export(worker, app.as_obj(), target.as_obj())
+            });
             screen().state = Flow::complete(summary);
         })?;
     Ok(())
 }
 
-fn failed(env: &mut JNIEnv, a: &JObject, state: Flow) {
-    let _ = env.exception_clear();
+fn failed(env: &mut Env, a: &JObject, state: Flow) {
+    env.exception_clear();
     screen().state = state;
     if render(env, a).is_err() {
-        let _ = env.exception_clear();
+        env.exception_clear();
     }
 }
 
-extern "system" fn click(mut env: JNIEnv, a: JObject, _view: JObject) {
-    if current(&env, &a).unwrap_or(false)
-        && screen().state.begin()
-        && render(&mut env, &a)
-            .and_then(|_| choose(&mut env, &a))
-            .is_err()
-    {
-        failed(&mut env, &a, Flow::Unavailable);
-    }
+fn callback(mut raw: EnvUnowned, run: impl FnOnce(&mut Env)) {
+    // Discard callback failures locally. A provider error can contain a document URI.
+    let _ = raw
+        .with_env(|env| -> jni::errors::Result<()> {
+            run(env);
+            Ok(())
+        })
+        .into_outcome();
 }
 
-fn schedule_update(env: &mut JNIEnv, a: &JObject, view: &JObject) -> Result<()> {
+extern "system" fn click(raw: EnvUnowned, a: JObject, _view: JObject) {
+    callback(raw, |env| {
+        if current(env, &a).unwrap_or(false)
+            && screen().state.begin()
+            && render(env, &a).and_then(|_| choose(env, &a)).is_err()
+        {
+            failed(env, &a, Flow::Unavailable);
+        }
+    });
+}
+
+fn schedule_update(env: &mut Env, a: &JObject, view: &JObject) -> Result<()> {
     ensure!(
         env.call_method(
             view,
-            "postDelayed",
-            "(Ljava/lang/Runnable;J)Z",
+            js!("postDelayed"),
+            sig!("(Ljava/lang/Runnable;J)Z"),
             &[JValue::Object(a), JValue::Long(200)],
         )?
         .z()?,
@@ -290,7 +311,7 @@ fn schedule_update(env: &mut JNIEnv, a: &JObject, view: &JObject) -> Result<()> 
     Ok(())
 }
 
-fn update(env: &mut JNIEnv, a: &JObject) -> Result<()> {
+fn update(env: &mut Env, a: &JObject) -> Result<()> {
     if !current(env, a)? {
         return Ok(());
     }
@@ -303,56 +324,64 @@ fn update(env: &mut JNIEnv, a: &JObject) -> Result<()> {
     }
 }
 
-extern "system" fn refresh(mut env: JNIEnv, a: JObject) {
-    if update(&mut env, &a).is_err() {
-        let _ = env.exception_clear();
-    }
-}
-
-extern "system" fn result(mut env: JNIEnv, a: JObject, request: i32, code: i32, intent: JObject) {
-    if request != REQUEST || !current(&env, &a).unwrap_or(false) || screen().state != Flow::Picking
-    {
-        return;
-    }
-    let uri = if code == -1 {
-        selected(&mut env, &intent).ok()
-    } else {
-        None
-    };
-    let _ = env.exception_clear();
-    let should_write = screen().state.result(request, code, uri.is_some());
-    if render(&mut env, &a).is_err() {
-        failed(&mut env, &a, Flow::Failed);
-        return;
-    }
-    if should_write
-        && uri
-            .context("missing URI")
-            .and_then(|target| write(&mut env, &a, target))
-            .is_err()
-    {
-        failed(&mut env, &a, Flow::Failed);
-    }
-}
-
-fn register(env: &mut JNIEnv, a: &JObject) -> Result<()> {
-    let class = env.get_object_class(a)?;
-    let methods = [
-        (
-            "onActivityResult",
-            "(IILandroid/content/Intent;)V",
-            result as *const (),
-        ),
-        ("onClick", "(Landroid/view/View;)V", click as *const ()),
-        ("run", "()V", refresh as *const ()),
-    ]
-    .map(|(name, sig, entry)| NativeMethod {
-        name: name.into(),
-        sig: sig.into(),
-        fn_ptr: entry.cast_mut().cast(),
+extern "system" fn refresh(raw: EnvUnowned, a: JObject) {
+    callback(raw, |env| {
+        if update(env, &a).is_err() {
+            env.exception_clear();
+        }
     });
-    // NativeActivity dlopen does not install Java_* symbols into ART's class loader.
-    env.register_native_methods(class, &methods)?;
+}
+
+extern "system" fn result(raw: EnvUnowned, a: JObject, request: i32, code: i32, intent: JObject) {
+    callback(raw, |env| {
+        if request != REQUEST
+            || !current(env, &a).unwrap_or(false)
+            || screen().state != Flow::Picking
+        {
+            return;
+        }
+        let uri = if code == -1 {
+            selected(env, &intent).ok()
+        } else {
+            None
+        };
+        env.exception_clear();
+        let should_write = screen().state.result(request, code, uri.is_some());
+        if render(env, &a).is_err() {
+            failed(env, &a, Flow::Failed);
+            return;
+        }
+        if should_write
+            && uri
+                .context("missing URI")
+                .and_then(|target| write(env, &a, target))
+                .is_err()
+        {
+            failed(env, &a, Flow::Failed);
+        }
+    });
+}
+
+fn register(env: &mut Env, a: &JObject) -> Result<()> {
+    let class = env.get_object_class(a)?;
+    // SAFETY: these are the instance methods and descriptors generated by
+    // platform-dex. Each function receives the current JNI attachment and owner.
+    unsafe {
+        let methods = [
+            NativeMethod::from_raw_parts(
+                js!("onActivityResult"),
+                js!("(IILandroid/content/Intent;)V"),
+                result as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                js!("onClick"),
+                js!("(Landroid/view/View;)V"),
+                click as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(js!("run"), js!("()V"), refresh as *mut c_void),
+        ];
+        env.register_native_methods(class, &methods)?;
+    }
     Ok(())
 }
 
@@ -376,22 +405,26 @@ unsafe extern "C" fn save(_a: *mut Activity, len: *mut usize) -> *mut c_void {
 
 unsafe extern "C" fn destroy(a: *mut Activity) {
     // Only one window owns the export operation. Keep its state across rotation.
-    if let Ok(env) = unsafe { JNIEnv::from_raw((*a).env) } {
-        let owner = unsafe { JObject::from_raw((*a).clazz) };
-        if current(&env, &owner).unwrap_or(false) {
-            screen().owner = None;
-        }
-    }
+    // SAFETY: Android keeps the main thread attachment and Activity alive
+    // throughout this callback. The global reference belongs to Android.
+    let mut raw = unsafe { EnvUnowned::from_raw((*a).env.cast()) };
+    let _ = raw
+        .with_env(|env| -> Result<()> {
+            let owner = unsafe { env.as_cast_raw::<JObject>(&(*a).clazz)? };
+            if current(env, &owner)? {
+                screen().owner = None;
+            }
+            Ok(())
+        })
+        .into_outcome();
 }
 
 /// # Safety
 /// Called only by Android with a live activity and an optional saved byte buffer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ANativeActivity_onCreate(a: *mut Activity, raw: *mut c_void, len: usize) {
-    let Ok(mut env) = (unsafe { JNIEnv::from_raw((*a).env) }) else {
-        return;
-    };
-    let owner = unsafe { JObject::from_raw((*a).clazz) };
+    // SAFETY: Android provides this live attachment for the duration of onCreate.
+    let mut caller = unsafe { EnvUnowned::from_raw((*a).env.cast()) };
     let saved = if raw.is_null() || len == 0 {
         Flow::Idle
     } else if len > MAX_SAVED {
@@ -399,24 +432,31 @@ pub unsafe extern "C" fn ANativeActivity_onCreate(a: *mut Activity, raw: *mut c_
     } else {
         Flow::restore(unsafe { std::slice::from_raw_parts(raw.cast(), len) })
     };
-    let setup = env.with_local_frame(64, |env| -> Result<()> {
-        register(env, &owner)?;
-        let reference = env.new_global_ref(&owner)?;
-        {
-            let mut active = screen();
-            ensure!(active.owner.is_none(), "already running");
-            active.owner = Some(reference);
-            active.state.reattach(saved);
+    let setup = caller.with_env(|env| -> Result<()> {
+        let result = env.with_local_frame(64, |env| -> Result<()> {
+            // Borrow the NDK reference; only the extra Global below is ours to free.
+            let owner = unsafe { env.as_cast_raw::<JObject>(&(*a).clazz)? };
+            register(env, &owner)?;
+            let reference = env.new_global_ref(&*owner)?;
+            {
+                let mut active = screen();
+                ensure!(active.owner.is_none(), "already running");
+                active.owner = Some(reference);
+                active.state.reattach(saved);
+            }
+            unsafe {
+                let callbacks = &mut *(*a).callbacks;
+                callbacks.onSaveInstanceState = Some(save);
+                callbacks.onDestroy = Some(destroy);
+            }
+            attach(env, &owner)
+        });
+        if result.is_err() {
+            env.exception_clear();
         }
-        unsafe {
-            let callbacks = &mut *(*a).callbacks;
-            callbacks.onSaveInstanceState = Some(save);
-            callbacks.onDestroy = Some(destroy);
-        }
-        attach(env, &owner)
+        result
     });
-    if setup.is_err() {
-        let _ = env.exception_clear();
+    if !matches!(setup.into_outcome(), Outcome::Ok(())) {
         unsafe {
             ndk_sys::ANativeActivity_finish(a);
         }

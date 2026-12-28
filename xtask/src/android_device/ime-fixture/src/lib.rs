@@ -3,9 +3,11 @@
 mod view;
 
 use jni::{
-    JNIEnv,
+    Env, EnvUnowned, Outcome,
     errors::Result,
+    jni_sig as sig, jni_str as js,
     objects::{JObject, JString, JValue},
+    strings::JNIStr,
     sys::{jboolean, jobject},
 };
 
@@ -62,22 +64,22 @@ fn fixture_vm(arm: bool, hardware: &str, device: &str, product: &str, build: &st
     }
 }
 
-fn allowed_vm(env: &mut JNIEnv) -> Result<bool> {
-    let mut property = |field: &str| -> Result<String> {
+fn allowed_vm(env: &mut Env) -> Result<bool> {
+    let mut property = |field: &JNIStr| -> Result<String> {
         let value = env
-            .get_static_field("android/os/Build", field, "Ljava/lang/String;")?
+            .get_static_field(js!("android/os/Build"), field, sig!("Ljava/lang/String;"))?
             .l()?;
-        Ok(env.get_string(&JString::from(value))?.into())
+        env.cast_local::<JString>(value)?.try_to_string(env)
     };
     Ok(cfg!(all(
         target_os = "android",
         any(target_arch = "aarch64", target_arch = "x86_64")
     )) && fixture_vm(
         cfg!(target_arch = "aarch64"),
-        &property("HARDWARE")?,
-        &property("DEVICE")?,
-        &property("PRODUCT")?,
-        &property("ID")?,
+        &property(js!("HARDWARE"))?,
+        &property(js!("DEVICE"))?,
+        &property(js!("PRODUCT"))?,
+        &property(js!("ID"))?,
     ))
 }
 
@@ -91,19 +93,21 @@ fn accepts(package: &str, kind: i32, field: i32, options: i32, private: bool) ->
         && !private
 }
 
-fn send(env: &mut JNIEnv, service: &JObject, button: &JObject) -> Result<()> {
-    if !allowed_vm(env)? || !env.is_instance_of(button, "android/widget/Button")? {
+fn send(env: &mut Env, service: &JObject, button: &JObject) -> Result<()> {
+    if !allowed_vm(env)? || !env.is_instance_of(button, js!("android/widget/Button"))? {
         return Ok(());
     }
-    let id = env.call_method(button, "getId", "()I", &[])?.i()?;
+    let id = env
+        .call_method(button, js!("getId"), sig!("()I"), &[])?
+        .i()?;
     let Some(key) = id.checked_sub(1).and_then(|i| KEYS.get(i as usize)) else {
         return Ok(());
     };
     let editor = env
         .call_method(
             service,
-            "getCurrentInputEditorInfo",
-            "()Landroid/view/inputmethod/EditorInfo;",
+            js!("getCurrentInputEditorInfo"),
+            sig!("()Landroid/view/inputmethod/EditorInfo;"),
             &[],
         )?
         .l()?;
@@ -111,42 +115,46 @@ fn send(env: &mut JNIEnv, service: &JObject, button: &JObject) -> Result<()> {
         return Ok(());
     }
     let target = env
-        .get_field(&editor, "packageName", "Ljava/lang/String;")?
+        .get_field(&editor, js!("packageName"), sig!("Ljava/lang/String;"))?
         .l()?;
     if target.is_null() {
         return Ok(());
     }
-    let package: String = env.get_string(&JString::from(target))?.into();
+    let package: String = env.cast_local::<JString>(target)?.try_to_string(env)?;
     if !accepts(
         &package,
-        env.get_field(&editor, "inputType", "I")?.i()?,
-        env.get_field(&editor, "fieldId", "I")?.i()?,
-        env.get_field(&editor, "imeOptions", "I")?.i()?,
-        !env.get_field(&editor, "privateImeOptions", "Ljava/lang/String;")?
-            .l()?
-            .is_null(),
+        env.get_field(&editor, js!("inputType"), sig!("I"))?.i()?,
+        env.get_field(&editor, js!("fieldId"), sig!("I"))?.i()?,
+        env.get_field(&editor, js!("imeOptions"), sig!("I"))?.i()?,
+        !env.get_field(
+            &editor,
+            js!("privateImeOptions"),
+            sig!("Ljava/lang/String;"),
+        )?
+        .l()?
+        .is_null(),
     ) {
         return Ok(());
     }
     let connection = env
         .call_method(
             service,
-            "getCurrentInputConnection",
-            "()Landroid/view/inputmethod/InputConnection;",
+            js!("getCurrentInputConnection"),
+            sig!("()Landroid/view/inputmethod/InputConnection;"),
             &[],
         )?
         .l()?;
     if !connection.is_null() {
         let text = env.new_string(key.payload)?;
         let method = if key.composing {
-            "setComposingText"
+            js!("setComposingText")
         } else {
-            "commitText"
+            js!("commitText")
         };
         env.call_method(
             &connection,
             method,
-            "(Ljava/lang/CharSequence;I)Z",
+            sig!("(Ljava/lang/CharSequence;I)Z"),
             &[JValue::Object(&text), JValue::Int(1)],
         )?;
     }
@@ -155,40 +163,46 @@ fn send(env: &mut JNIEnv, service: &JObject, button: &JObject) -> Result<()> {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_mcbsmartboy_mcbtodo_imefixture_TestIme_onEvaluateFullscreenMode(
-    _: JNIEnv,
+    _: EnvUnowned,
     _: JObject,
 ) -> jboolean {
-    0
+    false
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_mcbsmartboy_mcbtodo_imefixture_TestIme_onEvaluateInputViewShown(
-    mut env: JNIEnv,
+    mut raw: EnvUnowned,
     _: JObject,
 ) -> jboolean {
-    allowed_vm(&mut env).unwrap_or(false).into()
+    matches!(raw.with_env(allowed_vm).into_outcome(), Outcome::Ok(true))
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_mcbsmartboy_mcbtodo_imefixture_TestIme_onCreateInputView(
-    mut env: JNIEnv,
+    mut raw: EnvUnowned,
     service: JObject,
 ) -> jobject {
-    if !allowed_vm(&mut env).unwrap_or(false) {
-        return std::ptr::null_mut();
+    let panel = raw.with_env(|env| {
+        if !allowed_vm(env)? {
+            return Ok(std::ptr::null_mut());
+        }
+        view::panel(env, &service).map(JObject::into_raw)
+    });
+    match panel.into_outcome() {
+        Outcome::Ok(view) => view,
+        _ => std::ptr::null_mut(),
     }
-    view::panel(&mut env, &service)
-        .map(JObject::into_raw)
-        .unwrap_or_default()
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_mcbsmartboy_mcbtodo_imefixture_TestIme_onClick(
-    mut env: JNIEnv,
+    mut raw: EnvUnowned,
     service: JObject,
     button: JObject,
 ) {
-    let _ = send(&mut env, &service, &button);
+    let _ = raw
+        .with_env(|env| send(env, &service, &button))
+        .into_outcome();
 }
 
 #[cfg(test)]

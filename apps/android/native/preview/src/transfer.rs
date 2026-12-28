@@ -2,8 +2,9 @@
 //! store and the original workspace remain read-only after platform recovery.
 use anyhow::{Context, Result, bail, ensure};
 use jni::{
-    JNIEnv,
+    Env, jni_sig as sig, jni_str as js,
     objects::{JCharArray, JObject, JValue},
+    strings::JNIStr,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -37,29 +38,36 @@ impl std::fmt::Display for Cleanup {
 
 // Read UTF-16 strictly. A lossy UTF-8 conversion would change the original
 // request, including damaged evidence that must never be parsed and resubmitted.
-fn text(env: &mut JNIEnv, value: &JObject) -> Result<String> {
+fn text(env: &mut Env, value: &JObject) -> Result<String> {
     ensure!(
-        !value.is_null() && env.is_instance_of(value, "java/lang/String")?,
+        !value.is_null() && env.is_instance_of(value, js!("java/lang/String"))?,
         "expected string"
     );
-    let len = env.call_method(value, "length", "()I", &[])?.i()?;
+    let len = env
+        .call_method(value, js!("length"), sig!("()I"), &[])?
+        .i()?;
     ensure!((0..=RECORD_LIMIT as i32).contains(&len), "string too large");
-    let chars = JCharArray::from(env.call_method(value, "toCharArray", "()[C", &[])?.l()?);
+    let array = env
+        .call_method(value, js!("toCharArray"), sig!("()[C"), &[])?
+        .l()?;
+    let chars = env.cast_local::<JCharArray>(array)?;
     let mut units = vec![0u16; len as usize];
-    env.get_char_array_region(&chars, 0, &mut units)?;
+    chars.get_region(env, 0, &mut units)?;
     Ok(String::from_utf16(&units)?)
 }
 
-fn property(env: &mut JNIEnv, object: &JObject, method: &str) -> Result<String> {
+fn property(env: &mut Env, object: &JObject, method: &JNIStr) -> Result<String> {
     let value = env
-        .call_method(object, method, "()Ljava/lang/String;", &[])?
+        .call_method(object, method, sig!("()Ljava/lang/String;"), &[])?
         .l()?;
     text(env, &value)
 }
 
-fn directory(env: &mut JNIEnv, app: &JObject, method: &str) -> Result<PathBuf> {
-    let file = env.call_method(app, method, "()Ljava/io/File;", &[])?.l()?;
-    let path = PathBuf::from(property(env, &file, "getAbsolutePath")?);
+fn directory(env: &mut Env, app: &JObject, method: &JNIStr) -> Result<PathBuf> {
+    let file = env
+        .call_method(app, method, sig!("()Ljava/io/File;"), &[])?
+        .l()?;
+    let path = PathBuf::from(property(env, &file, js!("getAbsolutePath"))?);
     ensure!(
         path.is_absolute() && path.symlink_metadata()?.is_dir(),
         "invalid app directory"
@@ -124,22 +132,24 @@ fn verify_journal(data: &Path, empty: bool) -> Result<()> {
     Ok(())
 }
 
-fn journal(env: &mut JNIEnv, app: &JObject) -> Result<Value> {
+fn journal(env: &mut Env, app: &JObject) -> Result<Value> {
     let name = env.new_string("decisions")?;
     let prefs = env
         .call_method(
             app,
-            "getSharedPreferences",
-            "(Ljava/lang/String;I)Landroid/content/SharedPreferences;",
+            js!("getSharedPreferences"),
+            sig!("(Ljava/lang/String;I)Landroid/content/SharedPreferences;"),
             &[JValue::Object(&name), JValue::Int(0)],
         )?
         .l()?;
     // getAll waits for Android's .bak recovery. Use this same snapshot for all keys.
     let map = env
-        .call_method(&prefs, "getAll", "()Ljava/util/Map;", &[])?
+        .call_method(&prefs, js!("getAll"), sig!("()Ljava/util/Map;"), &[])?
         .l()?;
-    let empty = env.call_method(&map, "isEmpty", "()Z", &[])?.z()?;
-    verify_journal(&directory(env, app, "getDataDir")?, empty)?;
+    let empty = env
+        .call_method(&map, js!("isEmpty"), sig!("()Z"), &[])?
+        .z()?;
+    verify_journal(&directory(env, app, js!("getDataDir"))?, empty)?;
     let mut command = json!({"op":"export_preview"});
     for field in ["pending", "retired", "acknowledged"] {
         command[field] = env.with_local_frame(8, |env| -> Result<Value> {
@@ -147,8 +157,8 @@ fn journal(env: &mut JNIEnv, app: &JObject) -> Result<Value> {
             let value = env
                 .call_method(
                     &map,
-                    "get",
-                    "(Ljava/lang/Object;)Ljava/lang/Object;",
+                    js!("get"),
+                    sig!("(Ljava/lang/Object;)Ljava/lang/Object;"),
                     &[JValue::Object(&key)],
                 )?
                 .l()?;
@@ -156,8 +166,8 @@ fn journal(env: &mut JNIEnv, app: &JObject) -> Result<Value> {
                 ensure!(
                     !env.call_method(
                         &map,
-                        "containsKey",
-                        "(Ljava/lang/Object;)Z",
+                        js!("containsKey"),
+                        sig!("(Ljava/lang/Object;)Z"),
                         &[JValue::Object(&key)]
                     )?
                     .z()?,
@@ -214,44 +224,44 @@ fn read_count(n: i32) -> Result<usize> {
 
 // JNI forbids most calls while an exception is pending. Convert the error
 // before attempting close, including on a failed read or write.
-fn finish<T>(env: &JNIEnv, result: Result<T>) -> Result<T> {
-    if env.exception_check()? {
-        env.exception_clear()?;
+fn finish<T>(env: &Env, result: Result<T>) -> Result<T> {
+    if env.exception_check() {
+        env.exception_clear();
         return result.and_then(|_| bail!("Android operation failed"));
     }
     result
 }
 
 fn with_stream(
-    env: &mut JNIEnv,
+    env: &mut Env,
     stream: &JObject,
-    transfer: impl FnOnce(&mut JNIEnv) -> Result<()>,
+    transfer: impl FnOnce(&mut Env) -> Result<()>,
 ) -> Result<()> {
     ensure!(!stream.is_null(), "provider returned no stream");
     let result = transfer(env);
     let result = finish(env, result);
     let close = env
-        .call_method(stream, "close", "()V", &[])
+        .call_method(stream, js!("close"), sig!("()V"), &[])
         .and_then(|v| v.v());
     result.and(finish(env, close.map_err(Into::into)))
 }
 
 fn send(
-    env: &mut JNIEnv,
+    env: &mut Env,
     resolver: &JObject,
     uri: &JObject,
     file: &mut File,
     size: u64,
     expected: &str,
 ) -> Result<()> {
-    let array = env.new_byte_array(CHUNK as i32)?;
+    let array = env.new_byte_array(CHUNK)?;
     let mut signed = vec![0i8; CHUNK];
     let mode = env.new_string("wt")?;
     let out = env
         .call_method(
             resolver,
-            "openOutputStream",
-            "(Landroid/net/Uri;Ljava/lang/String;)Ljava/io/OutputStream;",
+            js!("openOutputStream"),
+            sig!("(Landroid/net/Uri;Ljava/lang/String;)Ljava/io/OutputStream;"),
             &[JValue::Object(uri), JValue::Object(&mode)],
         )?
         .l()?;
@@ -264,11 +274,11 @@ fn send(
                 for (dst, src) in signed.iter_mut().zip(bytes) {
                     *dst = src.cast_signed();
                 }
-                env.set_byte_array_region(&array, 0, &signed[..bytes.len()])?;
+                array.set_region(env, 0, &signed[..bytes.len()])?;
                 env.call_method(
                     &out,
-                    "write",
-                    "([BII)V",
+                    js!("write"),
+                    sig!("([BII)V"),
                     &[
                         JValue::Object(&array),
                         JValue::Int(0),
@@ -284,8 +294,8 @@ fn send(
     let input = env
         .call_method(
             resolver,
-            "openInputStream",
-            "(Landroid/net/Uri;)Ljava/io/InputStream;",
+            js!("openInputStream"),
+            sig!("(Landroid/net/Uri;)Ljava/io/InputStream;"),
             &[JValue::Object(uri)],
         )?
         .l()?;
@@ -295,11 +305,16 @@ fn send(
             expected,
             |buf| {
                 let n = read_count(
-                    env.call_method(&input, "read", "([B)I", &[JValue::Object(&array)])?
-                        .i()?,
+                    env.call_method(
+                        &input,
+                        js!("read"),
+                        sig!("([B)I"),
+                        &[JValue::Object(&array)],
+                    )?
+                    .i()?,
                 )?;
                 if n != 0 {
-                    env.get_byte_array_region(&array, 0, &mut signed[..n])?;
+                    array.get_region(env, 0, &mut signed[..n])?;
                     for (dst, src) in buf.iter_mut().zip(&signed[..n]) {
                         *dst = src.cast_unsigned();
                     }
@@ -365,23 +380,23 @@ fn archive(
 }
 
 /// Called on an attached worker thread with application and URI global references.
-pub fn export(env: &mut JNIEnv<'_>, app: &JObject<'_>, uri: &JObject<'_>) -> Result<Verified> {
+pub fn export(env: &mut Env<'_>, app: &JObject<'_>, uri: &JObject<'_>) -> Result<Verified> {
     let result = env.with_local_frame(48, |env| -> Result<_> {
         ensure!(
-            property(env, app, "getPackageName")? == PREVIEW,
+            property(env, app, js!("getPackageName"))? == PREVIEW,
             "wrong package"
         );
         ensure!(
-            !uri.is_null() && property(env, uri, "getScheme")? == "content",
+            !uri.is_null() && property(env, uri, js!("getScheme"))? == "content",
             "invalid destination"
         );
         let command = journal(env, app)?;
-        let files = directory(env, app, "getFilesDir")?;
+        let files = directory(env, app, js!("getFilesDir"))?;
         let resolver = env
             .call_method(
                 app,
-                "getContentResolver",
-                "()Landroid/content/ContentResolver;",
+                js!("getContentResolver"),
+                sig!("()Landroid/content/ContentResolver;"),
                 &[],
             )?
             .l()?;
