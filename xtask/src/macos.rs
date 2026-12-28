@@ -87,6 +87,7 @@ fn inspect(mut file: impl Read) -> Result<u32> {
     let mut sdk = None;
     for _ in 0..count {
         let kind = word(&mut commands)?;
+        ensure!(kind != 0x24, "unexpected legacy LC_VERSION_MIN_MACOSX");
         let size = word(&mut commands)?;
         ensure!(
             size >= 8 && size.is_multiple_of(8),
@@ -174,6 +175,7 @@ mod tests {
             (3, 6),
             (4, 1),
             (5, 24),
+            (8, 0x24), // old LC_VERSION_MIN_MACOSX alongside LC_BUILD_VERSION
             (9, 0),
             (12, 0x24),
             (13, 16),
