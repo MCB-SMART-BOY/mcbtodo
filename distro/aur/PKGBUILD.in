@@ -20,7 +20,8 @@ build() {
   # required -O0 for AWS-LC's jitterentropy sources.
   CFLAGS=$(sed -E 's/(^|[[:space:]])-O([0-9]+|s|z|g|fast)?\b/\1/g' <<< "$CFLAGS")
   export CFLAGS
-  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/usr/src"
+  # Rust embeds dependency and toolchain paths in diagnostics as well.
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build/home --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/build/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/build/rustup --remap-path-prefix=$srcdir=/usr/src"
   cd "$srcdir/mcbtodo-$pkgver"
   cargo build --locked --release --target-dir target -p mcbtodo --bin mcbtodo
 }

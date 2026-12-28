@@ -122,6 +122,33 @@ mod native {
         Ok(())
     }
 
+    // Keep host paths out of diagnostics embedded in the shipped executable.
+    // Cargo's encoded form preserves spaces, including in Windows user profiles.
+    fn remap(source: &Path, target: &Path) -> Result<String> {
+        let mut flags = Vec::new();
+        for (key, replacement) in [
+            ("HOME", "/build/home"),
+            ("USERPROFILE", "/build/home"),
+            ("CARGO_HOME", "/build/cargo"),
+            ("RUSTUP_HOME", "/build/rustup"),
+        ] {
+            if let Some(dir) = env::var_os(key).map(PathBuf::from)
+                && dir.is_absolute()
+            {
+                flags.push((dir, replacement));
+            }
+        }
+        flags.push((source.to_path_buf(), "/build/mcbtodo"));
+        flags.push((target.to_path_buf(), "/build/target"));
+        let mut encoded = Vec::new();
+        for (dir, replacement) in flags {
+            let path = dir.to_str().context("non-UTF8 release path")?;
+            ensure!(!path.contains('\x1f'), "invalid release path");
+            encoded.push(format!("--remap-path-prefix={path}={replacement}"));
+        }
+        Ok(encoded.join("\x1f"))
+    }
+
     fn compile(source: &Path, target: &Path) -> Result<PathBuf> {
         let mut cmd = cargo(source);
         cmd.args(["build", "--release", "-p", "mcbtodo", "--target-dir"])
@@ -145,6 +172,7 @@ mod native {
                 cmd.env_remove(key.as_ref());
             }
         }
+        cmd.env("CARGO_ENCODED_RUSTFLAGS", remap(source, target)?);
         let bin = artifacts(cmd, &["mcbtodo"], validate)?;
         ensure!(
             bin.canonicalize()? == target.join("release").canonicalize()?,
@@ -242,6 +270,17 @@ mod native {
         fs::create_dir_all(out.parent().context("missing output parent")?)?;
         ensure!(!out.try_exists()?, "output directory appeared during build");
         fs::rename(output, out)?;
+        Ok(())
+    }
+
+    #[test]
+    fn remapped_paths_cannot_add_compiler_flags() -> Result<()> {
+        let args = remap(Path::new("release folder"), Path::new("output"))?;
+        assert!(
+            args.split('\x1f')
+                .any(|arg| arg == "--remap-path-prefix=release folder=/build/mcbtodo")
+        );
+        assert!(remap(Path::new("folder\x1f--cfg"), Path::new("output")).is_err());
         Ok(())
     }
 
