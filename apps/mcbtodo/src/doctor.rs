@@ -564,6 +564,14 @@ fn inspect_workspace_listener(paths: &WorkspacePaths, root: &Path, mut check: Ch
 
 #[cfg(target_os = "linux")]
 fn running_workspace(paths: &WorkspacePaths, root: &Path) -> Option<(std::path::PathBuf, bool)> {
+    // /proc/locks is paginated. Unrelated lock releases can shift entries
+    // past the reader, even while both locks we need remain held. Retry only
+    // a missing result, never combining evidence from different scans.
+    (0..3).find_map(|_| workspace_snapshot(paths, root))
+}
+
+#[cfg(target_os = "linux")]
+fn workspace_snapshot(paths: &WorkspacePaths, root: &Path) -> Option<(std::path::PathBuf, bool)> {
     // No IPC, database access or lock acquisition. The kernel lock list can
     // report a different device for subvolumes, so verify both open files
     // by their actual device and inode before attributing the workspace.

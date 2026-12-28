@@ -151,6 +151,18 @@ fn sqlite_doctor_distinguishes_which_root_is_held_without_sending_an_ipc_frame()
             .unwrap()
             .contains("different workspace")
     );
+
+    // A listener, credential and open files alone cannot prove ownership.
+    lock.unlock()?;
+    let unverified = doctor(home.path()).arg("--json").output()?;
+    let report = read_report(&unverified);
+    assert_eq!(check(&report, "daemon")["status"], "warning");
+    assert!(
+        check(&report, "daemon")["message"]
+            .as_str()
+            .unwrap()
+            .contains("ownership not verified")
+    );
     assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     Ok(())
 }
