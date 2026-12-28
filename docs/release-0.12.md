@@ -35,7 +35,7 @@ IPC 版本用于程序间通信。SQLite 能否打开取决于清单、数据库
 
 ## Android
 
-从 [android-v0.13.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0) 下载 `mcbtodo-android-0.13.0.apk`，与 `SHA256SUMS-android` 核对。一个包支持 Android 8.0 及以上 ARM64 和 x86_64 设备。手机上的工作区独立保存在本机。
+从 [Desktop 0.13.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0)顶部下载 `mcbtodo-android-0.13.0.apk`、校验表和来源记录，按[安装指南](../apps/android/README.md#核对安装包)核对摘要与签名。两仓使用各自的 `android-v0.13.0` 标签构建，文件与[核心仓原件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0)一致。一个包支持 Android 8.0 及以上 ARM64 和 x86_64 设备。手机上的工作区独立保存在本机。
 
 从 GPUI 0.12.0 更新时，先在应用内核对未决操作并导出备份，确认已回读、条数和摘要正确，妥善保管未加密的备份。正式包名为 `io.github.mcbsmartboy.mcbtodo`，版本码从 5 升至 6。直接覆盖更新，再核对原工作区和回执。若要求卸载、签名不符或提示重新建库，立即停止，保留原应用和数据。旧原生版或预览版请先按[对应迁出说明](../apps/android/README.md)识别来源。
 

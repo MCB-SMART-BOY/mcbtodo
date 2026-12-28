@@ -2,7 +2,7 @@
 
 在手机上安排工作、核对结果，离线也能继续。比如筹备影展时，你可以对着片源检查字幕，亲自标记完成，换机时把工作和回执一起带走。工作区保存在应用内，不会自动同步到电脑。
 
-[下载正式版 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0) · [手机操作指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.13.0/android/README.md) · [本次更新](../../docs/release-0.12.md#android)
+[在 Desktop 发行页下载 Android 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0) · [手机操作指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.13.0/android/README.md) · [本次更新](../../docs/release-0.12.md#android)
 
 **已有数据请先保留原安装。** 卸载或清空存储会删除应用内的工作区和待查记录。安装前，先按自己的情况选择。
 
@@ -17,7 +17,9 @@
 
 支持 Android 8.0 及以上的 ARM64 和 x86_64 设备。安装同一个 `mcbtodo-android-0.13.0.apk`，包名 `io.github.mcbsmartboy.mcbtodo`，版本码 6。应用内置核心 0.12.0，无需另装服务。
 
-从[同一发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0)下载 APK、`SHA256SUMS-android` 和 `provenance-android.json`。可用 Linux 电脑在这三个文件所在的目录运行以下命令。
+把 [APK](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.13.0/mcbtodo-android-0.13.0.apk)、[SHA256SUMS-android](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.13.0/SHA256SUMS-android) 和 [provenance-android.json](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.13.0/provenance-android.json) 下载到同一目录。也可从[核心仓原发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0)下载相同的三份文件。
+
+在 Linux 电脑上进入该目录，运行以下命令。
 
 ```sh
 sha256sum -c SHA256SUMS-android

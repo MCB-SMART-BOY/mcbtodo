@@ -12,7 +12,7 @@
 
 ### 选择安装包
 
-从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)选择与目标系统和架构匹配的归档，下载同名 `.sha256` 并核对。桌面和 Android 应用独立发版。
+从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)选择与目标系统和架构匹配的归档，下载同名 `.sha256` 并核对。桌面应用和 Android 工作台都从 [Desktop 0.13.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0)下载。
 
 | 需求 | 发行文件与使用方式 |
 | --- | --- |
