@@ -102,6 +102,6 @@ mcbtodo tracks prerequisites, assignments and evidence in a local workspace. You
 
 ## 开发
 
-[贡献与复现](CONTRIBUTING.md) · [18 个 Rust 包](docs/packages.md) · [工程检查](docs/engineering.md) · [架构与存储](docs/architecture.md) · [Meros 集成](docs/meros-integration.md) · [设计方向](docs/blueprint-review.md)
+[贡献与复现](CONTRIBUTING.md) · [18 个 Rust 包](docs/naming.md#cargo-packages) · [工程检查](docs/engineering.md) · [架构与存储](docs/architecture.md) · [Meros 集成](docs/meros-integration.md) · [设计方向](docs/blueprint-review.md)
 
 [Apache-2.0](LICENSE) · [第三方材料](docs/third-party-notices.md) · [安全报告](SECURITY.md)
