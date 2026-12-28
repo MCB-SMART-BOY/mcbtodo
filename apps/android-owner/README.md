@@ -1,30 +1,87 @@
 # Android 本机工作区
 
-本目录由 [GPUI 工作台](../android/README.md)调用。应用提供私有文件目录。[本机持有者](src/desk.rs)在进程内打开工作区，多个窗口共享同一个写入者。不要把系统选择器返回的 URI 作为工作区路径。
+`mcbtodo-android-owner` 是 [Android 工作台](../android/README.md)内的 Rust 库。它在应用私有目录打开 SQLite 工作区，让多个视图共用一个写入者。切回旧视图、恢复备份或重启应用时，必须先认清原来的工作区和请求，才能判断一次写入是否已完成。
+
+[验证启动保护](#验证启动保护) · [启动与写入](#启动与写入) · [备份边界](#备份边界) · [按失败阶段排查](#按失败阶段排查) · [主机验证](#主机验证)
+
+## 验证启动保护
+
+假设手机还保留着「核对字幕」的待查请求，工作区目录却不见了。在新库中查不到原请求的回执，用户可能误以为应该再提交一次。可以用下面的测试验证新建和导入都被阻止。
+
+在 mcbtodo 源码根目录使用最新 stable Rust。首次运行需取得锁定的依赖。测试在临时目录中构造设备记录，无需连接手机。
+
+```sh
+(
+  cd apps/android/native || exit 1
+  cargo +stable test --locked --test handoff missing_gpui_root_with_device_history_never_offers_a_new_install -- --exact
+)
+```
+
+应看到该测试名后跟 `ok`，统计有 `1 passed`。若显示 `0 passed`，先核对检出版本和用例名。
+
+[测试](../android/native/tests/handoff.rs)检查缺库时的两个入口。只要还留有选择记录或写入日志，`prepare` 和 `import` 都应返回 `{"ok":false,"code":"workspace_changed","stage":"setup"}`。即使日志为空也保留原件。
 
 ## 启动与写入
 
-- [启动检查](../android/native/src/handoff.rs)先区分已有工作区、待核对的迁入副本和新安装。`prepare`、`import`、`confirm` 必传 `pending`，没有历史请求时使用 `null`。迁入时保留原请求和 `has_history`，确认时提交本次预览令牌。
-- 已有工作区允许打开并查询设备上待核对的请求。缺少工作区却保留选择记录或日常写入记录时，阻止创建和导入。确认迁入或实际创建前再次持锁检查，不能凭之前的选择跳过复核。
-- 写入结果不明时保留原请求编号，只查询回执。没有回执仍需核对。已确认写入后列表刷新失败，只刷新视图。
+[宿主入口](src/lib.rs)的 `handoff` 接收应用私有文件目录和 JSON 请求。系统文件选择器返回的 URI 只交给[文件桥](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/android-v0.13.0/android/transfer)，不能当作工作区路径。在没有旧库或历史记录的全新安装中，先发送以下启动检查请求。
+
+```json
+{"op":"prepare","pending":null,"has_history":false}
+```
+
+[启动检查](../android/native/src/handoff.rs)返回 `{"ok":true,"status":"fresh"}`。此时还没有创建工作区。只有用户选择「新建本地工作区」，宿主才能调用 [`open_or_create`](src/desk.rs)。其他结果按下表处理。
+
+| 返回值 | 调用方接下来做什么 |
+| --- | --- |
+| `ready` | 用 `open` 打开已核对的私有工作区。存在待查请求时仍要允许打开原库查回执。 |
+| `review` | 展示来源、工作数量和待核对记录。用户确认后，用本次预览的 `token` 调用 `confirm`。只有返回 `ready` 才打开副本。 |
+| `ok: false` | 保留原库和设备记录，按 `code` 与 `stage` 一起判断。不能退回新建流程。 |
+
+`prepare`、`import`、`confirm` 都要求提供 `pending`，无原请求才传 `null`。读取原安装的 `has_history`，确认迁入时沿用实际历史状态。已有工作区时不能用 `import` 覆盖。用户在预览页停留期间，原库或日志可能改变，确认迁入和真正创建前都要持锁复查。
+
+Android 0.13.0 通过 [SDK 0.13.0 和进程内连接](../../docs/architecture.md)访问核心 0.12.0，使用 IPC 13。提交结果不明时保留原请求编号，重开后只查原回执。尚无回执就继续核对，不能自动重发。写入已有回执、清单刷新失败时只刷新视图。
 
 ## 备份边界
 
-1. [持有者](src/backup.rs)在设备记录锁下复核未决状态和本机根权限，借用当前写入者生成一致快照。Android 上不能另开正在使用的库。
-2. [归档与核验](../android/native/src/handoff/backup.rs)将快照打包，在临时目录试恢复，核对回执并发布私有归档。`backup` 成功仅表示私有归档就绪。
-3. [系统文件桥](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/android/transfer)只使用系统选择器明确返回的 `content` URI。导出需要读写权限，写入、关闭、独立回读均成功后才能显示摘要。取消或授权不足不能报告成功。
+只有最后一步完成后，才能告诉用户「已回读并核对备份」。
 
-失败响应包含 `ok: false`、[原因码和阶段](../android/native/src/handoff/failure.rs)，由文件桥选择提示。不要在错误或日志中记录 URI、令牌或原请求。`sync_failed` 表示私有文件已发布但同步未确认，禁止继续写外部文档。发布前失败时不得清理已有归档。成功和失败都可附带 `warning: private_cleanup`，保留主结果。
+1. **捕获快照。** [持有者](src/backup.rs)在设备记录锁下检查待查写入与本机根工作区权限，借用当前写入者在请求之间生成一致快照。不能为备份另开正在使用的库。
+2. **生成私有归档。** [备份实现](../android/native/src/handoff/backup.rs)在临时目录试恢复并核对回执。`backup` 返回 `ok: true`、`count` 和 `sha256` 时，私有归档已就绪，用户选中的文件尚未核验。
+3. **写入并回读。** [系统文件桥](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.13.0/android/transfer/src/policy.rs)核对系统选择器返回的 `content` URI、读写授权和空目标。写入、关闭、重新打开并比对摘要都成功后才显示备份结果。取消或回读失败时保留原工作区。
+
+## 按失败阶段排查
+
+| `code` | `stage` | 处理 |
+| --- | --- | --- |
+| `workspace_changed` | `setup` | 检查原库位置和设备选择记录。禁止自动新建。 |
+| `workspace_changed` | `verify` | 核对归档与迁移历史是否属于当前工作区。停止导出。 |
+| `busy` | `setup`、`owner` 或 `verify` | 分别检查启动锁、当前写入者或试恢复。待占用结束后再由用户发起备份。 |
+| `pending` | `ledger` | 先在原工作区核对未决请求，保留设备日志。 |
+| `poisoned` 或 `recovery_required` | `owner` | 停止使用当前写入者，重新打开原库并核对结果。 |
+| `identity_denied` 或 `identity_unavailable` | `identity` | 核对本机身份与根工作区管理权限。 |
+| `sync_failed` | `sync` | 私有归档已发布，持久化仍未确认。不要继续写外部文档。 |
+
+[完整错误映射](../android/native/src/handoff/failure.rs)把 `warning: private_cleanup` 单独附在成功或失败响应上。它不改变主结果。发布前失败时不能清理已有归档。日志中不要写入 URI、令牌或请求原文。
 
 ## 主机验证
 
-从仓库根目录使用最新 stable Rust 执行。低空间测试需要 Linux、Bubblewrap 和用户命名空间，使用独立的 8 MiB 临时卷。
+从仓库根目录运行。第一条命令检查写入者共享、未决请求和权限。第二组检查交接、[备份与回执](../android/native/tests/gpui_backup.rs)以及[最小 DEX 回调生成器](../android/native/platform-dex)。
 
 ```sh
 cargo +stable test --locked --workspace --manifest-path apps/android-owner/Cargo.toml
-cd apps/android/native
-cargo +stable xtask verify
-cargo +stable xtask low-space
+(
+  cd apps/android/native || exit 1
+  cargo +stable xtask verify
+)
 ```
 
-主机用临时合成库核验[交接与中断恢复](../android/native/tests/handoff.rs)、[备份与回执](../android/native/tests/gpui_backup.rs)及[平台回调生成器](../android/native/platform-dex)。[Android 专用测试](tests/android_desk.rs)需要额外在隔离设备上执行。正式工作台的系统选择器、回读和输入法另见[设备验收](../../docs/android-device.md)。
+在 Linux 上还可用 Bubblewrap 和用户命名空间单独运行低空间测试。普通测试中它会显示为忽略。这次应看到 `no_space_during_review_leaves_the_original_retryable ... ok`。写满的是独立的 8 MiB 临时卷。
+
+```sh
+(
+  cd apps/android/native || exit 1
+  cargo +stable xtask low-space
+)
+```
+
+[工作台多视图与重启用例](tests/android_desk.rs)只在 Android 目标上启用，主机显示零项时仍需单独验证。继续查看[宿主构建](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.13.0/android/BUILD.md)、[Android 测试说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.13.0/android/TESTING.md)和[签名 APK 隔离设备验收](../../docs/android-device.md)。
