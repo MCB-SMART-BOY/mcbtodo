@@ -8,10 +8,12 @@
 | --- | --- | --- |
 | Linux 终端 | [核心 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) | 同一个 `mcbtodo` 提供命令行、TUI、MCP 和服务。单进程先试[影展](first-project.md)，跨进程时再启动 `serve` |
 | Linux 桌面 | 核心 0.12.0 和 [Desktop 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) | 核实[服务实际路径](../deploy/systemd/README.md)，更新服务后重启。远端客户端还要核对 [TLS 和具名会话](scope-authorization.md#同机跨账号与跨设备) |
-| macOS 或 Windows | 同架构的核心 0.12.0 和 Desktop 0.13.0 | 便携核心放在 .app 或桌面程序旁。Windows Desktop MSI 默认含私有核心。工作区放在本机 NTFS 卷。由桌面启动私有子进程，不需要 Linux 服务 |
+| macOS 或 Windows | 同架构的核心 0.12.0 和 Desktop 0.13.0 | 便携核心放在 .app 或桌面程序旁。Windows Desktop MSI 默认含私有核心，Windows 工作区放在本机 NTFS 卷。由桌面启动私有子进程，不需要 Linux 服务 |
 | Android | [Android 0.13.0 正式签名 APK](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0) | 已包含核心，数据保存在手机。GPUI 0.12.0 先导出、核验备份再[同签名覆盖](release-0.12.md#android)。旧原生版与预览版先[核对应用 ID](../apps/android/README.md) |
 | 自己编写客户端 | [mcbtodo-client 0.13.0](https://crates.io/crates/mcbtodo-client/0.13.0) 和核心 0.12.0 | 重新编译。先做[只读连接](client-sdk.md)，再试写入和丢回执后的恢复 |
 | 可选邮件来源 | [mcbmail 0.2.0](https://github.com/MCB-SMART-BOY/mcbmail/releases/tag/v0.2.0) | Linux 上由[资料服务](vault-sources.md)单独授权。资料协议与工作区 IPC 分开检查 |
+
+**下一版 Mac 需要 Apple Silicon 和 macOS 27.0 或以上版本。** 现有发行件仍按原标签配对。Linux 和 Windows 继续提供 x86_64、aarch64 两种架构。
 
 从各平台[发行目录](../distro/README.md#按平台安装)下载实际列出的文件。没有列出对应版本时请保留原组合，不要拿其他版本的包替代。本文所指 IPC 是进程间访问工作区的协议。对将要使用的**实际文件**运行下列命令，只有命令行时只查第一项。
 

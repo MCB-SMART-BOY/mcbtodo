@@ -151,6 +151,8 @@ mod native {
 
     fn compile(source: &Path, target: &Path) -> Result<PathBuf> {
         let mut cmd = cargo(source);
+        #[cfg(target_os = "macos")]
+        crate::macos::configure(&mut cmd)?;
         cmd.args(["build", "--release", "-p", "mcbtodo", "--target-dir"])
             .arg(target);
         for (key, _) in env::vars_os() {

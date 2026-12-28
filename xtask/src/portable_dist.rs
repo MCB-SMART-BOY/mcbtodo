@@ -25,15 +25,15 @@ fn tar() -> Result<Command> {
 }
 
 fn guide() -> String {
-    let cli = if cfg!(windows) {
-        r".\mcbtodo.exe"
+    let (cli, system) = if cfg!(windows) {
+        (r".\mcbtodo.exe", "Windows 使用 PowerShell。")
     } else {
-        "./mcbtodo"
+        ("./mcbtodo", "需要 Apple Silicon 和 macOS 27.0 或更高版本。")
     };
     format!(
         r#"# mcbtodo {} · {OS} {ARCH}
 
-解压后在此目录打开终端。Windows 使用 PowerShell。
+解压后在此目录打开终端。{system}
 下面的命令只读随包附带的示例 Markdown 工作区，不需要后台服务或在线账号。
 
 ```text
@@ -66,38 +66,25 @@ fn guide() -> String {
     )
 }
 
-// Rosetta and Windows on Arm can run x86_64 binaries. Successful startup alone
-// cannot prove that the archive label describes the executable inside it.
+#[cfg(target_os = "macos")]
+use crate::macos::check_machine;
+
+#[cfg(windows)]
 fn check_machine(exe: &Path) -> Result<()> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = fs::File::open(exe)?;
     let mut header = [0; 64];
     file.read_exact(&mut header)?;
-    if cfg!(windows) {
-        ensure!(&header[..2] == b"MZ", "expected a PE executable");
-        let offset = u32::from_le_bytes(header[60..].try_into()?);
-        file.seek(SeekFrom::Start(offset.into()))?;
-        file.read_exact(&mut header[..6])?;
-        ensure!(&header[..4] == b"PE\0\0", "invalid PE signature");
-        let machine = u16::from_le_bytes(header[4..6].try_into()?);
-        ensure!(
-            matches!((ARCH, machine), ("x86_64", 0x8664) | ("aarch64", 0xaa64)),
-            "wrong PE machine for {ARCH}: {machine:#x}"
-        );
-    } else {
-        ensure!(
-            &header[..4] == b"\xcf\xfa\xed\xfe",
-            "expected a thin 64-bit Mach-O binary"
-        );
-        let cpu = u32::from_le_bytes(header[4..8].try_into()?);
-        ensure!(
-            matches!(
-                (ARCH, cpu),
-                ("x86_64", 0x0100_0007) | ("aarch64", 0x0100_000c)
-            ),
-            "wrong Mach-O CPU for {ARCH}: {cpu:#x}"
-        );
-    }
+    ensure!(&header[..2] == b"MZ", "expected a PE executable");
+    let offset = u32::from_le_bytes(header[60..].try_into()?);
+    file.seek(SeekFrom::Start(offset.into()))?;
+    file.read_exact(&mut header[..6])?;
+    ensure!(&header[..4] == b"PE\0\0", "invalid PE signature");
+    let machine = u16::from_le_bytes(header[4..6].try_into()?);
+    ensure!(
+        matches!((ARCH, machine), ("x86_64", 0x8664) | ("aarch64", 0xaa64)),
+        "wrong PE machine for {ARCH}: {machine:#x}"
+    );
     Ok(())
 }
 
@@ -156,6 +143,7 @@ fn exercise(dir: &Path) -> Result<()> {
 }
 
 pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
+    #[cfg(windows)]
     ensure!(
         matches!(ARCH, "aarch64" | "x86_64"),
         "unsupported architecture {ARCH}"

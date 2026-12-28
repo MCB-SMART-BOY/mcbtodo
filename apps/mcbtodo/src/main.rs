@@ -1,3 +1,6 @@
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+compile_error!("The mcbtodo CLI requires Apple Silicon and macOS 27.0 or later on Mac.");
+
 #[cfg(any(windows, target_os = "macos"))]
 mod attached;
 use std::process::ExitCode;

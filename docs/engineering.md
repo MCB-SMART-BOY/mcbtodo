@@ -39,6 +39,22 @@ macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设�
 
 在完整源码检出中运行。发布用精简源码包仅承诺构建。Linux 烟测默认使用 Cargo 报告的同版发行程序，支持自定义 `CARGO_TARGET_DIR`。显式指定 `--bin-dir DIR` 时记录摘要并跳过重新构建，当前核心演练只要求目录内有 `mcbtodo`。[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)使用 `MCB_RUNTIME_DIR` 选择核心。来源需要另行核实。套接字可连接仍不足以证明服务能处理日常请求，启动后还会执行一次 `next`。
 
+### 在 Mac 上编译核心
+
+请使用 Apple Silicon、macOS 27、Xcode 27 和 macOS 27 SDK。工作流使用 GitHub 的 `xcode-27` 原生运行器与 Rust stable。核对日志中的 `uname -m`、`sw_vers`、Xcode 和 SDK 版本，以及 Rust 主机 `aarch64-apple-darwin`。验收与打包都为核心程序设置 `MACOSX_DEPLOYMENT_TARGET=27.0`，并检查实际 Mach-O 的最低系统和 SDK。独立使用 Rust 客户端库时仍由调用项目选择部署目标。
+
+在 Apple Silicon 上从仓库自行构建时，请仅为这条命令指定最低系统。以下两种方式任选其一。第一条在 Cargo 构建目录生成程序，第二条将程序装入临时目录，方便单独试用。两者都不生成正式发行包。
+
+```sh
+MACOSX_DEPLOYMENT_TARGET=27.0 cargo build --locked --release -p mcbtodo --bin mcbtodo
+```
+
+```sh
+trial=$(mktemp -d) &&
+  MACOSX_DEPLOYMENT_TARGET=27.0 cargo install --locked --path apps/mcbtodo --root "$trial" &&
+  "$trial/bin/mcbtodo" --version
+```
+
 ## Android 独立验收
 
 根目录的 `cargo xtask check-clients` 可在没有 Android SDK 和设备的 Linux 主机上运行。它分别解析本机、ARM64 和 x86_64 Android 的 Cargo 依赖，确认只有独立测试键盘启用 `ime-fixture`，再运行各工作区的主机测试。

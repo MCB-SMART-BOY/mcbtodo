@@ -2,6 +2,8 @@ mod agents;
 #[cfg(target_os = "linux")]
 mod android_device;
 mod engineering;
+#[cfg(any(target_os = "macos", test))]
+mod macos;
 mod package;
 #[cfg(any(target_os = "macos", windows))]
 mod portable_dist;

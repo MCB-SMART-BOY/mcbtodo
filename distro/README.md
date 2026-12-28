@@ -6,7 +6,7 @@
 
 只想在终端试用，可以直接跳到[Linux 解压步骤](#按平台安装)。升级前先查[当前与历史配对](../docs/compatibility.md)，核对将要运行的服务、程序路径、协议和完整契约。保留原程序和旧库备份。
 
-在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.12.0' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。已有 SQLite 工作区请先停服、备份并核对[旧工作区转换](../docs/scope-authorization.md#旧工作区转换)要求。
+Linux 上可在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.12.0' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。已有 SQLite 工作区请先停服、备份并核对[旧工作区转换](../docs/scope-authorization.md#旧工作区转换)要求。
 
 用 `mcbtodo serve` 启动前台服务。默认只开放同一系统账号的本地套接字。要向其他账号或设备共享 Scope，请按[会话与 TLS 设置](../docs/scope-authorization.md#同机跨账号与跨设备)显式启用监听。系统包的用户单元 `mcbtodo-daemon.service` 调用 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。对固定路径的用户安装，可用 `mcbtodo service install` 生成用户单元。详见[用户服务与终端路径](../deploy/systemd/README.md)。
 
@@ -45,9 +45,11 @@
 | RPM 发行版 | `sudo dnf install ./mcbtodo-0.12.0-1.x86_64.rpm`。ARM64 使用 `aarch64` |
 | 多用户 Nix | 用 [Nix 配方](nix/README.md)从本次发行源码构建核心 |
 | 其他 Linux | 按 `uname -m` 选择 `x86_64` 或 `aarch64`，可在独立目录试用 |
-| macOS | `mcbtodo-cli-macos-<架构>.tar.gz` |
+| macOS，Apple Silicon | `mcbtodo-cli-macos-aarch64.tar.gz`，将解压出的 `mcbtodo` 放在同架构的 `.app` 旁边 |
 | Windows | `mcbtodo-cli-windows-<架构>.zip` |
 | Android | 正式工作台自带本地核心。请按[应用 ID 选择迁移方式](../apps/android/README.md)，公开旧版可同签名覆盖安装，`.preview` 和 Desktop Lab 各自迁出。请勿先卸载或清除数据 |
+
+**下一版 Mac 只支持 Apple Silicon，最低系统为 macOS 27.0。** 在“关于本机”中核对芯片和系统版本。从主分支[自行编译或安装](../docs/engineering.md#在-mac-上编译核心)时，只给对应的 Cargo 命令设置 `MACOSX_DEPLOYMENT_TARGET=27.0`。Intel Mac 请保留原有配套程序。已发布的核心 0.12.0 和 Desktop 0.13.0 仍可按各自标签查找原包和校验文件。
 
 从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)下载匹配 `uname -m` 的 Linux 包和同名 `.sha256` 文件。在只放这次下载文件的目录打开 Bash。下面的函数先核对本次文件名和摘要，解压到新的私有目录，确认版本与帮助页可读，最后才改变当前终端的 PATH。它不会安装系统服务。
 
@@ -82,7 +84,7 @@ try_mcbtodo
 
 **下载过 0.12.0 的构建源码包？** 该附件只选取部分文档。要看同版的完整说明，请从[对应 Git 标签的手册](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/README.md)进入。发布件中通知页指向包外的链接可从标签下的[原文](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/third-party-notices.md)打开。源码、工作区测试夹具和发行验证请使用完整 Git 检出。
 
-以下是拆分后的流程。核心和桌面各自从干净的版本标签独立构建。确认 GitHub 上的提交与本地 HEAD 一致。在 Linux 的 x86_64 和 AArch64 主机上分别执行[发布准备](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/release-preparation.yml)和 [CI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/ci.yml)。以下命令只验证并生成文件，不会上传。请为每次正式发行指定尚不存在的输出目录。
+以下是拆分后的流程。核心和桌面各自从干净的版本标签独立构建。确认 GitHub 上的提交与本地 HEAD 一致。在 Linux 的 x86_64 和 AArch64 主机上分别执行[发布准备](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/release-preparation.yml)和 [CI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/ci.yml)。以下命令只验证并生成文件，不会上传。请为每次正式发行指定尚不存在的输出目录。
 
 ```sh
 cargo xtask publish-plan
@@ -95,8 +97,9 @@ cargo xtask linux-dist --out-dir target/dist
 
 - `crate-check` 用锁定依赖打包、解包编译，检查实际归档的来源提交与许可文件。加 `--publish-dry-run` 预演发布，单独复查已有归档用 `verify-crate-packages`。
 - `source-archive` 从核心标签提交导出核心、SDK 示例、构建输入、锁文件、服务单元、许可与第三方声明。GitHub 自动生成的源码包还包含回归输入等材料，二者的校验值不能混用。
-- `linux-dist` 从源码构建核心，验证沙箱和解包后的 SDK 消费程序，生成核心归档、SDK 归档、来源清单与校验文件。安装依赖见[发行工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/release-preparation.yml)。标签创建前可用 `cargo xtask linux-dist --check` 在干净提交上完成同样的演练，结束时丢弃临时包。开发中可运行 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 单独复测核心。用 `cargo xtask smoke --bin-dir DIR` 可以演练已有程序。核心正式打包不接收外部程序目录。
-- [Nix 检查](nix/README.md)单独验证核心与隔离工作流。在 macOS 和 Windows 上分别用 `cargo xtask portable-dist --out-dir target/dist` 构建并验证配套核心。另在原生环境运行[SDK 工作区测试](../docs/client-sdk.md#验证与切换)。标签创建前可用 `cargo xtask portable-dist --check` 演练。归档名和真实二进制的架构必须一致。
+- `linux-dist` 从源码构建核心，验证沙箱和解包后的 SDK 消费程序，生成核心归档、SDK 归档、来源清单与校验文件。安装依赖见[发行工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/release-preparation.yml)。标签创建前可用 `cargo xtask linux-dist --check` 在干净提交上完成同样的演练，结束时丢弃临时包。开发中可运行 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 单独复测核心。用 `cargo xtask smoke --bin-dir DIR` 可以演练已有程序。核心正式打包不接收外部程序目录。
+- [Nix 检查](nix/README.md)单独验证两种 Linux 架构的核心与隔离工作流。
+- 在 macOS 27 的 Apple Silicon 主机和 Windows 的两种架构上分别用 `cargo xtask portable-dist --out-dir target/dist` 构建并验证配套核心。另在原生环境运行[SDK 工作区测试](../docs/client-sdk.md#验证与切换)。标签创建前可用 `cargo xtask portable-dist --check` 演练。Mac 解包验收检查实际 Mach-O 的架构、最低系统和 SDK。正式发布时将 `provenance-macos-aarch64.json` 与核心归档及两份同名 `.sha256` 一起核对。
 
 ### Linux 组合包
 
@@ -116,7 +119,7 @@ cargo xtask core-packages --core-tag v0.12.0 --core-dir target/core --out-dir ta
 
 存在兼容桌面发行时，配对验收还需安装 desktop-file-utils，额外下载桌面系统包和源码，核对来源清单，运行该桌面版本自己的跨客户端窗口测试。用 `cargo xtask core-upgrade-fixture` 在隔离目录构建高一个补丁版本的核心，使用未更换的 SDK 和单独构建的新桌面在临时包数据库中检验双方独立升级、重装、拒绝不匹配的核心以及工作区数据保留。测试构建不发布。两架构的正式归档和独立核心系统包输出为 Actions 产物。完整图形回归和桌面系统包由[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)发布和维护。核心 [Arch 配方](aur/README.md)直接固定核心来源。
 
-[发布流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/workflows/release.md)要求检查内容、授权和依赖顺序。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
+[发布流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.agents/workflows/release.md)要求检查内容、授权和依赖顺序。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
 
 ## 如何看下方记录
 
