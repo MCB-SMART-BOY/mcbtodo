@@ -398,7 +398,16 @@ pub(crate) fn exercise(root: &Path, bin: &Path, out: &Path, sandbox: bool) -> Re
 }
 
 #[cfg(target_os = "linux")]
-const SOURCE_GUIDE: &[&str] = &[
+const REQUIRED_SOURCE: &[&str] = &[
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "CONTRIBUTING.md",
+    "apps/mcbtodo/src/main.rs",
+    "crates/client/src/lib.rs",
+    "crates/platform/assets/mcbtodo-daemon.service",
+    "examples/sdk-daily/Cargo.toml",
+    "examples/sdk-daily/Cargo.lock",
+    "examples/sdk-daily/tests/roundtrip.rs",
     "README.md",
     "assets/brand/logo-light.svg",
     "assets/brand/logo-dark.svg",
@@ -421,6 +430,19 @@ const SOURCE_GUIDE: &[&str] = &[
     "examples/README.md",
     "examples/sdk-daily/README.md",
 ];
+
+#[cfg(target_os = "linux")]
+fn check_source_entries(entries: &str) -> Result<()> {
+    let version = env!("CARGO_PKG_VERSION");
+    for path in REQUIRED_SOURCE {
+        let expected = format!("mcbtodo-{version}/{path}");
+        ensure!(
+            entries.lines().any(|entry| entry == expected),
+            "source archive is missing {path}"
+        );
+    }
+    Ok(())
+}
 
 #[cfg(target_os = "linux")]
 fn source_tar(root: &Path, commit: &str, out: &Path) -> Result<()> {
@@ -512,27 +534,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
         listed.status.success(),
         "tar could not list the source archive"
     );
-    let entries = std::str::from_utf8(&listed.stdout)?;
-    for path in [
-        "Cargo.lock",
-        "rust-toolchain.toml",
-        "CONTRIBUTING.md",
-        "apps/mcbtodo/src/main.rs",
-        "crates/client/src/lib.rs",
-        "crates/platform/assets/mcbtodo-daemon.service",
-        "examples/sdk-daily/Cargo.toml",
-        "examples/sdk-daily/Cargo.lock",
-        "examples/sdk-daily/tests/roundtrip.rs",
-    ]
-    .into_iter()
-    .chain(SOURCE_GUIDE.iter().copied())
-    {
-        let expected = format!("mcbtodo-{version}/{path}");
-        ensure!(
-            entries.lines().any(|entry| entry == expected),
-            "source archive is missing {path}"
-        );
-    }
+    check_source_entries(std::str::from_utf8(&listed.stdout)?)?;
     let archive = out.join(format!("mcbtodo-{version}-source.tar.gz"));
     pending.persist(&archive)?;
     write_checksum(&archive)
@@ -593,7 +595,7 @@ mod tests {
     fn source_includes_the_offline_guide() -> Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         if !root.join(".git").exists() {
-            for path in SOURCE_GUIDE {
+            for path in REQUIRED_SOURCE {
                 ensure!(root.join(path).is_file(), "missing unpacked guide: {path}");
             }
             return Ok(());
@@ -603,14 +605,12 @@ mod tests {
         let output = Command::new("tar").arg("-tf").arg(tar.path()).output()?;
         ensure!(output.status.success(), "cannot list source tar");
         let entries = String::from_utf8(output.stdout)?;
+        check_source_entries(&entries)?;
         let prefix = format!("mcbtodo-{}/", env!("CARGO_PKG_VERSION"));
-        for path in SOURCE_GUIDE {
-            let expected = format!("{prefix}{path}");
-            ensure!(
-                entries.lines().any(|entry| entry == expected),
-                "missing guide: {path}"
-            );
-        }
+        // Reconstruction of a legacy AUR input must never allow a new
+        // source release to silently omit the guide.
+        let incomplete = entries.replace(&format!("{prefix}docs/first-project.md\n"), "");
+        assert!(check_source_entries(&incomplete).is_err());
         for path in ["tests/", "benchmarks/", "evidence/", ".agents/", ".github/"] {
             let omitted = format!("{prefix}{path}");
             ensure!(
