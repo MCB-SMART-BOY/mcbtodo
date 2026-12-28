@@ -56,7 +56,10 @@ pub(crate) fn run(bin_dir: &Path) -> Result<()> {
         replies.len() == 4
             && replies[0]["ok"] == true
             && replies[1]["ok"] == false
-            && text(&replies[1]["error"])?.contains("已拒绝")
+            && replies[1]["question_status"] == "unknown"
+            && replies[2]["ok"] == false
+            && replies[2]["question_status"].is_null()
+            && replies[3]["question_status"] == "received"
             && text(&replies[3]["message"])?.contains("没有工具结果"),
         "plain pipe consent or scope leak: {output}"
     );
@@ -329,7 +332,10 @@ fn independent_rights(ws: &Workspace, scope: &str, agent: &str) -> Result<()> {
                 io.send(format!("/allow {}", v["id"]))?;
             }
             _ => {
-                ensure!(revoked && v["ok"] == false, "late approval accepted: {v}");
+                ensure!(
+                    revoked && v["ok"] == false && v["question_status"] == "unknown",
+                    "late approval accepted: {v}"
+                );
                 break;
             }
         }
@@ -455,15 +461,12 @@ fn device_limits(ws: &Workspace, team: &Team, agent: &str) -> Result<()> {
     io.finish()?;
     let mut io = open(ws, &team.scope, agent)?;
     let denied = ask(&mut io, "blocked", Action::Unauthorized)?;
-    ensure!(
-        text(&denied["error"])?.contains("已关闭向 Agent"),
-        "send: {denied}"
-    );
+    ensure!(denied["question_status"] == "not_sent", "send: {denied}");
     set(&mut io, "send on")?;
     set(&mut io, "focus off")?;
     let denied = ask(&mut io, "--focus blocked", Action::Unauthorized)?;
     ensure!(
-        text(&denied["error"])?.contains("工作附件"),
+        denied["question_status"] == "not_sent",
         "attachment: {denied}"
     );
     set(&mut io, "focus on")?;
@@ -516,7 +519,7 @@ fn device_limits(ws: &Workspace, team: &Team, agent: &str) -> Result<()> {
             }
             _ => {
                 ensure!(
-                    revoked && v["ok"] == false && text(&v["error"])?.contains("本机 Agent 权限"),
+                    revoked && v["ok"] == false && v["question_status"] == "unknown",
                     "stale approval: {v}"
                 );
                 break;
