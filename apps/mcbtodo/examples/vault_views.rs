@@ -314,7 +314,11 @@ fn run(trial: usize, name: &str, extra: usize, mode: &str) -> Result<()> {
     let start = Instant::now();
     let plan = commands.apply_plan(edits)?;
     let elapsed = ns(start);
-    ensure!(plan.timings.candidates == 2 && plan.timings.graph_builds == 1);
+    ensure!(
+        plan.timings.candidates == 2
+            && plan.timings.graph_builds == 0
+            && plan.timings.edge_edits == 2
+    );
     let changed = probe.measured("app_edge_flip", 2, elapsed, vec![plan.timings])?;
     ensure!(changed.work_unit(first).unwrap().data.depends_on == [second]);
     ensure!(changed.work_unit(second).unwrap().data.parent_task_id == alternate.parse::<Id>()?);
