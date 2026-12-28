@@ -57,7 +57,7 @@ fn field(key: &str) -> Value {
         "success" => json!({"type":"boolean"}),
         "result" | "reason" => json!({
             "type":"string","minLength":1,
-            "description":"Nonblank text, at most 8192 UTF-8 bytes. Exclude credentials and private conversations."
+            "description":"Nonblank text without NUL, at most 8192 UTF-8 bytes. Exclude credentials and private conversations."
         }),
         _ => workspace::field(key),
     }
@@ -144,7 +144,7 @@ impl Access {
         let text = |key: &'static str| {
             args[key]
                 .as_str()
-                .filter(|v| !v.trim().is_empty() && v.len() <= 8192)
+                .filter(|v| !v.trim().is_empty() && v.len() <= 8192 && !v.contains('\0'))
                 .map(str::to_owned)
                 .ok_or_else(|| Failure::invalid(key))
         };
