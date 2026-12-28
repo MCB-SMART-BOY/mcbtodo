@@ -235,6 +235,16 @@ finish awaits human review. After an unknown result, query
 An unavailable or mismatched receipt leaves the attempt unresolved. Never
 infer its outcome from the latest run status or repeat the write.
 
+For a local Codex project, select the work’s home scope in the owner
+window. Configure only a trusted, single-work stream in that project and
+keep individual native approvals enabled. In the same turn, read
+`run_status` immediately before each `run_start`, `run_finish` or
+`run_stop`. Present the complete approval to the user. The SDK checks
+the live assignment, version and exact arguments, binds the decision to
+one pending tool, and never requests a persistent approval. Stop on
+ambiguous calls or unexpected forms. Disconnect and revoke the member’s
+dedicated access when finished.
+
 ## Optional features
 
 * `host` provides device discovery and read-only manifest checks.

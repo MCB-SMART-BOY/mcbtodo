@@ -724,7 +724,7 @@ impl Bridge<'_> {
         status: &crate::workspace::AssignedRunStatus,
         item: &Value,
     ) -> Result<bool> {
-        use mcbtodo_domain::workspace::Performer;
+        use mcbtodo_domain::workspace::{Performer, RunStatus};
         let project = self.desk.agent_project().context("请先选择本机项目")?;
         let original = &self.desk.view.cursor;
         ensure!(
@@ -738,21 +738,40 @@ impl Bridge<'_> {
             "请在本机核对工作区、范围和当前工作"
         );
         let (items, cursor) = self.desk.resolve_items(vec![status.item.to_string()])?;
+        let [work] = items.as_slice() else {
+            bail!("请核对本轮工作")
+        };
+        let member = Performer::Member(status.user);
+        let running = work
+            .execution
+            .runs
+            .last()
+            .filter(|run| run.status == RunStatus::Running);
         ensure!(
             cursor == status.base
-                && matches!(items.as_slice(), [work] if
-                work.id == status.item && work.home == status.scope &&
-                work.execution.assignment.executor == Some(Performer::Member(status.user))),
-            "工作、执行成员或版本已变化，请重新核对"
+                && work.id == status.item
+                && work.home == status.scope
+                && work.execution.assignment.executor.as_ref() == Some(&member)
+                && running.map(|run| run.id) == status.run
+                && running.is_none_or(|run| run.executor == member),
+            "工作、运行、执行成员或版本已变化，请重新核对"
         );
+        let action = match item["tool"].as_str() {
+            Some("run_start") => "开始执行",
+            Some("run_finish") if item["arguments"]["success"] == true => "提交成果，等待复核",
+            Some("run_finish") => "记录执行失败",
+            Some("run_stop") => "停止执行",
+            _ => bail!("无法核对单项执行操作"),
+        };
         let detail = format!(
-            "程序 {}\n项目 {}\n服务 {} · 工具 {}\nScope {}\n工作 {}\n执行成员 {}\n本次调用参数\n{}",
+            "本次请求{action}\n程序 {}\n项目 {}\n服务 {} · 工具 {}\nScope {}\n工作 {} · {}\n执行成员 {}\n本次调用参数\n{}",
             project.program().display(),
             project.path().display(),
             item["server"],
             item["tool"],
             status.scope,
             status.item,
+            serde_json::to_string(&work.title)?,
             status.user,
             serde_json::to_string_pretty(&item["arguments"])?
         );
