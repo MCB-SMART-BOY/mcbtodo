@@ -53,18 +53,18 @@
 
 ## 如何复核
 
-在主仓库执行，使用本轮构建的程序和临时工作区。GUI 演练需要 Linux、Xvfb 和图形依赖，原生模型演练还需要本机 Codex 与 OpenCode，模型应答来自临时回环服务。
+在 Linux 完整检出的核心仓库根目录按需选择。先跑 SDK 测试，改动跨层时再按[工程检查](engineering.md)选择 `cargo +stable xtask quick`、`verify` 或 `ci`。针对某一端可单独跑对应的 `smoke`。省略 `--bin-dir` 时，xtask 会构建本机程序并从 Cargo 取得实际路径，无需猜测 `CARGO_TARGET_DIR`。每一组使用临时工作区。
 
-```sh
-cargo test --locked -p mcbtodo-client --all-features
-cargo xtask quick
-cargo xtask verify
-cargo xtask ci
-cargo build --locked --release -p mcbtodo
-for check in daily shell mcp tui sdk; do
-    cargo xtask smoke --bin-dir "$PWD/target/release" "$check"
-done
-cargo xtask smoke --bin-dir "$PWD/target/release" native
+```bash
+(
+  set -e
+  cargo +stable test --locked -p mcbtodo-client --all-features
+  for check in daily shell mcp tui sdk; do
+    env -u MCB_SESSION TMPDIR=/tmp cargo +stable xtask smoke "$check"
+  done
+)
 ```
 
-核心路径示例使用默认 `target` 目录。[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)通过 `MCB_RUNTIME_DIR` 指定发行核心所在目录。可通过 `MCB_TEST_DESKTOP_BINARY` 指定桌面发行程序，原生模型演练另用 `native_models`。版本核对和升级见[安装与发行](../distro/README.md)。
+某一组失败时循环立即停止。单独重跑对应组，例如 `cargo +stable xtask smoke sdk`，检查退出状态和该组断言。要指定已构建的程序，用 `cargo +stable xtask smoke --bin-dir "$bin" sdk`，其中 `bin` 是已核对的程序目录。
+
+有本机 Codex 与 OpenCode 时，可另跑 `cargo +stable xtask smoke native`，模型应答来自临时回环服务。图形演练另需 Linux、Xvfb 和图形依赖。[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)通过 `MCB_RUNTIME_DIR` 指定发行核心所在目录。可通过 `MCB_TEST_DESKTOP_BINARY` 指定桌面发行程序，原生模型演练另用 `native_models`。版本核对和升级见[安装与发行](../distro/README.md)。

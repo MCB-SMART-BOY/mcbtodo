@@ -4,13 +4,13 @@
 
 - [在副本上提交一次](#批次的业务边界)，检查实际写入数和每项新修订。
 - [发布中断时保留现场](#多文件发布和中断恢复)，先区分待恢复决定与外部冲突。
-- [复现实验](#分阶段测量)使用 2026-12-18 的 `21586d0` 工作树、Linux AArch64 和 Rust stable 1.100.1，输入为仓库样例临时副本及合成图。[多机分工](#进程多核与跨机器的分工)保留设计建议。
+- [历史实验](#分阶段测量)使用 2026-12-18 基于 `21586d0` 的开发工作树、Linux AArch64 和 Rust stable 1.100.1，输入为仓库样例临时副本及合成图。[多机分工](#进程多核与跨机器的分工)保留设计建议。
 
 ## 批次的业务边界
 
 [应用命令](../crates/application/src/lib.rs)的 `apply_plan` 一次提交一项计划决定。支持修改已有 Project、Task、WorkUnit 的截止日，替换 WorkUnit 的直接前置列表，以及把 WorkUnit 移到同项目的另一个 Task 下。后者修改父引用，保留文件路径和工作单元 UUID。截止日表单和依赖编辑共用[计划校验](../crates/vault/src/persistence/plan.rs)。CLI 的即时设置和清除截止日直接使用锁内版本，已打开的表单和批次仍须提供所读版本。
 
-在仓库根目录执行 `work=$(mktemp -d)`，把下列 JSON 保存为 `"$work/plan.json"`。它对应 [Demo](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault) 两份原始 Markdown 的小写 SHA-256，依赖方向翻转，第二份同时清空截止日。任一字节变化都会令原版本失效。
+在 Linux 完整 Git 检出的根目录执行 `work=$(mktemp -d /tmp/mcb-plan.XXXXXXXX)`，把下列 JSON 保存为 `"$work/plan.json"`。它对应 [Demo](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault) 两份原始 Markdown 的小写 SHA-256，依赖方向翻转，第二份同时清空截止日。任一字节变化都会令原版本失效。
 
 ```json
 [
@@ -54,11 +54,15 @@ cargo run --locked -- --vault "$work/vault" --timezone UTC validate
 3. 逐项复核暂存的字节、类型、链接和目标权限、原文。计划按 UUID 顺序替换，完成操作按依赖顺序替换。按父目录去重，同步慢时并行等待。核对最终目标与只读输入，完成操作在 SQLite 事务返回后再次核对。检查并移除决议后再次同步根目录。会话据此安装候选和已验证的拓扑变化，继续核对监听回声。
 4. 协作读取者取得已有锁的共享访问权，锁忙时等待或报错。原先没有锁且捕获期间出现首个写锁时，放弃该次观察。未完成的决策会阻止正常加载、发布、备份校验和投影导出。Linux 监听也处理只有决策文件出现或消失的情况。
 
-**遇到发布结果不确定时**，停下外部编辑，保留包括隐藏文件在内的整个现场。用同版本程序和原时区在原库执行以下命令。
+**遇到发布结果不确定时**，暂停外部编辑，按[恢复指南](recovery-daily.md#仍有待恢复的写入)保留整个库、隐藏文件和本机私有状态。先核对原根目录、时区、使用者和版本。上例的 `vault="$work/vault"`、`tz=UTC` 只指练习副本。真实恢复时把 `vault` 设为原库绝对路径，`tz` 设为原时区，保留原来的 HOME，使用同版本程序。不要在陌生目录试写。
 
 ```bash
-mcbtodo --vault "$vault" --timezone "$tz" vault recover-plan
-mcbtodo --vault "$vault" --timezone "$tz" validate
+(
+  set -eu
+  [[ $vault = /* && -d $vault && -n $tz ]]
+  mcbtodo --vault "$vault" --timezone "$tz" vault recover-plan
+  mcbtodo --vault "$vault" --timezone "$tz" validate
+)
 ```
 
 恢复在独占锁内检查决策、身份、路径和每份摘要。已替换的保留，原版本按记录生成预期内容，任何第三种内容都会阻止覆盖。即使中间图有环，也可以先构造最终图并完整校验。重新同步根目录后，复用内容、类型、链接数与权限已核对的暂存文件，缺失时从补丁重新生成并同步。完成剩余替换与目录同步后清除决策。损坏、身份不合或外部冲突需要核对备份及编辑，保留原件，不能靠删除日志解锁。
@@ -67,7 +71,7 @@ mcbtodo --vault "$vault" --timezone "$tz" validate
 
 ## 分阶段测量
 
-当前实现的正式对照、恢复和替代存储实验见[业务提交与恢复](vault-commit.md)。下表保留早期实现的数据，文件同步分组和计时口径有过变化。
+业务提交、恢复和替代存储的另一组对照见[业务提交与恢复](vault-commit.md)。下表保留早期实现的数据，文件同步分组和计时口径有过变化。
 
 本节记录引入 Meros Runtime 前的实验，当时每批都先同步第一份文件。当前实现的同会话暂存策略和独立对照见[迁移实测](meros-runtime.md)。
 
@@ -156,16 +160,71 @@ tmpfs 对应的复用总计为 11.986、11.926、11.865 ms。重启后没有可�
 
 ## 如何读旧实验与复现
 
-此处复测 [Markdown 文件路径](vault-markdown.md)。[发行时的数据库要求](release-0.2.md)、[WorkItem 迁移](migration.md)和[只读投影](exchange.md)分别限定了当时的输入。最新 stable Rust 下产品允许直接打破旧约定。[根 Scope 的提交方案](vault-architecture.md)按当前契约切换，不延续多套写入入口。
+先选目标。要核对当前 [Markdown 文件路径](vault-markdown.md)，先跑[小规模检查](vault-stages.md#从一次小规模核对开始)。只想理解上表中的历史差异，可直接读[早期记录](#核对早期记录)。两者都需要完整检出。示例在编译时记下的源码目录下找 `tests/fixtures`。只搬二进制、删除原目录或改用精简源码包会缺输入，换目录后要重新构建。
 
-从仓库根目录运行。示例使用本机 CPU 编号和默认 Cargo 输出目录，`$disk` 指向准备好的实盘临时目录。
+### 核对当前计数
+
+[增量依赖维护](https://github.com/MCB-SMART-BOY/mcbtodo/commit/78695e5562f5ce4b65c90002acad858907792452)落地后，写入侧使用[增量计划](../crates/vault/src/persistence/plan.rs)。`app_edge_flip` 修改两份文档，去掉一条依赖并加上反向依赖。`plans[0]` 应有 `candidates=2`、`graph_builds=0`、`edge_edits=2`。还要检查第一项的新依赖、第二项的新父任务和读侧结果。`delta` 模式下 `stages.vault.graph_reused=1` 记录的是读侧复用。
+
+[v0.12.0 中的示例](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/apps/mcbtodo/examples/vault_views.rs#L317)和提交 `412ece2` 仍要求全图构建一次。它们会在这一步退出，缺少 `app_edge_flip`、`edge_flip_echo` 及后续记录。遇到这种失败，保留错误和部分输出，换用已更新的完整检出重测，不要拿残缺结果计算分位数。
+
+### 用同一组参数复测当前检出
+
+在 Linux 完整检出的根目录用 Bash、jq 和最新 Rust stable 运行，采用主机默认编译目标。第一组用系统临时目录。第二组用 `disk`，先在待测文件系统上创建空的私有目录并将它的绝对路径赋给 `disk`，用 `findmnt -T "$disk"` 确认挂载点。目录名不能证明使用了 Btrfs。只需核对功能时，可先跑前述小规模检查。
+
+默认由系统调度，无需安装 `taskset`。上表的 CPU 19 和 12 至 19 是原 Linux AArch64 实验机的编号。要固定处理器，先用 `taskset -pc $$` 查看当前进程可用的编号，再替换下方两个空数组。例如可用编号为 0 至 3 时，改成 `first=(taskset -c 3)` 和 `second=(taskset -c 0-3)`。对照时记录亲和性和临时目录所在的文件系统。
 
 ```bash
-cargo build --locked --release -p mcbtodo --example vault_views
-taskset -c 19 target/release/examples/vault_views 9 all > /tmp/vault-plans.jsonl
-TMPDIR="$disk" taskset -c 12-19 target/release/examples/vault_views 8 delta synthetic-1024 > /tmp/vault-disk.jsonl
-MCBTODO_RECOVERY_TRIALS=9 TMPDIR="$disk" taskset -c 19 cargo xtask bench plan-recovery
-taskset -c 5-8 cargo xtask bench partitions
+(
+  set -euo pipefail
+  [[ $disk == /* && -d $disk && -O $disk ]]
+  first=()
+  second=()
+  cargo +stable build --locked --release -p mcbtodo --example vault_views
+  tool=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.target_directory + "/release/examples/vault_views"')
+  reports=$(mktemp -d "$disk/views.XXXXXXXX")
+  printf '输出目录 %s\n' "$reports"
+  "${first[@]}" "$tool" 9 all > "$reports/vault-plans.jsonl"
+  TMPDIR="$disk" "${second[@]}" "$tool" 8 delta synthetic-1024 > "$reports/vault-disk.jsonl"
+  check_views() {
+    jq -se --argjson rounds "$1" --argjson fixtures "$2" --argjson modes "$3" '
+      group_by([.fixture,.trial,.mode]) |
+      map([.[0].fixture,.[0].trial,.[0].mode]) ==
+        [($fixtures | keys[]) as $f | range($rounds) as $i | $modes[] as $m | [$f,$i,$m]]
+      and all(.[]; length == $fixtures[.[0].fixture] and .[0].case=="cold" and
+          .[-2].case=="app_edge_flip" and .[-1].case=="edge_flip_echo")' "$4"
+  }
+  check_views 9 '{"demo":28,"rust-os":28,"synthetic-128":35,"synthetic-1024":35}' \
+    '["delta","independent","shared","verified_delta"]' "$reports/vault-plans.jsonl"
+  check_views 8 '{"synthetic-1024":35}' '["delta"]' "$reports/vault-disk.jsonl"
+  printf '两组检查通过\n'
+)
 ```
 
+第一组按 4 类样本、9 轮、4 种读取模式得到 144 组，第二组为同一种样本的 8 轮。检查逐一核对分组、行数、起始场景、翻边和末尾回响。Demo 与 Rust OS 每组 28 条，两个合成样本每组 35 条，只适用于这里列出的当前输入。中间缺一条会报错，条数相同仍须核对具体内容。只有命令成功且结果齐全后，才比较同一输入和同一口径的多轮记录。以上均使用当前实现，不会自动切到旧的串行对照。
+
 `plans[]` 按提交列出写入分段，`stages.writes` 是写前捕获的内部开销，`stages.vault` 是查询的捕获开销。`capture_reads` 统计源文件读取，`guard_reads` 和 `staged_reads` 分列额外核对。`vault_views` 的 `recover` 场景是修复损坏的 Markdown 后恢复视图。多文件决策的恢复请看独立的 `measure_plan_recovery`。
+
+### 核对早期记录
+
+原实验基于 `21586d0` 的未提交工作。单独检出该提交没有 `vault_views.rs`。示例与本文首次一同入库的是 [756b8b5](https://github.com/MCB-SMART-BOY/mcbtodo/commit/756b8b52e2899a9c4883c080f09789f8dc22bbc5)。要复核早期程序，可用 [v0.2.3](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.2.3)，该标签的示例与计划实现和首次入库的对应文件逐字一致。其余依赖、工具链和机器条件另计。[旧存储布局](release-0.2.md)、[WorkItem 迁移](migration.md)和[只读投影](exchange.md)限定当时的输入。
+
+在包含该标签的完整 Git 检出根目录，用下列命令创建独立副本，按那一版的锁文件运行一轮。存档目录需有足够的编译空间。若本机没有标签或缓存缺对应公开依赖，先核准来源和提交，再在可联网的开发环境准备同一版本的依赖。不要更新旧锁来凑齐依赖。
+
+```bash
+(
+  set -euo pipefail
+  old=$(git rev-parse 'v0.2.3^{}')
+  test "$old" = 7f54327ea3a0ce7be5c8699304d9ca04e05279eb
+  archive=$(mktemp -d "$HOME/vault-views-tag.XXXXXXXX")
+  printf '历史副本 %s\n' "$archive"
+  git archive "$old" | tar -xf - -C "$archive"
+  cd "$archive"
+  export CARGO_TARGET_DIR="$archive/legacy build"
+  cargo +stable build --locked --release -p mcbtodo --example vault_views
+  "$CARGO_TARGET_DIR/release/examples/vault_views" 1 all synthetic-128 > views.jsonl
+  jq -s 'group_by(.mode) | map([.[0].mode, length, .[-1].case])' views.jsonl
+)
+```
+
+该版本的小样四种模式各 35 条，末项都是 `edge_flip_echo`。这一轮核对早期示例能否走完，不能还原未提交工作树或上表的耗时。另测恢复或独立分区时回到当前检出，在各自的独立目录按[工程手册](engineering.md#哪些实验值得跑)执行。早期参数为 `MCBTODO_RECOVERY_TRIALS=9 TMPDIR="$disk" taskset -c 19 cargo xtask bench plan-recovery` 与 `taskset -c 5-8 cargo xtask bench partitions`。

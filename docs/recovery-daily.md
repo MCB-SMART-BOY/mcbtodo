@@ -144,7 +144,7 @@ Linux AArch64，Rust 1.100.1 release。单项目、单任务、二叉依赖树�
 
 ## 复测
 
-在 mcbtodo 仓库根目录运行。真实进程实验只用临时目录，自动关闭自行创建的 Daemon。可将 `TMPDIR` 设成 Btrfs 上的私有空目录以复测，CPU 编号按机器调整。
+在 mcbtodo 仓库根目录运行。真实进程实验只用临时目录，自动关闭自行创建的 Daemon。可将 `TMPDIR` 设成 Btrfs 上的私有空目录以复测，CPU 编号按机器调整。以下是历史实验规模。需要 Linux、jq、Rust stable 和主机默认编译目标。先用 Cargo 返回的实际输出目录定位本机程序，单次验证路径可将最后两个参数减为 `128 1`。
 
 ```sh
 cargo test --locked -p mcbtodo-vault --lib session::recovery
@@ -154,7 +154,8 @@ MCB_RECOVERY_SIZES=100000 MCB_RECOVERY_ROUNDS=2 taskset -c 15-19 cargo xtask ben
 taskset -c 16,17 cargo xtask bench daily
 taskset -c 16,17 cargo xtask bench fan-in
 cargo build --release --locked -p mcbtodo --bin mcbtodo -p mcbtodo-daemon --example daily_queries
-taskset -c 15-19 target/release/examples/daily_queries target/release/mcbtodo 128,1024,10000 16
+out=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.target_directory + "/release"') &&
+  taskset -c 15-19 "$out/examples/daily_queries" "$out/mcbtodo" 128,1024,10000 16
 ```
 
 </details>

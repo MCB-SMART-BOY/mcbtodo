@@ -2,6 +2,21 @@
 
 `mcbtodo` 从锁定的核心源码构建，`mcbtodo-bin` 使用同一版本的预编译归档。二选一，均支持 x86_64 与 aarch64。预编译包还提供带版本的 `mcbtodo` 并与同名源码包互斥。
 
+## 选包并核对版本
+
+| 要使用的包 | 取配方 | 核对本次核心发行时的快照 |
+| --- | --- | --- |
+| 从源码构建 `mcbtodo` | [AUR 源码包](https://aur.archlinux.org/packages/mcbtodo) | [核心主线的源码配方](https://github.com/MCB-SMART-BOY/mcbtodo/tree/main/distro/aur) · [0.12.0-1 的 .SRCINFO](https://github.com/MCB-SMART-BOY/mcbtodo/blob/801b8fc10cdd96147264f6a7db9d744c41317f47/distro/aur/.SRCINFO) |
+| 安装发行二进制 `mcbtodo-bin` | [AUR 预编译包](https://aur.archlinux.org/packages/mcbtodo-bin) | [核心主线的预编译配方](https://github.com/MCB-SMART-BOY/mcbtodo/tree/main/distro/aur-bin) · [0.12.0-1 的 .SRCINFO](https://github.com/MCB-SMART-BOY/mcbtodo/blob/801b8fc10cdd96147264f6a7db9d744c41317f47/distro/aur-bin/.SRCINFO) |
+
+从完整的核心仓库 Git 检出根目录查看两份配方。若已单独从 AUR 获取配方，可在该目录只检查它的 `.SRCINFO` 和 `PKGBUILD`。
+
+```sh
+grep -E '^[[:space:]]*(pkgver|pkgrel|provides|conflicts) =' distro/aur/.SRCINFO distro/aur-bin/.SRCINFO
+```
+
+核对 0.12.0-1 时，两份配方都应有 `pkgver = 0.12.0`、`pkgrel = 1`，并提供下面的完整 IPC 能力。若看到 0.11.0 或 IPC 12，请先核对配方出处，别靠改版本号强行配对。发行用的构建源码包没有这两份 `.SRCINFO`，不能在解包目录做配方维护。
+
 **核对配方版本。** [核心 0.12.0](../../docs/release-0.12.md) 对应 `mcbtodo-workspace-ipc-13-segments-v2.plan-set-v2.vault-v1.errors-v1`。安装前请核对实际配方的 `.SRCINFO` 中的 `pkgver` 和 `provides`。
 
 `v0.12.0` 标签里的 `distro/aur` 与 `distro/aur-bin` 各有两类文件。
@@ -27,14 +42,14 @@
 
 ## Local checks
 
-使用普通账户在 Arch Linux 运行。需要 Rust、makepkg、bsdtar 和各配方列出的依赖。请在配方与工具的工作区 IPC 匹配时执行下列检查。更新配方时，先按下节核验并固定发行件。以下命令仅检查和构建包。
+在 Arch Linux 上用普通账户从**完整 Git 检出的仓库根目录**运行。需要 Rust、makepkg、bsdtar 和各配方列出的依赖。请在配方与工具的工作区 IPC 匹配时执行下列检查。更新配方时，先按下节核验并固定发行件。以下命令仅检查和构建包。
 
 ```sh
 cargo xtask aur
 cargo xtask aur --build
 ```
 
-第一条检查 `PKGBUILD` 与 `.SRCINFO`、下载地址、架构、校验值、依赖和冲突关系。第二条在临时目录用 makepkg 校验并构建两个包，检查本机程序版本和 `serve --help`。默认输出到 `target/aur/`，可通过 `PKGDEST` 指定。使用 `SRCDEST` 离线缓存时，源码名为 `mcbtodo-<版本>-source.tar.gz`，预编译包缓存名为 `mcbtodo-<版本>-linux-<架构>.tar.gz`。
+第一条检查 `PKGBUILD` 与 `.SRCINFO`、下载地址、架构、校验值、依赖和冲突关系。第二条在临时目录用 makepkg 校验并构建两个包，检查本机程序版本和 `serve --help`。默认输出到仓库根目录下的 `target/aur/`（独立于 `CARGO_TARGET_DIR`），可通过 `PKGDEST` 指定。使用 `SRCDEST` 离线缓存时，源码名为 `mcbtodo-<版本>-source.tar.gz`，预编译包缓存名为 `mcbtodo-<版本>-linux-<架构>.tar.gz`。
 
 ## 更新发行配方
 

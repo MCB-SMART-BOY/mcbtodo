@@ -1,16 +1,22 @@
 # Case 4 离线研究工作流
 
-在 Linux 上用本机 Cargo 缓存、Bubblewrap 和 Nushell 复跑。工作流各阶段使用仓库内合成数据。
+[实验](graph.yaml)对四个整数求平方和。结果为 30 时，工作流生成报告，请测试用 Agent 分析，再等人决定是否创建后续任务。改用[三个整数](invalid-config.json)，结果为 14，应该在校验阶段改走诊断分支。**两条路径的运行都能成功结束，只有批准的有效结果会新增任务。**
+
+在 Linux 完整 Git 检出的根目录运行。需要 [Rust stable 和构建工具](../../../CONTRIBUTING.md#在本地运行)、Bubblewrap、可用的用户命名空间与 Nushell。离线运行还需事先缓存锁文件里的依赖。
 
 ```sh
-cargo xtask smoke-workflow-case4 --out-dir case4-run
-cargo xtask smoke-effect-receipts
+(
+  set -eu
+  out=$(mktemp -d /tmp/mcb-case4.XXXXXXXX)
+  printf '演练记录保留在 %s/run\n' "$out"
+  env -u MCB_SESSION TMPDIR=/tmp cargo xtask smoke-workflow-case4 --out-dir "$out/run"
+  cmp "$out/run/build-1/manifest.json" "$out/run/build-2/manifest.json"
+)
 ```
 
-`--out-dir` 指向一个尚不存在的目录，父目录须存在。每次执行从独立临时
-HOME 和 Vault 重建两遍。脚本能力范围为空，通过授权后由真实 Worker 与
-Bubblewrap 执行。Agent 使用仓库的 Unix socket 协议与进程内测试对端，
-使用固定答复。Daemon 由复跑器直接启动、停止并回收。
+应看到 `Case 4: both rebuilds match` 和[基准摘要](baseline-manifest.sha256)，最后的 `cmp` 成功时不输出内容。在打印的目录里打开 `build-1/processes.ndjson`。检查 `approved` 和 `duplicate` 两条记录的 `vault_markdown_added`，首次批准为 1，再次提交为 0。新增的文档在 `build-1/followup.md`。若失败，保留目录，先查失败轮次的进程记录与服务错误输出。重试时重新运行整段，`--out-dir` 要求父目录已存在、目标目录尚未创建。
+
+[测试程序](../../../xtask/src/smoke/workflow_case4.rs)用仓库内合成数据，在两个独立临时 HOME 和 Markdown 样本库中各跑一次。脚本能力范围为空，通过授权后由真实 Worker 与 Bubblewrap 执行。Agent 通过本地 Unix 套接字收到报告并返回[固定答复](agent-response.json)，不连接外部模型。测试程序负责启动和回收服务，并模拟人工审核。
 
 | 阶段 | 可观察断言 |
 | --- | --- |
@@ -22,30 +28,14 @@ Bubblewrap 执行。Agent 使用仓库的 Unix socket 协议与进程内测试�
 | 人工审核 | Runner 通过 `workflow approve/reject` 模拟人工决定。审批前、拒绝后、旧 revision 凭据被拒后及等待状态重启后，Vault Markdown 字节完全相等，Task 目录无暂存稿。相同 Run ID 尝试换 revision 返回参数冲突。 |
 | 一次性创建后续 Task | `task.create@2` 的 EffectReceipt 关联 Run 的 `followup` step、Effect ID、Task UUID、Project UUID 和 Markdown SHA-256。仅新增一份 Task；再次重启、提交两次相同 Run ID 和重复审批后无第二次发布，原回执逐字节一致。 |
 
-固定时间同时作为 `config.as_of` 和 `workflow run --at` 输入。Run ID
-由场景、该时间和配置文件原始字节派生。实例键由 revision、Run ID、
-节点与 History 位置派生，是 fixture 对 v1 记录的投影。两份 manifest
-比较完整逻辑轨迹、报告及脚本日志摘要、稳定 Task 身份和文档字节哈希，
-并校验 `baseline-manifest.sha256`。原始 receipt 另存物理 Attempt UUID
-和宿主记录时间，同一次运行的重复读取校验原始字节。
+固定时间同时作为 `config.as_of` 和 `workflow run --at` 的输入。运行编号由场景、该时间和配置文件原始字节派生。测试用修订、运行编号、节点与历史位置为 v1 记录生成实例键。
 
-同一个恢复边界用现有 EffectReceipt smoke 注入发布中断。其冲突场景
-在 Task 已移动、修改或删除等证据不足时保持 `outcome_unknown`、
-保留原 History 前缀、杜绝自动补写或重放。权威断言和故障点见
-[EffectReceipt fixture](../workflow-effect-receipts/README.md)。
+复核两次运行时，比较 `build-1/manifest.json` 与 `build-2/manifest.json` 中的逻辑轨迹、报告及脚本日志摘要、任务编号和文档摘要。原始回执还保存每次尝试的 UUID 和宿主记录时间，因此只在同一次运行中比较原始回执字节。
+
+若要在写入过程中主动中断服务，再按[任务创建回执](../workflow-effect-receipts/README.md)运行 `cargo xtask smoke-effect-receipts`。任务已被移动、修改或删除而无法核实时，结果应保持 `outcome_unknown`，保留原有步骤，不自动补写。
 
 ## 联合 SHA 接线
 
-在联合 SHA 上先运行上述命令，再用同一输入走新增的公开入口。
-每个新增入口记录完整 SHA、命令、原始退出码、History、产物摘要和真实
-副作用观察。
+早期[跨版本验收计划](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workflow-case4/README.md#联合-sha-接线)保留在原标签。这里的基线使用 v1 工作流定义、v2 发布快照中的动作注册表、Unix Agent 协议和 CLI 审批。它能证明同一运行重复提交没有新增第二份任务。
 
-| 关联任务 | 接线与验收 |
-| --- | --- |
-| `task_59532f0be1f4` | 用 Workflow v2 查询和类型化数据路径承载 `config.json` 与 `invalid-config.json`，把数组和校验布尔值作为节点输出，沿用数值和报告断言。用历史 `workflow trace/artifact` 读取 v1 固定 revision，再以 v2 自身的实例键与 revision 复跑两遍并比对。v2 步序变化时按逻辑实例取证。 |
-| `task_1329945cae34` | 用 `report.md` 的原始 SHA-256 和来源 Run/节点作为新版 Agent 输入，将 `agent-response.json` 的标题映射到结构化结果或待审批变更。记录所审阅的 revision 与目标 Project，测试旧审阅拒绝、重启后的待审复核和同一请求键重投。将最终 Task UUID、文档哈希和 receipt 对应回原报告。 |
-
-基线使用 v1 定义、v2 发布快照中的 Action Registry、现有 Unix Agent
-协议和 CLI 审批。Workflow v2 对象端口与持久 NodeInstance、Agent
-Job/Context/ChangeSet 的接续由联合候选验证。联合验证时保留此基线
-manifest 和原 revision，独立保存 v2 的初次证据。
+对照另一个版本时，保留原始输入、修订号及两次生成的清单，在新目录独立运行。按逻辑步骤核对历史、报告摘要、目标项目和创建回执。步骤编号变化时，不能仅用序号判断结果相等。新接口的审批和重试还需单独验证。

@@ -60,22 +60,43 @@ cargo xtask smoke overflow
 
 ## 从一次小规模核对开始
 
-在 Linux 仓库根目录执行。程序在临时目录运行，`TMPDIR` 决定实际存储设备。用短的绝对路径，便于本地 socket 建立连接。按[开发指南](../CONTRIBUTING.md#在本地运行)构建，复测时记录代码提交与锁文件。
+在 Linux 完整检出的根目录用 Bash、jq、最新 Rust stable 和主机默认构建目标。保留检出，示例按编译时的清单目录找 `tests/fixtures`，只搬程序或使用精简构建源码包会缺输入。换检出后请重新构建。进程使用临时目录，`TMPDIR` 决定实际存储设备，选短的绝对路径以便建立本地 socket。
 
-```sh
-cargo test --locked -p mcbtodo-vault --test session --test watch
-cargo test --locked -p mcbtodo-application --test vault_stages --test concurrent_views
-cargo build --locked --release -p mcbtodo --example vault_stages --example vault_views
-cargo build --locked --release -p mcbtodo --bin mcbtodo -p mcbtodo-daemon --example daemon_views
-bin="${CARGO_TARGET_DIR:-target}/release"
-out=$(mktemp -d)
-"$bin/examples/vault_stages" 1 snapshot > "$out/snapshot.jsonl"
-"$bin/examples/vault_stages" 1 live > "$out/live.jsonl"
-"$bin/examples/vault_views" 1 all synthetic-128 > "$out/views.jsonl"
-"$bin/examples/daemon_views" "$bin/mcbtodo" 2 128 1 > "$out/daemon.jsonl"
+按[开发指南](../CONTRIBUTING.md#在本地运行)记录代码提交与锁文件。以下子进程在出错时立即停止，只在最后打印核对通过。单图对照应具有相同的样本、操作、响应摘要、节点数、边数和帧数。多视图对本例固定的 `synthetic-128` 输入逐一检查四种模式，每组 35 条，末两条是翻边和回响。常驻服务要覆盖五种操作与每种操作的三组读取者。
+
+```bash
+(
+  set -euo pipefail
+  unset MCB_SESSION
+  export TMPDIR=/tmp
+  out=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
+  printf '结果目录 %s\n' "$out"
+  cargo +stable test --locked -p mcbtodo-vault --test session --test watch
+  cargo +stable test --locked -p mcbtodo-application --test vault_stages --test concurrent_views
+  cargo +stable build --locked --release -p mcbtodo --example vault_stages --example vault_views
+  cargo +stable build --locked --release -p mcbtodo --bin mcbtodo -p mcbtodo-daemon --example daemon_views
+  bin=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.target_directory + "/release"')
+  "$bin/examples/vault_stages" 1 snapshot > "$out/snapshot.jsonl"
+  "$bin/examples/vault_stages" 1 live > "$out/live.jsonl"
+  for mode in snapshot live; do
+    test -s "$out/$mode.jsonl"
+    jq -c '[.fixture,.case,.wire_sha256,.nodes,.edges,.frames]' "$out/$mode.jsonl" > "$out/$mode.rows"
+  done
+  cmp "$out/snapshot.rows" "$out/live.rows"
+  "$bin/examples/vault_views" 1 all synthetic-128 > "$out/views.jsonl"
+  jq -se 'group_by(.mode) | map(.[0].mode) == ["delta","independent","shared","verified_delta"]
+    and all(.[]; length==35 and all(.[]; .fixture=="synthetic-128" and .trial==0) and
+      .[0].case=="cold" and .[-2].case=="app_edge_flip" and .[-1].case=="edge_flip_echo")' "$out/views.jsonl"
+  "$bin/examples/daemon_views" "$bin/mcbtodo" 2 128 1 > "$out/daemon.jsonl"
+  jq -se 'group_by(.case) | map(.[0].case) == ["external","quiet","replay","reset","write"]
+    and all(.[]; map(.readers) | sort == [1,4,8])' "$out/daemon.jsonl"
+  printf '核对通过 %s\n' "$out"
+)
 ```
 
-2026-12-18 在 Linux AArch64、Rust 1.100.1、tmpfs 上以 0.2.3 实跑上述命令。两种单图模式各返回 78 条，逐条核对夹具、操作、响应 SHA-256、节点数、边数和帧数，全部一致。多视图与 Daemon 示例分别输出 140、15 条。
+若没有打印「核对通过」，保留失败命令和原输出，换新目录重测。已写出的部分 JSON 行不能用来比较时间。若报 `graph_builds == 1`，见[旧示例的计数差异](vault-plans.md#如何读旧实验与复现)。不要把后续程序成功当作本项通过。
+
+2026-12-18 在 Linux AArch64、Rust 1.100.1、tmpfs 上使用 0.2.3 时，两种单图模式各返回 78 条，逐条核对夹具、操作、响应 SHA-256、节点数、边数和帧数，全部一致。多视图与 Daemon 示例分别输出 140、15 条。这是那次运行记录，当前小样按本版的固定输入和场景检查，旧总数不作为其他输入或版本的验收条件。
 
 首轮用于检查输出。正式比较要在同一设备上交错运行多轮，分别保留冷启动与稳态结果。不能把 tmpfs 的同步时间当作 Btrfs 结果。下列实验默认由普通测试跳过。
 

@@ -49,20 +49,32 @@
 | Windows | `mcbtodo-cli-windows-<架构>.zip` |
 | Android | 正式工作台自带本地核心。请按[应用 ID 选择迁移方式](../apps/android/README.md)，公开旧版可同签名覆盖安装，`.preview` 和 Desktop Lab 各自迁出。请勿先卸载或清除数据 |
 
-试用 Linux 核心时，从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)下载对应归档和同名 `.sha256` 文件，核对来源后在下载目录的 Bash 里逐行执行。若校验失败请停下，重新核对下载、版本和架构。下例只改变当前 Bash 的 PATH，不安装系统服务。
+从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)下载匹配 `uname -m` 的 Linux 包和同名 `.sha256` 文件。在只放这次下载文件的目录打开 Bash。下面的函数先核对本次文件名和摘要，解压到新的私有目录，确认版本与帮助页可读，最后才改变当前终端的 PATH。它不会安装系统服务。
 
 ```bash
-archive="mcbtodo-linux-$(uname -m).tar.gz"
-sha256sum -c "$archive.sha256" || exit 1
-prefix=$(mktemp -d "$HOME/mcbtodo-trial.XXXXXXXX") || exit 1
-tar -xzf "$archive" -C "$prefix" || exit 1
-export PATH="$prefix/usr/bin:$PATH"
-type -P mcbtodo
-mcbtodo --version
-mcbtodo help today
+try_mcbtodo() {
+  local archive prefix version wanted actual
+  archive="mcbtodo-linux-$(uname -m).tar.gz"
+  [[ -f "$archive" && -f "$archive.sha256" ]] || return 1
+  wanted=$(cat "$archive.sha256") || return 1
+  actual=$(sha256sum "$archive") || return 1
+  [[ -n $wanted && $wanted == "$actual" ]] || {
+    printf '文件名或 SHA-256 不符，请重新核对下载。\n' >&2
+    return 1
+  }
+  prefix=$(mktemp -d "$HOME/mcbtodo-trial.XXXXXXXX") || return 1
+  tar -xzf "$archive" -C "$prefix" || return 1
+  version=$("$prefix/usr/bin/mcbtodo" --version) || return 1
+  [[ $version == 'mcbtodo 0.12.0' ]] || return 1
+  "$prefix/usr/bin/mcbtodo" help today >/dev/null || return 1
+  export PATH="$prefix/usr/bin:$PATH"
+  printf '%s\n' "$version"
+  type -P mcbtodo
+}
+try_mcbtodo
 ```
 
-输出路径应以刚解压的 `$prefix/usr/bin` 开头，版本应为 `mcbtodo 0.12.0`。接着在同一窗口试[完成与撤回](../docs/first-project.md)。另开窗口后要重新设置 PATH。Linux 归档的许可证和第三方通知在 `usr/share/licenses/mcbtodo/`。
+看到版本和以 `$HOME/mcbtodo-trial.` 开头的程序路径后，再在此窗口试[完成与撤回](../docs/first-project.md)。记下打印的绝对路径，新窗口不会继承这里的 PATH。如果函数失败，先停下，检查架构、文件名、校验文件和解压提示。原 PATH 里可能还有旧版，别直接运行它来判断这次解压是否成功。许可证和第三方通知在解压目录的 `usr/share/licenses/mcbtodo/`。
 
 长期使用时请选固定路径。归档自带的用户单元调用 `/usr/bin/mcbtodo serve`。手动安装到其他目录需要按[服务路径说明](../deploy/systemd/README.md)生成并检查单元。
 

@@ -1,14 +1,18 @@
 # 跨类型查找、编辑和整理工作
 
-想把原生 WorkItem、Task 和 WorkUnit 放在一张清单里，用 `mcbtodo query`。已有独立文档的周期发生项按各自的 UUID 返回。项目、收件箱、日历事件和时间块用各自的视图查看。要找实际日历空档，用[今日工作台](day-plans.md)。
+在 **Markdown 文件库**中，想把原生 WorkItem、Task 和 WorkUnit 放在一张清单里，用 `mcbtodo query`。已有独立文档的周期发生项按各自的 UUID 返回。项目、收件箱、日历事件和时间块用各自的视图查看。要找实际日历空档，用[今日工作台](day-plans.md)。
 
 大纲、按 UUID 查询与筛选共用[同一份字段映射](../crates/vault/src/work_item_projection.rs)。`source` 表示实际的文档类型，`readiness` 表示当前就绪情况。`depth` 只决定展示层级。查询不会转换文档，转换前须单独预览并复核。
 
 ## 先用内建清单
 
+下面从空库走一遍搜索、单项编辑、批量预览和确认。需要 Linux、Bash、jq 和 0.12.0 核心。先按[准备默认工作区](daily-loop.md#准备默认工作区)另建练习文件库，运行 `notes_cli init`，让 `notes_cli serve` 在第一个窗口保持运行。第二个窗口按同页恢复 `notes_home` 和两个函数，跳过建库，核对 `notes_cli doctor --json` 里的库路径。**各段都用 `notes_cli`**。直接改用 `mcbtodo` 可能会访问日常库。
+
+以下两个命令在空库中还查不到工作。第二个命令的 JSON 中没有过期的工作行。
+
 ```sh
-mcbtodo query --preset next
-mcbtodo query --preset overdue --as-of 2026-12-19T09:00:00+08:00 --json
+notes_cli query --preset next
+notes_cli query --preset overdue --as-of 2026-12-19T09:00:00+08:00 --json
 ```
 
 | 预设 | 选哪些工作 |
@@ -23,12 +27,18 @@ mcbtodo query --preset overdue --as-of 2026-12-19T09:00:00+08:00 --json
 
 ## 文字搜索
 
-以下示例依次执行，需要空的试用库、空目录和 jq。两项工作共用一个标签。
+下面会写入两项带同一标签的工作。先在第二个窗口为查询和预览文件建一个空目录。若创建失败，先停下。后续请留在该目录，部分命令需要将这里的绝对路径传给在练习库运行的程序。
 
 ```sh
-mcbtodo vault create-work-item --title 整理记录 --tag 评审
-mcbtodo vault create-work-item --title 校对附录 --tag 评审
-mcbtodo query --search 评审 --json > page.json
+pages=$(mktemp -d /tmp/tmp.XXXXXXXXXX) && cd "$pages" && pwd
+```
+
+应看到新目录路径。若创建工作的响应不明，先按下面的标签查询，核对标题和 UUID，不要重建同一项。
+
+```sh
+notes_cli vault create-work-item --title 整理记录 --tag 评审
+notes_cli vault create-work-item --title 校对附录 --tag 评审
+notes_cli query --search 评审 --json > page.json
 jq '.groups[].rows[] | {id, title, source, revision}' page.json
 ```
 
@@ -38,12 +48,12 @@ jq '.groups[].rows[] | {id, title, source, revision}' page.json
 
 ## 编辑单个 WorkItem
 
-从刚才的结果中取“整理记录”的 UUID 和修订，改成“整理决议”。执行后旧页的修订已经过期。
+从刚才的结果中取“整理记录”的 UUID 和修订，改成“整理决议”。执行后返回 UUID 和新修订。若看到 `Revision changed`，先重新查询、核对当前内容和修订，别重放原补丁。
 
 ```sh
 id=$(jq -er '.groups[].rows[] | select(.title == "整理记录") | .id' page.json)
 rev=$(jq -er '.groups[].rows[] | select(.title == "整理记录") | .revision' page.json)
-mcbtodo vault patch-work-item --id "$id" --revision "$rev" \
+notes_cli vault patch-work-item --id "$id" --revision "$rev" \
     --patch-json '{"title":"整理决议","priority":"urgent"}'
 ```
 
@@ -64,11 +74,11 @@ mcbtodo vault patch-work-item --id "$id" --revision "$rev" \
 重新查询，检查两行标题后生成预览。这次把两项都设为 `high`，其中“整理决议”会从 `urgent` 下调。
 
 ```sh
-mcbtodo query --search 评审 --json > current.json
+notes_cli query --search 评审 --json > current.json
 jq '.groups[].rows[] | {id, title, priority}' current.json
 first=$(jq -er '.groups[0].rows[0].id' current.json)
 second=$(jq -er '.groups[0].rows[1].id' current.json)
-mcbtodo vault work-item batch-preview --query-page current.json \
+notes_cli vault work-item batch-preview --query-page "$PWD/current.json" \
     --select "$first" --select "$second" \
     --change-json '{"operation":"patch","patch":{"priority":"high"}}' > preview.json
 jq .review preview.json
@@ -77,8 +87,8 @@ jq .review preview.json
 核对 UUID、属性、父项、项目和受影响的后代。预览未锁定文件。决定修改才运行确认，再重查结果。
 
 ```sh
-mcbtodo vault work-item batch-confirm --preview preview.json
-mcbtodo query --search 评审
+notes_cli vault work-item batch-confirm --preview "$PWD/preview.json"
+notes_cli query --search 评审
 ```
 
 - 一次选 1 至 16 项，`--query-page` 可重复，最多 16 页。重复 UUID 的修订或归属不一致时拒绝。`--change-json` 最多 4 KiB，支持 `patch`、`status` 和 `move`，后两种只适用于原生 WorkItem。
@@ -96,14 +106,14 @@ mcbtodo query --search 评审
 
 ## Saved Views
 
-把查法保存为命名视图，每次打开都从当前 Vault 取结果。
+把查法保存为命名视图，每次打开都从当前 Vault 取结果。示例的两项工作都未设截止时间，查询应为空。用 `notes_cli saved-view list` 检查定义是否已保存。
 
 ```sh
-mcbtodo saved-view create due-review --name 过期工作 --preset overdue
-mcbtodo query --view due-review --as-of 2026-12-19T09:00:00+08:00 --json
+notes_cli saved-view create due-review --name 过期工作 --preset overdue
+notes_cli query --view due-review --as-of 2026-12-19T09:00:00+08:00 --json
 ```
 
-CLI 和 TUI 共享 `~/.config/mcbtodo/saved-views.toml`。上面的五个内建 ID 只读。自定义 ID 以小写 ASCII 字母开头，后续可用小写字母、数字或连字符，末尾不能为连字符，共 1 至 48 字符。显示名允许重复，限 1 至 96 个 UTF-8 字节，无首尾空白和控制字符。最多保存 64 个定义。
+下表列出完整命令名，在练习库仍用 `notes_cli` 代替开头的 `mcbtodo`，终端界面用 `notes_cli tui`。结束练习时在服务窗口按 Ctrl+C。CLI 和 TUI 共享 `~/.config/mcbtodo/saved-views.toml`。上面的五个内建 ID 只读。自定义 ID 以小写 ASCII 字母开头，后续可用小写字母、数字或连字符，末尾不能为连字符，共 1 至 48 字符。显示名允许重复，限 1 至 96 个 UTF-8 字节，无首尾空白和控制字符。最多保存 64 个定义。
 
 | 操作 | CLI | TUI |
 | --- | --- | --- |

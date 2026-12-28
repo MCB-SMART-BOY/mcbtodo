@@ -1,22 +1,40 @@
 # 复现一次夜间检查
 
-在仓库根目录生成 Rust 页表检查程序。先模拟三种情况。模拟器从文件取得外部步骤结果，不会实际运行 Agent。
+页表测试发现地址偏移错误，和测试程序根本没有跑起来，值班人要做的事不同。用同一张八节点图重放三种输入，看看哪一条路会请人决定是否创建后续工作。整个模拟不启动服务、不运行脚本或 Agent，也不创建任务。
 
-```sh
-cargo xtask workflow-example
-cargo run --locked -- workflow validate target/examples/workflow/graph.yaml
-cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fixture examples/workflow/fixtures/passed.json
-cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fixture examples/workflow/fixtures/failed.json
-cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fixture examples/workflow/fixtures/script-error.json
+## 先模拟，再看哪一步需要人
+
+需要 Linux、Bash、最新 Rust stable 及可静态链接本机 ELF 的系统工具链。请在**完整检出**的仓库根目录执行，首次构建需要取得依赖。发布用的精简源码包不含全部验收材料。生成器会覆盖目标目录的图、脚本和检查程序，包括手改的 `project_id`。下面每次都新建一个目录，保留打印的图路径即可重读。不要把输出写回 `examples/workflow` 源目录。
+
+`--vault` 指向一个临时空目录，让已有 SQLite 默认库的读者也能使用文件库的工作流命令。模拟结束后仅移除这个空目录。
+
+```bash
+(
+  set -eu
+  out_dir=$(mktemp -d "/tmp/workflow demo.XXXXXXXX")
+  graph=$(cargo +stable xtask workflow-example --out-dir "$out_dir")
+  test -f "$graph"
+  printf '生成的图 %s\n' "$graph"
+  scratch=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
+  trap 'rmdir -- "$scratch"' EXIT
+  unset MCB_SESSION MCB_VAULT MCB_RUNTIME_DIR
+  cli() { cargo +stable run --locked -p mcbtodo --bin mcbtodo -- --vault "$scratch" workflow "$@"; }
+  cli validate "$graph"
+  for case_name in passed failed script-error; do
+    cli simulate "$graph" --fixture "examples/workflow/fixtures/$case_name.json"
+  done
+)
 ```
 
-| 输入文件 | 预期分支 |
-| --- | --- |
-| `passed.json` | 检查通过，直接生成报告 |
-| `failed.json` | 程序运行成功但发现问题，进入分析和人工审批 |
-| `script-error.json` | 执行程序本身失败，进入显式错误处理 |
+验证成功时先看到 `nightly-check · 8 nodes` 和修订摘要。接着比较 JSON 的 `steps`，三次顶层 `status` 都可以是 `succeeded`，表示图处理了对应情形。判断测试本身要看第一步的 `outcome` 和 `outputs.passed`。
 
-先看每个节点的输入、输出、结果和原因。第二行与第三行区分业务结果和执行错误。命令会读取脚本与 ELF，但外部动作的结果取自样例。
+| 输入文件 | 沿哪条分支检查 |
+| --- | --- |
+| [passed.json](fixtures/passed.json) | `test` 成功，`passed=true`，`judge` 走真分支，`report` 生成报告 |
+| [failed.json](fixtures/failed.json) | `test` 成功但 `passed=false`，经 `triage` 到 `approve`。输入文件模拟了批准，因此 `followup` 被选中 |
+| [script-error.json](fixtures/script-error.json) | `test` 的 `outcome=failure`，跳过判定和审批，走 `script_error` |
+
+若静态链接失败，先核对本机 Rust 目标、链接器和 C 运行时的静态库。若找不到图，检查生成命令是否成功，沿用它打印的绝对路径，保留引号。设置了 `CARGO_TARGET_DIR` 时尤其不要从默认目录找旧图。只复制 YAML 会缺少同目录的 `page-table-check` 和 `scripts/check.nu`。
 
 <a id="definition-schema"></a>
 
@@ -31,7 +49,9 @@ cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fi
 
 ## 在隔离工作区运行
 
-按[工作流指南](../../docs/workflows.md)发布并授权 `test` 节点。要构建带偏移错误的独立版本，运行 `cargo xtask workflow-example --inject-failure --out-dir target/examples/workflow-fail`。发布前将生成图中 `followup` 的 `project_id` 常量换为测试用户默认库里存在的 Project UUID。
+上面的子 Shell 退出后不会留下变量。要真的运行，按[工作流指南](../../docs/workflows.md#在源码目录验证和模拟)在另一个临时文件库准备图，逐次决定是否发布、授权和排队。请先读[图定义](graph.yaml)、[检查脚本](scripts/check.nu)和[页表程序](page_table.rs)。
+
+要另外生成带偏移错误的版本，先用 `fail_dir=$(mktemp -d)` 取得空目录，成功后才执行 `cargo +stable xtask workflow-example --inject-failure --out-dir "$fail_dir"`。使用它打印的新图路径。真实失败分支还需要独立的 Agent 授权，审批通过会在指定项目创建工作。先把生成图里 `followup` 的 `project_id` 改为练习库中已有项目的 UUID，重新验证，别重跑生成器覆盖修改。仅想看审批路径，使用上面的 `failed.json` 即可。
 
 [Agent 适配器](../../docs/agent-adapter.md)说明提供方授权。Linux 上的隔离演练需要 Bubblewrap 和 Nushell，会将 `tests/fixtures/vault/` 的 Rust OS 样例复制到临时工作区，使用确定性的测试适配器验证两个发布版本。
 
@@ -39,10 +59,12 @@ cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fi
 
 ## 十二步验收对照
 
+以下为维护者的完整验收。请从 Git 完整检出运行，预留编译时间，先用 `cargo +stable xtask smoke --list` 查看旅程。
+
 ```sh
-cargo build --release --locked -p mcbtodo --bin mcbtodo
-cargo xtask smoke
-cargo xtask smoke --sandbox
+cargo +stable build --release --locked -p mcbtodo --bin mcbtodo
+env -u MCB_SESSION TMPDIR=/tmp cargo +stable xtask smoke
+env -u MCB_SESSION TMPDIR=/tmp cargo +stable xtask smoke --sandbox
 ```
 
 下表保留[设计书第 23 节](../../docs/design.md#23-一个贯穿全系统的端到端验收案例)对应的逐步断言及人工验证范围。

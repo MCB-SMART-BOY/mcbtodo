@@ -84,30 +84,33 @@ mcbtodo agents --template claude
 
 ## 写自己的 Agent
 
-最快的方法是写一个读到 EOF 后输出 UTF-8 的程序。一次调用回答一个问题，标准输出只写答案，成功时以 0 退出。可先在 mcbtodo 源码根目录构建以下示例。
+一次调用回答一个问题，最简单的程序只需读到 EOF，在标准输出写 UTF-8 答案，成功时以 0 退出。下面先在 Linux 完整检出的根目录试运行。用 Bash、jq 和 Rust stable，按本机默认目标构建。先让 Cargo 报告输出目录，路径里有空格也请保留引号。
 
-```sh
-cargo build --locked -p mcbtodo
-cargo build --locked -p mcbtodo-plugin --example local_brief
-cargo build --locked -p mcbtodo-client --example agent_acp
-printf '%s\n' '- [ ] 校对报告' | target/debug/examples/local_brief --text
+```bash
+bin=$(cargo +stable metadata --locked --no-deps --format-version 1 |
+  jq -er '.target_directory + "/debug"') &&
+  cargo +stable build --locked -p mcbtodo --bin mcbtodo &&
+  cargo +stable build --locked -p mcbtodo-plugin --example local_brief &&
+  cargo +stable build --locked -p mcbtodo-client --example agent_acp &&
+  printf '%s\n' "$bin/examples/local_brief" "$bin/examples/agent_acp" &&
+  printf '%s\n' '- [ ] 校对报告' | "$bin/examples/local_brief" --text
 ```
 
-将以下路径改成真实的绝对路径。例子中同一个程序通过两个名字提供两种入口。
+应看到两个程序的绝对路径，最后是「校对报告」。如果没看到答复，先检查构建结果和路径。下方是手动配置示意，只在要接入时使用。把 `program` 改成刚打印的绝对路径，TOML 不会展开 `$bin`。如目录可被其他用户写入，接入前先把程序放到本人独占且可信的位置。仅想核验示例可以直接跳至[离线回归](#离线回归)，无需修改个人配置。
 
 ```toml
 [agents.brief]
-program = "/home/you/Projects/mcbtodo/target/debug/examples/local_brief"
+program = "/home/you/bin/local_brief"
 protocol = "text"
 args = ["--text"]
 
 [agents.brief-tui]
-program = "/home/you/Projects/mcbtodo/target/debug/examples/local_brief"
+program = "/home/you/bin/local_brief"
 protocol = "tui"
 args = ["--tui"]
 
 [agents.demo]
-program = "/home/you/Projects/mcbtodo/target/debug/examples/agent_acp"
+program = "/home/you/bin/agent_acp"
 protocol = "acp"
 tools = true
 ```
@@ -127,9 +130,9 @@ tools = true
 
 ## 离线回归
 
-完成上面的示例构建后，在核心仓库运行下列命令。若自定义了 Cargo 输出目录，请相应替换路径。它在临时 HOME 建立测试库，验证真实终端交接、保留草稿、单轮调用、会话恢复、审批、拒绝、撤权、中止和建议复核。
+在刚完成[示例构建](#写自己的-agent)的同一个 Bash 和仓库根目录操作，确认 `bin` 已设置。此检查需要 Linux 用户命名空间和 Bubblewrap。它在临时 HOME 建立测试库，验证真实终端交接、保留草稿、单轮调用、会话恢复、审批、拒绝、撤权、中止和建议复核。
 
-```sh
-cargo xtask smoke --bin-dir target/debug agents \
-  --acp target/debug/examples/agent_acp --brief target/debug/examples/local_brief
+```bash
+test -n "$bin" && env -u MCB_SESSION TMPDIR=/tmp cargo +stable xtask smoke --bin-dir "$bin" agents \
+  --acp "$bin/examples/agent_acp" --brief "$bin/examples/local_brief"
 ```

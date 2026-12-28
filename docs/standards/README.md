@@ -1,6 +1,6 @@
 # mcbtodo 理论与工程标准
 
-**2026-12-19 对齐**。工作区层的[Vault 与 Scope 标准](../vault-standard.md)已获批准。这里的 RBIC 与 MAS 仍是草案。理解日常命令先查[当前实现](../architecture.md)。表设计、事务和一次性迁移取舍查[工程架构](../vault-architecture.md)。草案不为旧布局、协议或 CLI 建立长期支持线。 当前产品覆盖和原型顺序见[统一蓝图](../blueprint-review.md)。分布式标准中的首版仅指协作原型。
+**2026-12-19 对齐**。工作区层的[Vault 与 Scope 标准](../vault-standard.md)已获批准。登记表列出 16 份 RBIC 和 8 份 MAS 草案（Draft），另有两份 MAS 只登记了计划（Planned）。理解日常命令先查[当前实现](../architecture.md)。表设计、事务和一次性迁移取舍查[工程架构](../vault-architecture.md)。草案不为旧布局、协议或 CLI 建立长期支持线。当前产品覆盖和原型顺序见[统一蓝图](../blueprint-review.md)。分布式标准中的首版仅指协作原型。
 
 本目录登记两套规范草案。
 
@@ -15,7 +15,8 @@ CodeFlowOS Specifications 是第三套体系（底层资源机制），归该项
 
 - 编号一经批准（Accepted）即保持稳定，不因后续架构讨论重排；被取代的规范标记 Superseded，并保留编号与历史。
 - 状态生命周期：`Draft`（起草）→ `Proposed`（评审中）→ `Accepted`（已批准）→ `Superseded`（已被取代）。
-- 当前全部为草案。草案内容是设计基线与研究假设，不构成实现声明，也不代表其中性质已经证明或机制已经验证。
+- 点开登记表中有正文的编号可以查阅草案（`Draft`），内容是设计基线与研究假设，不能据此判断某项功能已交付或某项性质已被证明。
+- MAS-8000 与 MAS-9000 仅登记了方向（`Planned`），还没有可供评审的正文。核对当前版本时，先看[兼容表](../compatibility.md)和[可执行的工程检查](../engineering.md)。
 
 ## 规范必备内容
 

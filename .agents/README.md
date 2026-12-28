@@ -1,17 +1,33 @@
 # mcbtodo 开发助手目录
 
+要在代码审查前看到客户端会收到哪些规则和文件，可以先生成一份本地上下文。这个步骤不启动客户端。
+
 从[共享规则](instructions.md)和[上下文索引](context/index.md)定位任务。这里只管理参与仓库开发的客户端。产品里的 Agent 调用和 MCP 工具分别见[适配器](../docs/agent-adapter.md)与[日常 MCP](../docs/mcp-daily.md)。
 
-```sh
-cargo xtask agent list
-cargo xtask agent prepare --harness generic --workflow review
-cargo xtask agent prepare --harness generic --workflow vault-design
-cargo xtask agent prepare --workflow storage --skill mcbtodo-benchmark
-cargo xtask agent validate
-cargo test --locked -p mcbtodo-xtask --test agents
+## 在交给客户端前检查上下文
+
+用最新 Rust stable，在完整 Git 检出的根目录打开 Bash。发行用的构建源码包不含 `.agents/`。下例只在临时 HOME 写入上下文缓存，Cargo 使用原有工具链与依赖。首次编译可能需要下载依赖。
+
+```bash
+(
+  set -eu
+  export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+  scratch=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
+  export HOME="$scratch"
+  cargo +stable xtask agent list
+  review=$(cargo +stable xtask agent prepare --harness generic --workflow review)
+  test -s "$review"
+  printf '审查材料 %s\n' "$review"
+  cargo +stable xtask agent prepare --harness generic --workflow vault-design
+  cargo +stable xtask agent prepare --harness generic --workflow storage --skill mcbtodo-benchmark
+  cargo +stable xtask agent validate
+  cargo +stable test --locked -p mcbtodo-xtask --test agents
+)
 ```
 
-[注册表](registry.toml)维护默认路由。`prepare` 只读取本地文件，按顺序拼接根入口、共享规则、一个客户端、一个角色、一个工作流与所需技能。`--skill` 可重复，按首次出现去重。输出为私有缓存 `~/.mcbtodo/cache/agents/context/` 中的文件路径，缓存按内容摘要命名，任务正文不写入。`list` 和 `validate` 不写缓存。历史记录、产品数据和其他流程不进入提示。
+用编辑器打开打印的审查材料，确认选择的是 `generic`、`reviewer` 和 `review`。若缺少工作流或技能，先对照 `list` 输出与[注册表](registry.toml)，改正名称后重做。不要为试错调用 `run`。
+
+`prepare` 按顺序拼接根入口、共享规则、一个客户端、一个角色、一个工作流与所需技能。`--skill` 可重复，按首次出现去重。它只从本地取材料，在 `~/.mcbtodo/cache/agents/context/` 写入按内容摘要命名的私有文件，不写任务正文。若采用上面的命令，`~` 对应新建的临时目录。`list` 和 `validate` 不写上下文缓存。历史记录、产品数据和其他流程不进入提示。
 
 `run` 才会向已安装客户端传入上下文与任务。例如授权使用本机客户端后，可执行 `cargo xtask agent run --harness codex --workflow review '检查本次改动是否重复写入完成事件'`。客户端自行处理网络与权限。过长的上下文改传文件路径。仓库文档、角色和任务记录不会授予系统权限。执行前确认当前检出与客户端可信。
 

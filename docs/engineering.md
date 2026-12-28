@@ -87,7 +87,7 @@ cargo xtask replay --baseline /path/to/baseline/mcbtodo --candidate /path/to/can
 | `dependencies`、`live-graph` | 改一条边的成本来自排序、发布还是响应 | [依赖更新](vault-stages.md#工作依赖的变化传播)覆盖应用、外部编辑和覆盖冲突。`live-graph` 单测适配器 |
 | `workspace-resident`、`workspace-resident --cli` | 常驻与每次重开的差异，读者追赶是否重复计算 | [同一持有者的分段时钟](../crates/application/tests/workspace_resident.rs)与[真实 CLI](../xtask/src/journeys/resident.rs)分别核对。`workspace-commit` 保留独立的资源与撤回对照 |
 | `workspace`、`workspace-stages` | 同一处修改经今日和日历查询后，重复成本在哪一层 | [真实 IPC](../xtask/src/workspace_bench.rs)成对计时和[应用内分段](../crates/application/benches/runtime/workspace.rs)，轮换首个读者。计数口径见[工作区复测](vault-stages.md#今日和日历共享的工作区) |
-| `work-query` | 应该减少加载、查询还是进程开销 | 固定 UTC 的原生工作项，重载、热查询、Daemon IPC、CLI，独立检查结果与次序 |
+| [`work-query`](#分开测量工作项查询) | 应该减少加载、查询还是进程开销 | 在同一批原生工作项上核对结果、次序和分页，分开记录加载、热查询、服务往返和 CLI 耗时 |
 | `daily`、`fan-in` | 冷读和宽图分页是否值得建索引 | 首次、热读、分页、依赖宽度 |
 | `commands`、`refresh` | 何时可省写前扫描 | 已知本地写入、外部编辑、完整核对与增量检查 |
 | `capture`、`record`、`recovery` | 哪些证据可以跨重启复用 | 目录及路径证据、变更记录、解析缓存与完整加载，见[阶段定义](vault-stages.md) |
@@ -108,3 +108,50 @@ cargo xtask bench partitions > partitions.csv 2> partitions.log
 正式测量把输出放到检出目录外，记录 CPU、文件系统、并行负载、编译配置、基线提交、未提交差异及原始样本。先跑一轮核对语义，再交错多轮，冷启动和稳态分开报告。`done-batch` 在系统临时目录建库，可用 `TMPDIR` 指定目标卷。每行的 `statfs_type` 记录 Linux 返回的文件系统类型码，同一类型码可能对应多种驱动。计时包含直接管道与命令进程，另报首次读，排除准备、预热和校验。旧报告包含 Bash 启动，数值不可跨驱动归因。内存盘重载也不能外推物理冷启动。
 
 新实验须说明哪个结果会改变设计。没有独立预期、没有决策用途或输入不可再现的实验退出常规入口，保留来源与最小复现。修改工作区观察或日历索引时，先检查单次业务变化的读取、解析、校验、展开和发送行数，再比较时间。
+
+### 分开测量工作项查询
+
+查询变快时，先排除少读了旧格式工作的可能。以下两段在 Linux 的完整源码检出根目录分别运行。第一段用 Bash、jq 和 PATH 中的 `mcbtodo` 0.12.0，读取[混合格式样例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/workitem-query)的临时副本。精简构建包不带 `tests/fixtures`。
+
+```bash
+(
+  set -eu
+  core=$(type -P mcbtodo)
+  core=$(realpath -e "$core")
+  sample=$(mktemp -d /tmp/mcb-items.XXXXXXXX)
+  printf '副本和清单在 %s\n' "$sample"
+  cp -R tests/fixtures/workitem-query/vault "$sample/vault"
+  cd "$sample"
+  list_sample_items() {
+    env -i HOME="$sample" PATH=/usr/bin:/bin "$core" --vault "$sample/vault" \
+      --timezone Asia/Shanghai vault list-work-items "$@"
+  }
+  list_sample_items > native.jsonl
+  list_sample_items --all-schemas > all.jsonl
+  jq -s 'length' native.jsonl
+  jq -s 'group_by(.work_item.source) | map({source:.[0].work_item.source, rows:length})' all.jsonl
+)
+```
+
+默认得到 11 条原生工作项。加 `--all-schemas` 后仍有 11 条 `native`，再加 3 条 `legacy_task` 和 2 条 `legacy_work_unit`。第 17 份文档是项目，不计入工作项。若第二次也只有 11 条，先检查是否带了选项。数量仍不符就查样例有无改动，换干净副本再试。
+
+第二段用 stable Rust 构建当前检出的 release 程序。驱动另建临时 HOME、Markdown 库和本地服务，在 UTC 的 `2027-02-05T02:00:00Z` 比较六种查询。先用最小规模跑通一次。
+
+```bash
+(
+  set -eu
+  out=$(mktemp -d /tmp/mcb-timing.XXXXXXXX)
+  printf '结果和日志在 %s\n' "$out"
+  TMPDIR=/tmp cargo +stable xtask bench work-query --units 8 --samples 1 \
+    > "$out/query.jsonl" 2> "$out/query.log"
+  cat "$out/query.jsonl"
+)
+```
+
+预热一轮后应输出 7 行 JSON。首行的 `kind` 是 `snapshot`，`ns` 是加载与建索引耗时。接下来的 `today`、`overdue`、`next`、`waiting`、`completed`、`search` 依次返回 2、2、4、2、2、2 条，`has_more` 均为 `false`。[校验程序](../crates/local/examples/bench_work_query_section18.rs)按[生成规则](../xtask/src/native_query.rs)推导预期顺序，再逐页比较三条路径。
+
+`warm_ns` 计已载入快照上的查询，`ipc_ns` 计一次服务往返，`cli_ns` 计启动新进程执行 `query --daemon` 到收完输出。三项均为纳秒，范围有重叠，不相加。单轮只验证结果，不据此估算 P95 或 SQLite 工作台延迟。
+
+若非零退出，请查看 `query.log`。`--units` 须在 8 到 100000 之间，`--samples` 至少为 1。若出现 `IPC mismatch` 或 `CLI mismatch`，先查对应查询与快照的差异，丢弃这次计时。
+
+回查 §18 时，请用[原生数据清单](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/native-workitems/manifest.json)和[同一提交的查询驱动说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/workitem-query/README.md)。当时用上海时区、10,240 个原生项、4 个旧格式项和 5 个项目。当前把 `--units` 调到 10244 只会生成原生项。重建当时的读取验收还需[原记录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/native-workitems/README.md)指定的 #34 归档补丁。没有补丁仍可核对清单，无法按原步骤还原候选程序。

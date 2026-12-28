@@ -78,7 +78,7 @@
 
 [发布加载器](../crates/workflow/src/publication.rs)先验原始快照的 SHA-256，再检查编译语义与 Action 契约。当前实现用 `mcbtodo.workflow-revision/v1` 封装原始内建动作，用 `mcbtodo.workflow-revision/v2` 封装带显式版本的动作。仅 `task.create` 和 `report.create` 可以省略版本，省略时固定为 1。混合图会记录所有动作的版本。相同输入再次发布要得到相同的摘要，已有的绑定和审批才能继续核对。独立的[只读类型化查询](../crates/application/src/workflow_v2.rs)提供 `work.query@1`，其版本号与快照格式分开。
 
-`task.create@2` 通过意图与回执核对单个逻辑创建操作。重启后新尝试须验证 Vault 中的证据，旧尝试不能继续推进运行。可从[历史运行夹具](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workflow-history/README.md)、[Action 契约](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workflow-action-registry/README.md)和[副作用回执](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workflow-effect-receipts/README.md)复查。
+`task.create@2` 通过意图与回执核对单个逻辑创建操作。重启后新尝试须验证 Vault 中的证据，旧尝试不能继续推进运行。可从[历史运行夹具](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/tests/fixtures/workflow-history/README.md)、[Action 契约](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/tests/fixtures/workflow-action-registry/README.md)和[副作用回执](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/tests/fixtures/workflow-effect-receipts/README.md)复查。
 
 <a name="saved-views-configuration"></a>
 

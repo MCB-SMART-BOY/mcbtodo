@@ -30,13 +30,24 @@ cargo run --locked --bin mcbtodo -- --vault tests/fixtures/vault --timezone Asia
 
 ## 桌面 GUI 依赖
 
-[mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 的正式清单锁定已发布的 SDK，使用独立锁文件并执行 `cargo xtask check-sdk`。联调本地 SDK 时可用路径依赖和 `check-pair` 核验配套。下方示例将两个检出放在同一父目录，先在核心仓库运行 `cargo build --locked -p mcbtodo`，再到桌面根目录执行。
+[mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 的正式清单锁定已发布的 SDK，桌面有自己的锁文件。在桌面仓库根目录用 `cargo +stable xtask check-sdk` 核对注册表来源。`cargo +stable test --locked` 和 `cargo +stable clippy --locked --all-targets -- -D warnings` 也沿用这份清单。
 
-```sh
-cargo build --locked
-cargo xtask check-pair ../mcbtodo/crates/client target/debug/mcbtodo-desktop ../mcbtodo/target/debug/mcbtodo
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
+想在发布前确认**当前检出的 SDK** 能否连接配套核心，可在 Linux 上用 Bash 和 jq 检查。先装好[桌面构建依赖](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/.github/workflows/ci.yml)，将两个完整仓库并排放在同一父目录，桌面目录命名为 `mcbtodo-desktop`。在核心仓库根目录执行。设置 `CARGO_TARGET_DIR` 时建议给出绝对路径。
+
+```bash
+(
+  set -euo pipefail
+  sdk="$PWD/crates/client"
+  core=$(cargo +stable build --locked -p mcbtodo --bin mcbtodo --message-format=json-render-diagnostics |
+    jq -er 'select(.reason=="compiler-artifact" and .target.name=="mcbtodo" and .executable!=null) | .executable')
+  test -x "$core"
+  cd ../mcbtodo-desktop
+  desktop=$(cargo +stable xtask local-sdk "$sdk")
+  test -x "$desktop"
+  cargo +stable xtask check-pair "$sdk" "$desktop" "$core"
+)
 ```
 
-最后连接同一工作区契约的 Daemon，按[桌面指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)验证日历、日程、计时、工作台、断开后的提示和重新连接。根工作区测试不会运行这套独立检查。
+`local-sdk` 只在临时副本替换依赖并核实实际编入的 SDK。想连同常规测试一起跑，可在桌面仓库另行执行 `cargo +stable xtask local-sdk ../mcbtodo/crates/client --test`，此时标准输出还包含测试结果，不要将整段输出当程序路径。详见[桌面联调](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/xtask.md#本地-sdk-联调)。
+
+`check-pair` 检查两端的 `workspace_ipc` 和 `workspace_contract`。本版预期 IPC 13。版本不匹配时先核对两个检出和实际输出路径，不要只改锁中版本。此步不能证明外部传入的程序来源。最后按[桌面指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)在演练库验证日历、日程、计时、工作台、断开后的提示和重新连接。根工作区测试不会运行这套独立检查。

@@ -79,9 +79,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 **Run this in Bash on Linux** in the directory you chose above. The example
 starts a private service with a temporary home. It creates a subtitle check
 (核对字幕) and a screening (全片试放) that depends on it. Both programs run as
-the same OS user. The subshell stops its own service on exit. The directory printed on the
-first line contains a private test workspace and build output. Delete that
-directory once you have finished checking the example.
+the same OS user. The first line prints the private test directory. It
+contains the sample workspace and build output.
 
 ```bash
 (
@@ -113,11 +112,18 @@ directory once you have finished checking the example.
 
 Expect `2 visible items at sequence 2` and `全片试放  [blocked]` with the
 subtitle check's ID. The new Rust program also prints `1 ready`. The portable
-example prints just the count and sequence. Its `preview ITEM_ID`,
-`complete ITEM_ID` and `receipt REQUEST_ID` modes follow the two path arguments.
-`complete` shows a fresh preview and asks for its exact request ID. Press
-Enter to cancel. Keep the service running for those commands as described
-in the [SDK walkthrough](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/client-sdk.md#运行独立示例).
+example prints just the count and sequence. **The final `)` stops the service.**
+The shell variables go out of scope. You can delete the printed test directory
+once you have checked the result.
+
+To try a write, keep the extracted SDK directory and start the
+[two-terminal exercise in Chinese](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/examples/sdk-daily/README.md)
+from the beginning. Terminal A creates a **fresh workspace** and keeps its
+service running. In terminal B, use the extracted `mcbtodo-client-0.13.0/`
+directory and the new path from A. Check for `0 visible items at sequence 0`
+before adding work. The exercise uses `preview`, then `complete`. Press Enter
+to cancel or type the exact request ID to confirm. After a lost reply, use
+`receipt` with that same ID. Do not repeat `complete`.
 
 A connection failure calls for checking the service log, paths and contract.
 `Credentials::from_env()` reads `MCB_SESSION` if set, otherwise it tries the
@@ -242,15 +248,27 @@ explicitly choose a restricted connection instead.
 
 ## A delegated member run
 
-A trusted host can expose a [single assigned work item](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/mcp-daily.md#allow-run)
-via `workspace::ToolSession`. Keep the read/write ticket at the host and
-share only the tool stream. This does not isolate processes under the
-same OS account. Before each `submit_run`, read `run_status(item)` and
-verify the member, scope, work, run and exact base. In Codex, keep
-per-call approval enabled and show the complete request. After a lost
-reply use `run_receipt(item, request_id, run, operation)` in the original
-session. A successful finish awaits human review. Revoke dedicated access
-after use.
+Enable `interactive` and open a `workspace::ToolSession` for a named,
+non-admin member in the assigned item's home scope. The trusted host keeps
+the member's read/write ticket and exposes only the
+[single-work MCP stream](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/mcp-daily.md#allow-run).
+The ticket still grants ordinary read/write access. Processes under the
+same OS account share that account's access to files.
+
+Keep the original `ToolSession`. Call `session.workspace()` for each operation.
+`submit_run` consumes its `Workspace`, leaving the session available for checks.
+
+1. Read `session.workspace().run_status(item)?`. Check the member, scope and
+   `can_start`, or check `can_finish` and the active run ID for a finish or stop.
+   In Codex, keep per-call approval enabled and show the complete request.
+2. Save the work ID, a fresh request ID, the run ID and the operation before
+   calling `session.workspace().submit_run(item, status.base, request_id, run, action)`
+   once. A successful finish awaits human review.
+3. If the reply is lost, call
+   `session.workspace().run_receipt(item, request_id, run, operation)` with
+   those original values in the same workspace generation and session.
+   `Ok(None)` leaves the result unresolved. Never infer success from the
+   latest status or replay the write. Revoke dedicated access after use.
 
 ## Optional features
 

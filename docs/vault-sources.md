@@ -66,11 +66,21 @@ mcbmail --dir "$trial/mail" serve
 
 IPC 13 无法与 IPC 12 或更早的客户端混用。0.11.0 的正常 SQLite 工作区无需转换，更早格式请查[升级指南](release-0.12.md#升级和回退)。原有私有引用契约可导入，不会向旧授权增加 citations。恢复或正式升级到新的工作区世代会关闭旧会话、撤销普通授权。旧边仍指向原世代，不按显示名重连。
 
+在完整检出的核心仓库根目录用 Linux Bash、jq 和 Rust stable，按本机默认目标构建。以下只在子 Shell 里指定本次构建的程序目录。`native_citation` 会启动两个临时工作区，不需要私人信件。
+
 ```bash
-cargo build --locked -p mcbtodo
-cargo test --locked -p mcbtodo-client --all-features
-export MCB_RUNTIME_DIR="$PWD/target/debug"
-cargo test --locked -p mcbtodo-client --all-features --test native_citation -- --ignored
+(
+  set -euo pipefail
+  bin=$(cargo +stable metadata --locked --no-deps --format-version 1 |
+    jq -er '.target_directory + "/debug"')
+  cargo +stable build --locked -p mcbtodo --bin mcbtodo
+  test -x "$bin/mcbtodo"
+  export MCB_RUNTIME_DIR="$bin"
+  cargo +stable test --locked -p mcbtodo-client --all-features
+  cargo +stable test --locked -p mcbtodo-client --all-features --test native_citation -- --ignored
+)
 ```
+
+确认最后一条确实执行了测试。若提示缺少核心，先核对构建输出、程序路径和执行权限，不要换成 PATH 里的其他版本。
 
 `service_citation` 测试需要两张指向同一组专用合成信件的票据，分别设置 `MCB_VAULT_TICKET`（含 text、cite、agent）和 `MCB_READ_TICKET`（仅 text）。两封信中最新一封须含 three room labels。测试不写入真实邮箱，默认使用隔离回显进程。

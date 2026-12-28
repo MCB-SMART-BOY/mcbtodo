@@ -1,24 +1,33 @@
 # 我实际花了多少时间
 
-本地 `mcbtodo serve` 保存计时记录。先在[默认工作区](daily-loop.md#准备默认工作区)查 `mcbtodo timer status`。已有计时在进行时，先决定是否结束它。
+计时记录由对应库的本地服务保存。日常库先查 `mcbtodo timer status`。沿用[临时文件库](daily-loop.md#准备默认工作区)时，先恢复 `notes_home` 和两个函数，用 `notes_cli next` 核对工作，再查 `notes_cli timer status`。两个库都可能显示 `idle`，只看计时状态分不出库。下例只在练习库运行。在新的空目录操作，周报写到当前目录的 `focus-week.csv`。已有计时在进行时，先决定是否结束它。
 
 ## 给一项工作计时
 
 ```sh
-id=$(mcbtodo add 校对报告 --ids)
-mcbtodo timer start --unit "$id"
-mcbtodo timer status
+id=$(notes_cli add 校对报告 --ids) &&
+  notes_cli timer start --unit "$id" &&
+  notes_cli timer status --json
 ```
 
-中途休息用 `mcbtodo timer pause`，结束用 `mcbtodo timer stop`。报告里的工作编号是传给 `--unit` 的 UUID，用 `mcbtodo show "$id"` 可以回看工作。
+核对 `state` 为 `running`，`session.work_unit_id` 与 `notes_cli show "$id"` 中的工作编号相同。普通状态行尾的编号是本次计时的 `session.id`。中途休息可用 `notes_cli timer pause`。若开始计时的应答不明，先查 `notes_cli timer status`，不要重复启动。完成时在原窗口结束计时，再查一次。
+
+```sh
+notes_cli timer stop
+notes_cli timer status
+```
+
+结束后应为 `idle`，报告里的工作编号是传给 `--unit` 的 UUID。
 
 ## 选择统计区间
 
+第一条查今天。后面三条演示固定日期，日期与刚才的计时不重合时，看不到那条记录。
+
 ```sh
-mcbtodo timer report
-mcbtodo timer report --date 2026-12-18 --json
-mcbtodo timer report --week --date 2026-12-18 --csv > focus-week.csv
-mcbtodo timer report --from 2026-12-01 --to 2026-12-31
+notes_cli timer report
+notes_cli timer report --date 2026-12-18 --json
+notes_cli timer report --week --date 2026-12-18 --csv > focus-week.csv
+notes_cli timer report --from 2026-12-01 --to 2026-12-31
 ```
 
 - 默认统计今天，用配置中的 IANA 时区。`--timezone Asia/Shanghai` 只为本次报告换时区。

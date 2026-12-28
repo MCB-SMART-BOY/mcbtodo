@@ -74,3 +74,42 @@ APK 和来源记录都应显示校验成功。再按[签名核对步骤](https:/
 ## 开发与验证
 
 [本机工作区与故障处理](../android-owner/README.md) · [构建 GPUI 宿主](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.13.0/android/BUILD.md) · [隔离设备验收](../../docs/android-device.md)
+
+### 构建旧预览版迁出工具
+
+以下命令只构建独立预览版 `io.github.mcbsmartboy.mcbtodo.preview` 的迁出工具。正式 GPUI 工作台和 Desktop Lab 的构建入口见 [Desktop 的 Android 构建说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.13.0/android/BUILD.md)。
+
+日常使用请[下载正式版 0.13.0](#核对安装包)。要迁出旧数据，请先[辨认原应用](#从其他旧应用迁入)，从 [android-v0.12.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0)选择对应的迁出工具。更新要求包名和签名与原安装一致。若系统要求卸载，请停止并保留原数据。
+
+从 mcbtodo 仓库根目录运行。进入 `apps/android/native` 后，`cargo xtask` 调用这个独立工作区的 [`mcbtodo-mobile-xtask`](native/xtask/src/main.rs)。使用最新 Rust stable、rustfmt 和 Clippy。主机测试无需 Android SDK 或设备。
+
+```sh
+(
+  set -eu
+  cd apps/android/native
+  cargo xtask --help
+  cargo xtask verify
+  cargo test --locked -p mcbtodo-preview
+)
+```
+
+帮助列出 `verify`、`low-space`、`apk` 和 `check-apk`。`verify` 对移动核心、DEX 回调生成器和 xtask 运行格式检查、Clippy 和测试，另测 DEX 的全部特性。它不测试 [`mcbtodo-preview`](native/preview)，也不生成 APK。最后一条命令单独测试迁出工具。低空间与本机工作区测试见[主机验证](../android-owner/README.md#主机验证)。
+
+在 Linux x86_64 上打包还需 `unzip`、`readelf`、`sha256sum` 和 Rust 目标 `aarch64-linux-android`、`x86_64-linux-android`。将 `ANDROID_HOME` 设为 Android SDK 根目录，确认其中有 `platforms/android-37.0/android.jar`、`build-tools/37.0.0` 和 `ndk/30.0.16248370`。若工具装在别处，用 `MCBTODO_BUILD_TOOLS` 指定 Build Tools 目录，用 `ANDROID_NDK_HOME` 指定 NDK 目录。
+
+```sh
+(
+  set -eu
+  cd apps/android/native
+  tools="${MCBTODO_BUILD_TOOLS-$ANDROID_HOME/build-tools/37.0.0}"
+  out=$(mktemp -d)
+  printf '输出目录 %s\n' "$out"
+  cargo xtask apk "$ANDROID_HOME" "$out"
+  (cd "$out" && sha256sum -c unsigned.sha256)
+  cargo xtask check-apk "$tools" "$out/app-preview-unsigned.apk"
+)
+```
+
+[`apk`](native/xtask/src/android.rs) 构建两种架构并自动检查。成功后，输出目录中有 `app-preview-unsigned.apk`、`output-metadata.json` 和 `unsigned.sha256`。前两个文件的摘要都应通过。保留原文件名和同目录的元数据，才能用 `check-apk` 单独复查包名、版本、权限、DEX、原生库和对齐。应看到 `Checked io.github.mcbsmartboy.mcbtodo.preview 0.3.0-migration.1 (5)`，并等命令成功退出。
+
+**这是未签名的迁出工具。** `check-apk` 成功后会重写 `unsigned.sha256`，不会验证签名。摘要不符时停止，保留原文件和原摘要。不要用自建包替换手机上的应用或随正式版分发。

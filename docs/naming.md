@@ -39,7 +39,7 @@
 | [mcbtodo-plugin](../crates/plugin/README.md) | 用带长度的标准输入输出消息实现外部插件 |
 | [mcbtodo-agent-codex](../crates/agent-codex/README.md) | 在工作流隔离目录内进行一次 Codex 调用 |
 
-[图形工作台](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)独立发行。[Android 宿主](../apps/android-owner/README.md)和[旧应用迁出工具](../apps/android/README.md)有各自的构建入口。开发命令 `cargo +stable xtask` 来自仓内私有包 `mcbtodo-xtask`。
+[图形工作台](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)独立发行。当前工作台的[Android 宿主](../apps/android-owner/README.md)与[旧预览版迁出工具](../apps/android/README.md#构建旧预览版迁出工具)用途不同。后者只用于取回旧 `.preview` 数据。开发命令 `cargo +stable xtask` 来自仓内私有包 `mcbtodo-xtask`。
 
 ## Runtime names
 
