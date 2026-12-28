@@ -1,75 +1,87 @@
 # 用 Rust SDK 接入单根工作区
 
-> SDK 0.13.0 与核心 0.12.0 要求 [IPC 13](error-contract.md) 和 `workspace_contract = segments-v2.plan-set-v2.vault-v1.errors-v1`，不可混用旧端。替换或撤排一段工作时须提供原起止时间，见 [SDK 说明](../crates/client/README.md)。
+「全片试放」依赖「核对字幕」。放映员的窗口上有两项工作，当前却只有一项能开始。用 `mcbtodo-client` 读取服务算出的就绪状态，让校对员核对后提交完成，再把服务回执中的解锁结果通知放映员。两个窗口都不需要打开 SQLite。
 
-先让人选定工作区、范围和目标，再确定程序可以做什么。完整的分工示例见[由人安排工作](human-led-work.md)。已有工作区切换版本前先读[升级和回退](release-0.12.md#升级和回退)。
+[第一次运行](#运行独立示例) · [提交后断线](#五种日常写入结果) · [桌面接入](#独立桌面的写入和核对) · [本机提问](#由人在本机项目中发起提问) · [单项执行](#只开放一项工作的执行记录) · [可选特性](#按使用场景启用特性) · [版本与升级](compatibility.md#已有工作区)
 
-| 你要做的事 | 从哪里开始 | 何时写入 |
+## 运行独立示例
+
+**想先看到结果**，在 Linux 上按[两个终端的影展练习](../examples/sdk-daily/README.md)从临时空库开始。使用 [0.12.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)中的核心程序和 `mcbtodo-client-0.13.0.tar.gz`，也可以使用源码中的 `examples/sdk-daily`。练习包含一次取消、一次确认和一次撤回。
+
+| 演练进度 | `sdk-daily` 看到的看板 | 从服务核对 |
 |---|---|---|
-| 查看本人的工作，尝试完成一项 | [独立示例](#运行独立示例) | 本人核对并输入本次请求编号后 |
-| 为应用接入看板、计划或授权 | [读写与恢复](#读写与恢复) | 调用具体的提交或确认方法时 |
-| 在桌面项目里给本机 Codex 或 OpenCode 提问 | [本机项目](#由人在本机项目中发起提问) | 选择项目不会启动程序。提问后程序可按本机权限改变文件 |
-| 把一项工作的执行记录交给指定成员 | [单项执行](#只开放一项工作的执行记录) | 本人开始、交付或停止运行时。复核另行决定 |
+| 新建 SQLite 工作区 | `0 visible items at sequence 0` | 还没有工作 |
+| 添加两项工作和前置关系 | `2 visible items at sequence 2` | `why` 指向尚未完成的字幕核对 |
+| 预览后取消 | 仍然是 2 | 试放仍然受阻 |
+| 本人确认字幕核对已完成 | `2 visible items at sequence 3` | `next` 显示试放就绪 |
+| 撤回这次完成 | `2 visible items at sequence 4` | 试放再次受阻，原完成回执仍是第 3 次提交 |
 
-`mcbtodo-client` 默认提供连接单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
+**想写自己的程序**，从[能独立编译的看板读取](../crates/client/README.md#install)开始。默认 API 是阻塞式的，在界面后台线程调用。它只连接已有服务。它不会初始化库、拉起守护进程、加载模型配置或自动重试写入。只想查阻塞原因时，用[核心命令行](first-project.md#看见依赖的影响)即可。
 
-独立应用使用发布的 SDK，随应用保留 `Cargo.lock`。
+**已有应用**，在应用的 `Cargo.toml` 中添加并保留自己的 `Cargo.lock`。
 
 ```toml
 [dependencies]
 mcbtodo-client = "=0.13.0"
 ```
 
-开发时按[同级源码布局](../CONTRIBUTING.md#在本地运行)检出项目。在相邻应用的 `Cargo.toml` 中改用源码依赖。
-
-```toml
-[dependencies]
-mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.13.0" }
-```
-
-SDK 公开 `SDK_VERSION`、`WORKSPACE_IPC` 和 `WORKSPACE_CONTRACT`。本地命令探测和服务连接都使用同一契约。服务的构建号只供诊断，握手仍校验能力、票据、工作区类型与身份。每次操作继续约束根和世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
-
-## 运行独立示例
-
-本节示例连接 Linux 本机服务。macOS 和 Windows 的桌面连接方式见[独立桌面的写入和核对](#独立桌面的写入和核对)。
-
-[示例清单](../examples/sdk-daily/Cargo.toml)只有一个直接依赖，使用独立工作区和锁文件。[示例程序](../examples/sdk-daily/src/main.rs)默认只读。使用同一会话处理本次预览与确认。可以从本仓库根目录运行下面的隔离演练。
-
-```sh
-cargo xtask smoke sdk
-```
-
-这个演练会在临时目录编译独立消费者，检查普通依赖和特性树，通过 CLI 创建样本并启动真实服务。它验证相互独立的窗口、重复提交、丢回复核对、计划审阅、权限收回、跨日以及离线重新打开。测试期间使用临时工作区和凭据。
-
-要接入已有的本地测试服务，用调用者已有的绝对路径设置 `SOCKET` 和 `ROOT`，再执行以下命令。默认路径分别为 `$HOME/.mcbtodo/state/mcbtodo-daemon.sock` 和 `$HOME/.mcbtodo/vault`，当前选择也可能指向其他根。
-
-```sh
-cargo run --locked --manifest-path examples/sdk-daily/Cargo.toml -- "$SOCKET" "$ROOT"
-```
-
-把 `ITEM` 设为当前看板中要完成的工作 UUID。先看预览，确实要完成时才运行第二行。程序会重新取当前版本，显示工作标题、变化与本次请求编号。核对后输入完整编号。直接回车、关闭输入或输入不匹配的编号都会取消。
-
-```sh
-cargo run --locked --manifest-path examples/sdk-daily/Cargo.toml -- "$SOCKET" "$ROOT" preview "$ITEM"
-cargo run --locked --manifest-path examples/sdk-daily/Cargo.toml -- "$SOCKET" "$ROOT" complete "$ITEM"
-```
-
-把本次编号保存在 `REQUEST`。断线时用原会话查询，结果仍不明时保留待核对状态。请勿重跑 `complete` 来探测上次结果。正式客户端应在提交前另存私有的 [Pending 标记](#五种日常写入结果)。
-
-```sh
-cargo run --locked --manifest-path examples/sdk-daily/Cargo.toml -- "$SOCKET" "$ROOT" receipt "$REQUEST"
-```
+SDK 0.13.0、Desktop 0.13.0 配套核心 0.12.0。先比对 `mcbtodo --build-info` 与 SDK 的 `WORKSPACE_IPC`、`WORKSPACE_CONTRACT`，应为 `13` 与 `segments-v2.plan-set-v2.vault-v1.errors-v1`。`SDK_VERSION` 标识实际链接的包版本。服务端构建号可供排查，握手还会验证能力、票据、库类型和身份。遇到旧进程先查看[配套关系](compatibility.md#当前组合)，不要直接转换数据库。
 
 ### 创建会话
 
-1. 本机连接的 `Endpoint::new(socket, root)` 接受绝对路径。[TLS 票据](scope-authorization.md#同机跨账号与跨设备)使用 `Client::connect(Endpoint::remote(), Credentials::from_file(ticket)?)`，或使用 `host::connect(paths, None, credentials)`。远程目标从票据读取，不解析本机库。默认每次 IPC 交换预算为 30 秒，`with_timeout` 可指定大于零、不超过 300 秒的期限。超时不会自动重试。
-2. 需要指定身份时使用 `Credentials::from_file(ticket)`。文件应为私有普通文件。桌面或 CLI 主动选择继承设备环境时可以用 `Credentials::from_env()`。设置了 `MCB_SESSION` 时必须成功读取该票据，未设置时尝试本机管理凭据。[在线交接](scope-authorization.md)撤销本机用户的全部管理路径后，须用有效管理票据重新连接。凭据不会写入 SDK 的错误消息。
-3. `Client::connect` 通过认证握手读取服务构建版本、工作区类型、能力和身份。后续请求固定根 ID 与世代。相同路径上换了工作区也不能沿用旧会话。需要同时核对设备清单时启用 `host` 并使用 `host::connect`。
-4. `client.session(None)` 选择当前身份的默认 Scope。`session.in_scope(id)` 在服务核对后返回新对象。普通票据不能跳出其 Scope。`session.identity()` 读取当前授权，`client.capabilities()` 属于初始握手快照。服务仍会在实际执行时重新核对权限。
+1. **选服务。** Linux 同一系统账号使用 `Endpoint::new(socket, root)`。两个参数依次为套接字和工作区目录的绝对路径。使用[远程 TLS 票据](scope-authorization.md#同机跨账号与跨设备)时选 `Endpoint::remote()`，地址与信任根来自票据。不要混入本地路径。远程失败不能自动改用本机库。
+2. **选身份。** 要求具名身份时用 `Credentials::from_file(ticket)` 读取私有票据。允许继承环境的应用可用 `Credentials::from_env()`。设置了 `MCB_SESSION` 就必须能读取该票据，未设置时才尝试本机管理凭据。[管理权交接](scope-authorization.md)后，本机账号若已失去全部管理路径，须使用有效管理票据。
+3. **连接并选范围。** `Client::connect(endpoint, credentials)` 认证并固定根 ID 和世代。`client.session(None)` 选择当前身份的默认 Scope。`session.in_scope(id)` 通过服务核对后返回新会话，普通票据受已授权范围限制。启用 `host` 后也可用 `host::connect` 检查设备选择。
+4. **读取当前授权。** `client.capabilities()` 表示握手时的服务能力，`session.identity()` 给出当前身份。服务在执行请求时仍会复核权限。默认每次 IPC 交换从连接到回复共 30 秒，`Endpoint::with_timeout` 可指定大于零且不超过 300 秒的期限。超时后按调用结果核对。
 
 ## 读写与恢复
 
-[能编译的最小调用](../crates/client/README.md)和[跨进程场景](../examples/sdk-daily/tests/roundtrip.rs)演示了下面的边界。
+### 从字幕核对走到试放
+
+[示例程序](../examples/sdk-daily/src/main.rs)把读取和确认拆开。读到 `2 visible items` 只能说明当前范围里有两行，不能据此计算就绪数量。
+
+1. `session.board(None, zone)` 取得窗口快照。按 `Row::id()` 选定字幕，查看试放行的 `ready()` 和 `blocked_by()`。详细查询可能只返回不可见前置的数量，要保留这种遮蔽。
+2. `session.prepare_daily(board.cursor(), board.timezone(), [DailyAction::Complete(item)])` 在本地生成不可变请求。`session.preview(&prepared)` 取得 `DailyReview`。展示工作、`changes()` 和 `conflicts()`，取消时丢弃审阅对象。失败时不能跳过预览直接写。
+3. 人确认后先私下保存 `review.pending().to_string()`，再调用一次 `session.confirm(&review)`。用户改变选项、身份、材料或工作范围时重新审阅。旧凭据失效后，不把最新游标套到旧决定上。
+4. 确认成功后，`receipt.completed()` 给出已完成的工作，`receipt.unlocked()` 包含刚解锁的试放。按工作 ID 关联视图，再刷新最新看板。试放仍需要人实际执行。
+
+| 要回答的问题 | 使用的标识 | 对应入口 |
+|---|---|---|
+| 哪项工作挡着试放 | 工作编号 `ItemId` | `board.get(id)`、`Row::blocked_by()` |
+| 当时的请求是否已保存 | 请求编号 `RequestId` 或私有 `Pending` | `session.receipt(id)`、`session.reconcile(&pending)` |
+| 撤回哪一次完成 | 回执中的 `CommitId` | 基于新看板准备 `DailyAction::Undo(commit)`，重新预览和确认 |
+
+撤回会保留完成时的回执。后续修改或已完成的后继可能阻止撤回。可对照[撤回一次完成](first-project.md#撤回一次完成)和[历史回执](workspace-root.md#撤回和核对历史)。
+
+### 五种日常写入结果
+
+| `SubmitOutcome` | 调用者下一步 |
+|---|---|
+| `Acknowledged(receipt)` | 可以显示已保存。`commit() == None` 也是有效的无净变化决定。之后单独刷新，刷新失败时只重试读取 |
+| `Review(review)` | 展示变化和同时段提示，明确确认后才调用 `session.confirm(&review)`。改动内容要重新准备 |
+| `NotSent(reason)` | 本地检查失败或还没开始发送，修正条件后再决定是否提交 |
+| `Rejected(reason)` | 服务明确拒绝这次尝试。权限或基线已变化时重新读取并核对当前状态 |
+| `OutcomeUnknown { pending, reason }` | 请求可能已执行。只按原身份和请求核对，禁止自动换 ID 重试或改走本地写入 |
+
+需要跨进程恢复时，可在发送前将 `prepared.pending().to_string()` 保存在宿主私有状态目录。它只记录来源、原请求 ID、根、世代、用户、会话及范围。它不含密钥、正文、动作或确认凭据。重启后解析为 `Pending`，在相同上下文里执行 `session.reconcile(&pending)`。这个标记不能恢复写请求。未确认前不要再次发起该操作。计划和授权各有独立的结果类型，不能用其对象 ID 查询日常回执。
+
+### 连接、确认或刷新出错时
+
+先从 `SubmitOutcome` 判断本次结果是否已知，再用 `ClientError::as_str()` 和 `reason()` 区分原因。`interactive` 的工具适配层可以从错误链取 `workspace::WorkspaceError`。`phase` 区分 `NotSent`、`Rejected`、`Unknown` 与 `ReadFailed`，只有 `Unknown` 的 `recovery()` 返回需要核对的操作。协议字段见[错误契约](error-contract.md)。
+
+| 观察 | 下一步 |
+|---|---|
+| 能连上，但看板为空 | 核对 `session.identity()`、根、世代和选中的 Scope。不要因看不到旧工作就重新建库 |
+| `Unavailable`、`Timeout` 或 `Incompatible` | 检查目标、服务日志、IPC 与工作区契约。对写入先看阶段，超时本身无法排除已提交 |
+| `Authentication` 或 `PermissionDenied` | 停用受影响的控件，移除失去授权的缓存。核对具名会话和当前授权，不要换成本机库主 |
+| `RootChanged` 或 `ContextMismatch` | 停止使用旧快照，重新选库和身份。保留原请求的核对线索 |
+| `Rejected` 且 `is_conflict()`，或 `StalePlanProof` | 读取新的工作、计划与阻断项，由人重新作决定。计划重开后要重新审阅 |
+| `ReceiptUnavailable`、核对失败或回包无法关联 | 原请求继续待核对。不能从当前工作状态推断上次提交结果 |
+| 已保存但刷新或本机清理失败 | 保留成功状态，分别提示重新读取或清理本机记录。不要再提交 |
+
+不要通过匹配错误的展示文本分派。断流、核对和撤权的实际检查见[独立服务测试](../examples/sdk-daily/tests/roundtrip.rs)。
+
+### 按操作查权限与副作用
 
 | 调用 | 数据或副作用 | 权限与失败处理 |
 |---|---|---|
@@ -93,17 +105,15 @@ cargo run --locked --manifest-path examples/sdk-daily/Cargo.toml -- "$SOCKET" "$
 
 日常操作还支持完成、重新打开、截止日、设置或清空时间段、撤销。批量完成或重新打开分别接受最多 1,024 个同类动作。混合编辑通过计划完成。默认 SDK 可读取、采纳和撤销已有计划。需要创建与修订复杂草稿的终端和图形界面使用 `interactive` 的 `Workspace::plan` 和 `DeskAction`。
 
-### 五种日常写入结果
+### 排期、计划与材料版本
 
-| `SubmitOutcome` | 调用者下一步 |
-|---|---|
-| `Acknowledged(receipt)` | 可以显示已保存。`commit() == None` 也是有效的无净变化决定。之后单独刷新，刷新失败时只重试读取 |
-| `Review(review)` | 展示变化和同时段提示，明确确认后才调用 `session.confirm(&review)`。改动内容要重新准备 |
-| `NotSent(reason)` | 本地检查失败或还没开始发送，修正条件后再决定是否提交 |
-| `Rejected(reason)` | 服务明确拒绝这次尝试。权限或基线已变化时先获取新观察 |
-| `OutcomeUnknown { pending, reason }` | 请求可能已执行。只按原身份和请求核对，禁止自动换 ID 重试或改走本地写入 |
+`Session::week(date, zone)` 在当前范围内每个可见工作 ID 返回一条，包含归属、目标范围、授权提示、截止日、首日和周内分段。查看全部排期用 `Item::segments()`，`scheduled()` 只返回第一段。`DailyAction::Segments` 整体替换，空数组清空。界面移动或撤排单段时，先匹配原起止时间，保留其他段，详见[分段规则](workspace-segments.md)。库主工作台可用 `Desk::my_week` 汇总多范围，`draft_week_deadlines` 一次只为审阅过的目标组保存草稿，再刷新其他组。
 
-需要跨进程恢复时，可在发送前将 `prepared.pending().to_string()` 保存在宿主私有状态目录。它只记录来源、原请求 ID、根、世代、用户、会话及范围。它不含密钥、正文、动作或确认凭据。重启后解析为 `Pending`，在相同上下文里执行 `session.reconcile(&pending)`。这个标记不能恢复写请求。未确认前不要再次发起该操作。计划和授权各有独立的结果类型，不能用其对象 ID 查询日常回执。
+用 `PlanReview::issues()` 展示阻断项，行号存在时从 1 开始。即使原因尚未识别也要阻止确认。`conflicts()` 是允许重叠的提示，可能隐藏其他范围的具体信息。确认前核对计划身份、有效内容、选中项与当前阻断状态，不能只比凭据字符串。
+
+启用 `interactive` 后，成功调用 `Workspace::notes()` 会为同一会话及其克隆的后续草稿绑定最近的阅读依据。`PlanReview::basis()` 给出按顺序记录的链接、资源和修订。`omitted_count()` 非零时请提示遗漏，未记录依据的计划可能返回 `None`。材料改变后须重读并重新起草，刷新凭据不能代替这一步。
+
+`Desk::scan_materials` 结束且最终核权成功后，才能使用收集到的匹配。`ResourceEdit::Revise` 修改现有文档时传入读到的 `expected_revision`，新地址用 `None`。跨库资料的目录、正文、引用和 Agent 使用权分别检查，详见[资料来源](vault-sources.md)。
 
 ### 多窗口与历史页
 
@@ -113,15 +123,19 @@ cargo run --locked --manifest-path examples/sdk-daily/Cargo.toml -- "$SOCKET" "$
 
 ## 独立桌面的写入和核对
 
+先让用户选定工作区。启用 `host,interactive` 后，用 `desk::workspace::Target::discover` 区分当前格式的目录、空目录和需要准备副本的旧库。保留用户核对过的目标，连接失败时不要静默新建另一套库。
+
 Linux 上，`host::connect` 连接正在运行的服务，不要求本机另有核心程序。需要创建、恢复、升级或按需启动服务时，先调用 `host::installed()`。它会通过 `--build-info` 验证所选程序的身份和工作区契约，返回 `InstalledCore`，用 `path()` 读取实际路径。Linux 上 SDK 在探测和调用本地命令时使用同一个打开的程序文件。契约错误会在创建目标和准备状态目录前返回。
 
-macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::connect` 或 `Desk::calendar` 让 SDK 查找匹配的核心并启动[工作区子进程](../apps/mcbtodo/src/attached.rs)。`MCB_RUNTIME_DIR` 可指向核心程序所在目录的绝对路径。窗口分别持有状态和游标，同一进程内同一设备与工作区的窗口共用[私有管道](../crates/protocol/src/workspace/attached.rs)。`host::connect` 只能复用本进程中已建立的连接。具名会话不能代替所有者启动进程。最后一个连接释放后，子进程退出。
+macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::connect` 或 `Desk::calendar` 让 SDK 查找匹配的核心并启动[工作区子进程](../apps/mcbtodo/src/attached.rs)。本机部署可把 `MCB_RUNTIME_DIR` 设为核心程序所在目录的绝对路径。Windows 把 `mcbtodo.exe` 放在桌面程序旁，macOS 把 `mcbtodo` 放在 `.app` 旁。本机核心发现不搜索 PATH。窗口分别持有状态和游标，同一进程内同一设备与工作区的窗口共用[私有管道](../crates/protocol/src/workspace/attached.rs)。`host::connect` 只能复用本进程中已建立的连接。具名会话不能代替所有者启动进程。最后一个连接释放后，子进程退出。
+
+Android 由应用宿主先打开私有库，SDK 核对根后附着到进程内服务。建库与导入由应用宿主负责。
 
 工作区准备失败时，通过 `desk::workspace::SetupIssue::classify` 取得错误类别并由客户端生成提示。`Target::connect(&paths, timezone, date, initial_name)` 用于空目录或当前格式的工作区。启动命令和服务使用同一个显式 HOME。核心升级命令无法打开旧数据库或配套 WAL 时返回 `66`。建库、恢复、升级或启动服务时确认资源占用返回 `69`。只有附着进程报告状态锁竞争 `75` 时，客户端才在原期限内等待另一个服务就绪。根或世代变化由协议中的 `RootChanged` 表达，需重新选择并连接。
 
-[窗口适配器](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
+[窗口适配器](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/4c177f998fc8eaf36f76a68b21135896d5aeffca/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
 
-普通编辑和资源管理共用 [写入流程](../crates/client/src/desk/writes.rs)。桌面来源固定为 `sdk`，Shell 为 `shell`，代理操作保留独立来源。窗口通过 `Desk::write_status()` 识别 `Ready`、`SavedAwaitingRefresh` 和 `Pending`。如果 `write_needs_refresh()` 返回真，收起已保存表单，只刷新视图。如果 `pending_write()` 返回标识，桌面继续核对原回执。仅在明确人工检查后可用 `dismiss_write` 结束跟踪。提示取自 `write_notice()`，不从对话文本判断成功与否。
+普通编辑和资源管理共用 [写入流程](../crates/client/src/desk/writes.rs)。桌面来源固定为 `sdk`，Shell 为 `shell`，代理操作保留独立来源。窗口通过 `Desk::write_status()` 识别 `Ready`、`SavedAwaitingRefresh` 和 `Pending`。如果 `write_needs_refresh()` 返回真，收起已保存表单，只刷新视图。如果 `pending_write()` 返回标识，桌面继续核对原回执。重启后 `pending_reason()` 可能为空，仍需核对标记。`write_cleanup_failed()` 单独报告本机清理失败。仅在明确人工检查后可用 `dismiss_write` 结束跟踪。提示取自 `write_notice()`，不从对话文本判断成功与否。
 
 [本机记录](../crates/client/src/desk/recovery.rs)只保存可解析的 `Pending`，按来源、根、世代、用户、会话和范围隔离。每次更新检查旧值，避免两个窗口清掉彼此的待核对记录。新进程查到回执后更新看板，不从标识重建撤销步骤。
 
@@ -129,7 +143,7 @@ macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::con
 
 ### 指派与运行
 
-`Session::scope_members()` 和 `Desk::scope_members()` 返回工作区管理者及当前范围的有效读者，仅提供账号 UUID、名称、是否有管理资格和 `can_execute`、`can_review`。按账号 ID 选择 `Performer::Member(id)`，按两项资格筛选执行者与复核人。范围切换、授权变化或读取失败时清空旧名单。历史身份不再可见时可显示编号，不能按同名账号重新关联。仅被当前范围收录的工作需要回到它的归属范围操作。
+`Session::scope_members()` 和 `Desk::scope_members()` 返回工作区管理者及当前范围的有效读者，仅提供账号 UUID、名称、是否有管理资格和 `can_execute`、`can_review`。按账号 ID 选择 `Performer::Member(id)`，按两项资格筛选执行者与复核人。范围切换、授权变化或读取失败时清空旧名单。用 `Desk::team_duties_at` 对照当前审阅的授权快照查看职责。历史身份不再可见时可显示编号，不能按同名账号重新关联。仅被当前范围收录的工作需要回到它的归属范围操作。
 
 `Item::execution()` 与 `desk.view.rows[i].item.execution` 读取同一份[指派和运行记录](workspace-root.md#指派与实际执行)。用 `Desk::assign_work(id, assignment)` 设置角色，用 `Desk::update_runs(updates)` 一次提交多个不同工作项的 `RunUpdate::Start`、`Finish`、`Stop` 或 `Review`。开始前核对所选工作、账号和版本。只有写入状态恢复 `Ready` 且确认对应记录已经开始后，才能派发实际任务。服务端记录运行不会替用户启动 Agent，也不会自动完成工作。
 
@@ -148,7 +162,7 @@ macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::con
 
 ### 由人在本机项目中发起提问
 
-Linux 桌面启用 `host,native-agent`。使用本地库主的 `Desk::calendar` 窗口。人在桌面选择 Codex 或 OpenCode 时，默认工作入口是选择本机项目。Windows、macOS、Android、远程或具名成员会话均不提供此入口。Shell 和 TUI 沿用自己的[程序接入](agent-programs.md)。
+Linux 桌面启用 `host,native-agent`。先读[由人安排工作](human-led-work.md)，使用本地库主的 `Desk::calendar` 窗口。人在桌面选择 Codex 或 OpenCode 时，默认工作入口是选择本机项目。Windows、macOS、Android、远程或具名成员会话均不提供此入口。Shell 和 TUI 沿用自己的[程序接入](agent-programs.md)。
 
 1. 检查 `can_select_project_agent()`。用 `review_agent_project("codex", path)` 或 `review_agent_project("opencode", path)` 解析绝对目录与桌面 PATH 中的可执行文件。向本人展示返回的 `agent()`、`path()` 和 `program()`。核对程序、项目规则和可能的费用。**项目目录仅是起点。本机程序可以接触当前系统账号可读写的文件、工具、已有登录和模型配置，可能联网。**
 2. 本人确认后调用 `select_project_agent(project)`，再从 `agent_project().cloned()` 保存已激活的接收方，绑定当前稿件。选择时不启动进程、不复制登录资料、不更改已保存的受限连接。每次激活创建新的会话身份。切换聊天或范围后须重新选项目。不要把旧稿悄悄改交新的接收方。
@@ -158,7 +172,7 @@ Linux 桌面启用 `host,native-agent`。使用本地库主的 `Desk::calendar` 
 
 需要把材料交给项目时，在桌面按 Ctrl+L 打开会话，选择项目，再通过「附上工作」「添加材料」或技能选择器逐项核对可分享的内容和版本，最后主动发送。更换接收方、重新选择同一项目或材料变化时，重新检查后再发送。
 
-资料页 Q 和私人收件的「预览一次性提问」使用 `review_for_agent`。这两个入口在发送前后复核正文和用途授权，禁止工具、草案及线程续用，不写入会话。编码后的正文与问题合计最多 64 KiB。项目程序可以使用工具和原生历史，因此要走一次性问答，须明确选择「改用受限连接」，对应 SDK 的 `AgentSelection`。界面不得自动切换或转发原文。后台任务沿用独立授权和受限连接。
+资料页 Q 和私人收件的「预览一次性提问」使用 `review_for_agent`。这两个入口在发送前后复核正文和用途授权，禁止工具、草案及线程续用，不写入会话。编码后的正文与问题合计最多 64 KiB。项目程序可以使用工具和原生历史，因此要走一次性问答，须明确选择「改用受限连接」，对应 SDK 的 `AgentSelection`。接受前展示正文与目的地，放弃审阅对象即可取消，只有显式 `ask` 才会发送。模型提供方仍可能保留输入。界面不得自动切换或转发原文。后台任务沿用独立授权和受限连接。
 
 ### 原生程序看得到项目却读不到工作时
 
@@ -189,29 +203,41 @@ Linux 桌面启用 `host,native-agent`。使用本地库主的 `Desk::calendar` 
 
 在线 Markdown 的 `daily`、`WorkspacePaths`、`DailyQuery` 和 `DailyResult` 可以从 `mcbtodo_client::daemon_client::markdown` 一起导入。所有 SDK 特性都排除核心存储。
 
-核心内部的 [mcbtodo-local](../crates/local/src/lib.rs) 负责离线操作，其 `LocalMarkdown` 不提供 `commands()` 或 `queries()`。完成事件通过 `completion_page` 分页导出，通过 `import_completion` 逐条导入。逻辑同步依次使用 `export_logical_sync`、`preview_logical_sync` 和 `apply_logical_sync`，确认时使用预览给出的摘要。Unix 上执行或恢复工作项迁移还需传入设备的 `WorkspacePaths`，由核心取得状态锁和提案锁并检查相关历史。
+[默认依赖](../crates/client/Cargo.toml)通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和平台适配。默认路径不引入应用层、工作区 SQLite 存储、执行器、终端和 GUI。[Desktop 0.13.0 清单](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/4c177f998fc8eaf36f76a68b21135896d5aeffca/Cargo.toml)选择 `host,interactive,native-agent,markdown,msgvault`，默认特性 `vault-sources` 启用 `vault-service`。
 
-默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面默认启用 `host,interactive,native-agent,markdown,msgvault`，并通过 `vault-sources` 启用 `vault-service`。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 用自己的清单与锁文件解析配套 `mcbtodo-client`。变更 SDK 时同步[配对验证](dependency-maintenance.md#desktop-gui-dependencies)。准备正式发行时先发布 SDK，再把桌面的依赖和锁切换到对应注册表版本。运行时通过 SDK 连接配套的核心服务。
+### 选择外部资料
+
+`Vault::operations()` 报告目录、正文、日常编辑和核对等操作是否可用。`Denied` 表示缺少授权，`Unsupported` 表示来源不支持该操作。发现失败时不要沿用旧结论。失去访问权后丢弃旧内容。检查目录页的 `omitted` 和 `next`，保留原始来源。日常编辑从明确选择的 `workspace_cursor` 开始，保留预览时的请求。不能再发布时仍可能允许查回执。
+
+- Linux 回环 HTTP 适配器 `vault::msgvault::MsgVault::connect` 使用受托令牌、来源类型和编号。仅连接可信本机监听者，不传库主密钥。只使用 GET，禁用代理与重定向。单次请求 10 秒，响应至多 8 MiB。搜索需 `search.read`，正文需 `message.read`。无来源消息编号的条目无法可靠重开。每次请求单独观察，切换或重连后重新选择。它没有持久 Vault 身份，`identity` 和 `resolve` 返回 `ClientError::Incompatible`。
+- 使用资源协议 v1 时，`vault::Service::connect` 接收私有票据的绝对路径。`Desk::sources` 第一项是当前工作区，配置的外部来源用 `Source::open` 连接。解析引用先核对 `Vault::identity` 的根与世代。`resource.pinned(reviewed_text)` 固定的是审阅过的表示。对引用有读取权，不意味着能读到目标。转交给 Agent 前还要复核来源、工作区、用户、会话和范围。见[引用和用途授权](vault-sources.md)。
 
 ## 验证与切换
 
-自建客户端需要重新编译。用 `Grant::subject()` 和 `GrantReview::subject()` 区分个人与团队授权，单独处理 `Citations` 权限和外库引用。SDK 可按需启用 `msgvault` 与 `vault-service`。访问[外部资料](vault-sources.md)还要核对来源身份和用途授权。
+### 已有客户端升级
 
-在界面中保留用户看到的 `ScopeAccess`，通过 `Desk::team_access_at`、`grant_team_at` 和 `edit_team_at` 按原版本提交。名册已改动时请重新读取并确认，不要改发无版本条件的请求。
+1. 先核对未决请求，备份个人数据，按[升级和回退](release-0.12.md#升级和回退)停止旧进程。IPC 12 进程不能与 IPC 13 混用。0.11.0 的正常 SQLite 库无需转换。切换服务见[本机服务](../deploy/systemd/README.md)。
+2. 重新编译自己的客户端。升级自 SDK 0.10 时，用 `Grant::subject()` 和 `GrantReview::subject()` 区分个人与团队授权，单独处理 `Citations` 权限。名册变化能改变同一份团队授权覆盖的人员，已有指派不会随之转交。保留界面当时的 `ScopeAccess`，用 `Desk::team_access_at`、`grant_team_at` 和 `edit_team_at` 按原版本提交。冲突后刷新并再次确认。
+3. **仅在确需转换旧库或恢复备份时**，Linux、macOS 和 Windows 可用 `desk::workspace::Migration::plan` 预览来源、`destination()` 和可选的未加密冷备份 `backup()`。Windows 需本机 NTFS。首次确认后调用 `prepare`，核对 `Prepared::review` 中的根、游标、库主、授权和失效票据。再次确认后才调用 `Prepared::connect`。连接失败时保留已准备的副本。目标路径被占用或默认工作区已变化时重新核对选择。保留离线原件和新提交，见[升级与恢复](migration.md)。
 
-Linux、macOS 和 Windows 上均可使用 `desk::workspace::Migration::plan` 预览旧工作区或备份。先显示来源、`destination()` 和可选的未加密冷备份路径 `backup()`。用户首次确认后调用 `prepare`，向用户显示 `Prepared::review`。核对时 SDK 使用配套核心的 `user list`、`grants`、`session list` 和 `whoami` 读取新副本，检查所有者、根管理资格、失效凭据以及根与游标。再次确认后才调用 `Prepared::connect`。若其他进程占用目标路径或修改了默认工作区，重新核对选择。保留原目录和旧程序，详见[升级与恢复](migration.md)。
+### 从源码验证
 
-```sh
+如果在相邻应用中联调，按[本地开发布局](../CONTRIBUTING.md#在本地运行)改用 `mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.13.0" }`。正式应用使用发布版本及对应注册表锁。跨仓检查见[依赖维护](dependency-maintenance.md#desktop-gui-dependencies)。
+
+在 mcbtodo 仓库根目录使用 stable Rust。先检查文档示例与默认依赖，再运行 Linux 真实服务演练。
+
+```bash
+cargo test --locked -p mcbtodo-client --doc
 cargo test --locked -p mcbtodo-client --test sdk_daily
 cargo tree --locked --manifest-path examples/sdk-daily/Cargo.toml -e normal
 cargo tree --locked --manifest-path examples/sdk-daily/Cargo.toml -e features
 cargo xtask smoke sdk
-cargo xtask verify
-cargo xtask ci
 ```
 
-在已安装匹配核心的环境，设置 `MCB_RUNTIME_DIR` 为其程序目录的绝对路径，取消设置 `MCB_SESSION` 和 `MCB_VAULT` 后运行 `cargo test --locked -p mcbtodo-client --all-features --test desktop_host -- --ignored`。该[测试](../crates/client/tests/desktop_host.rs)只使用临时工作区，覆盖窗口间读取、排期、完成、撤回和重开，不启动 GPUI 窗口。
+默认树应不含 `mcbtodo-storage-sqlite`、`mcbtodo-application` 或界面框架。最后一条在临时目录启动真实服务，运行[跨进程用例](../examples/sdk-daily/tests/roundtrip.rs)。看到 `SDK journey passed` 后，确认丢失写回复的场景也已运行。单独执行示例的 `cargo test` 会跳过需要专门环境的用例。
 
-Linux 上运行 `cargo test --locked -p mcbtodo --test workspace_ipc`。[测试](../apps/mcbtodo/tests/workspace_ipc.rs)使用本次构建的服务和临时工作区。错误协议或契约必须在写入前被拒绝，游标保持不变。服务重启后，原 SDK 会话应能核对待确认请求，重试返回相同回执，后续写入只提交一次。
-
-切换前先核对未决写入，备份并退出旧服务。按[服务切换步骤](../deploy/systemd/README.md)重启服务。IPC 改变时必须同时更新使用旧协议的客户端。保留新提交，不要用旧数据库覆盖。
+| 需要进一步验证 | 入口和预期 |
+|---|---|
+| IPC 契约与重启 | Linux 运行 `cargo test --locked -p mcbtodo --test workspace_ipc`。[协议测试](../apps/mcbtodo/tests/workspace_ipc.rs)验证不匹配时拒绝写入，重启后能按原请求核对 |
+| 桌面宿主接入 | 在没有同名托管服务的测试环境将 `MCB_RUNTIME_DIR` 指向配套核心所在目录，清除 `MCB_SESSION` 和 `MCB_VAULT`。运行 `cargo test --locked -p mcbtodo-client --all-features --test desktop_host -- --ignored --test-threads=1`。[宿主测试](../crates/client/tests/desktop_host.rs)验证临时库多窗口、排期、撤回与重开，不启动 GPUI 窗口 |
+| 应用与服务职责 | [架构与边界](architecture.md)解释服务端如何核对权限和提交。[各端对照](sdk-consumers.md)列出桌面、终端、MCP 与核心本机适配器的职责 |
