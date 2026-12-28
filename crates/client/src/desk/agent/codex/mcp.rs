@@ -77,8 +77,19 @@ impl Runs {
                 && p["serverName"] == server
                 && p.get("environmentId") == Some(&Value::Null)
                 && p["mode"] == "form"
-                && p.get("url").is_none()
-                && p.get("elicitationId").is_none()
+                && p["message"].is_string()
+                && p.as_object()
+                    .is_some_and(|fields| fields.keys().all(|key| matches!(
+                        key.as_str(),
+                        "threadId"
+                            | "turnId"
+                            | "serverName"
+                            | "environmentId"
+                            | "mode"
+                            | "message"
+                            | "requestedSchema"
+                            | "_meta"
+                    )))
                 && p["requestedSchema"] == json!({"type":"object","properties":{}})
                 && meta["codex_approval_kind"] == "mcp_tool_call"
                 && meta["tool_name"] == item["tool"]
@@ -176,6 +187,9 @@ fn read_status(started: &Value, item: &Value) -> Option<(String, AssignedRunStat
         || status.user.is_nil()
         || status.scope.is_nil()
         || status.item.is_nil()
+        || status.run.is_some_and(|run| run.is_nil())
+        || status.can_finish != status.run.is_some()
+        || (status.can_start && (!status.ready || status.can_finish))
     {
         return None;
     }
@@ -189,3 +203,6 @@ pub(super) fn reply(id: &Value, allow: bool) -> Value {
         json!({"id":id,"result":{"action":"decline"}})
     }
 }
+
+#[cfg(test)]
+mod tests;
