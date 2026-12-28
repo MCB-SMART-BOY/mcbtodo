@@ -61,7 +61,6 @@ jobs:
         with:
           path: mcbtodo
           persist-credentials: false
-      - uses: ./mcbtodo/.github/actions/checkout-meros
       - name: Prepare the official Android SDK and offline text recognition
         shell: bash
         run: |

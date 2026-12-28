@@ -281,14 +281,6 @@ fn order(metadata: &Value) -> Result<Vec<String>> {
             .context("missing dependencies")?
             .iter()
             .filter(|d| d["path"].is_string() && (d["kind"] != "dev" || d["req"] != "*"))
-            // The versioned siblings must already exist in the registry for
-            // crate-check. They cannot be published by this workspace.
-            .filter(|d| {
-                !matches!(
-                    (d["name"].as_str(), d["req"].as_str()),
-                    (Some("meros"), Some("^0.5.0")) | (Some("meros-dag"), Some("^0.2.0"))
-                )
-            })
             .map(|d| d["name"].as_str().context("unnamed dependency"))
             .collect::<Result<BTreeSet<_>>>()?;
         graph.insert(name, deps);
@@ -422,7 +414,7 @@ fn source_tar(root: &Path, commit: &str, out: &Path) -> Result<()> {
                 "LICENSE",
                 "README.md",
                 "CONTRIBUTING.md",
-                ".github/actions/checkout-meros/action.yml",
+                "docs/human-led-work.md",
                 "docs/error-contract.md",
                 "docs/third-party-notices.md",
                 ".cargo",
@@ -466,7 +458,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
         "Cargo.lock",
         "rust-toolchain.toml",
         "CONTRIBUTING.md",
-        ".github/actions/checkout-meros/action.yml",
+        "docs/human-led-work.md",
         "docs/error-contract.md",
         "apps/mcbtodo/src/main.rs",
         "crates/client/src/lib.rs",
@@ -586,14 +578,16 @@ mod tests {
     }
 
     #[test]
-    fn publish_order_excludes_only_the_paired_external_releases() -> Result<()> {
+    fn publish_order_rejects_sibling_dependencies() -> Result<()> {
         let mut graph = json!({"packages":[{"name":"consumer","dependencies":[
             {"name":"meros","path":"../meros/crates/meros","req":"^0.5.0"},
             {"name":"meros-dag","path":"../meros/crates/mechanisms/meros-dag","req":"^0.2.0"}
         ]}]});
-        assert_eq!(order(&graph)?, ["consumer"]);
-        graph["packages"][0]["dependencies"][1]["req"] = json!("*");
         assert!(order(&graph).is_err());
+        for dep in graph["packages"][0]["dependencies"].as_array_mut().unwrap() {
+            dep.as_object_mut().unwrap().remove("path");
+        }
+        assert_eq!(order(&graph)?, ["consumer"]);
         Ok(())
     }
 

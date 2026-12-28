@@ -56,7 +56,7 @@ license text at `usr/share/licenses/mcbtodo/LICENSE`.
 `mcbtodo-meros-adapter` uses the `meros` facade with `runtime`. The application
 exposes the adapter through `meros-graph`, enabled by default for the CLI and Daemon.
 
-The development workspace resolves these packages from sibling Git checkouts.
+Cargo resolves these packages from crates.io with checksums recorded in Cargo.lock.
 The versions below match the root Cargo.lock. All three declare
 `MIT OR Apache-2.0`. mcbtodo uses the **Apache-2.0** option.
 

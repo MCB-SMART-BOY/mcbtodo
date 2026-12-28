@@ -31,48 +31,16 @@ fn packages() -> Vec<Value> {
     let mut metadata: Value = serde_json::from_slice(&output.stdout).unwrap();
     let all: Vec<Value> = serde_json::from_value(metadata["packages"].take()).unwrap();
     let members = metadata["workspace_members"].as_array().unwrap();
-    for (name, dir) in [
-        ("meros", "meros/crates/meros"),
-        ("libmeros", "libmeros"),
-        ("meros-dag", "meros/crates/mechanisms/meros-dag"),
-    ] {
-        let paths: Vec<_> = all
-            .iter()
-            .filter(|p| p["name"] == name)
-            .map(|p| {
-                Path::new(p["manifest_path"].as_str().unwrap())
-                    .canonicalize()
-                    .unwrap()
-            })
-            .collect();
-        assert_eq!(
-            paths,
-            [root()
-                .parent()
-                .unwrap()
-                .join(dir)
-                .join("Cargo.toml")
-                .canonicalize()
-                .unwrap()]
+    for name in GRAPH_PACKAGES {
+        let entries: Vec<_> = all.iter().filter(|p| p["name"] == name).collect();
+        assert!(
+            matches!(entries.as_slice(), [package] if package["source"] == REGISTRY),
+            "expected one crates.io source for {name}"
         );
     }
     all.into_iter()
         .filter(|p| members.contains(&p["id"]))
         .collect()
-}
-
-fn sibling(dep: &Value, expected: &str) -> bool {
-    dep["source"].is_null()
-        && dep["path"].as_str().is_some_and(|s| {
-            Path::new(s).canonicalize().is_ok_and(|path| {
-                root()
-                    .parent()
-                    .unwrap()
-                    .join(expected)
-                    .canonicalize()
-                    .is_ok_and(|want| path == want)
-            })
-        })
 }
 
 fn is_meros(name: &str) -> bool {
@@ -126,7 +94,8 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
                 ensure!(
                     owner == "mcbtodo-domain"
                         && dep["kind"].is_null()
-                        && sibling(dep, "meros/crates/mechanisms/meros-dag")
+                        && dep["source"] == REGISTRY
+                        && dep["path"].is_null()
                         && dep["req"] == "^0.2.0"
                         && dep["optional"] == false,
                     "only the domain may use the standalone DAG utility"
@@ -137,13 +106,14 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
                     "{owner} must not directly depend on {name} outside the adapter's facade dependency"
                 );
                 ensure!(
-                    sibling(dep, "meros/crates/meros")
+                    dep["source"] == REGISTRY
+                        && dep["path"].is_null()
                         && dep["req"] == "^0.5.0"
                         && dep["optional"] == false
                         && dep["features"].as_array().is_some_and(|features| features
                             .iter()
                             .any(|feature| feature == "runtime")),
-                    "{ADAPTER} must use the sibling Meros facade with runtime",
+                    "{ADAPTER} must use the published Meros facade with runtime",
                 );
             }
             if name == ADAPTER {
@@ -164,7 +134,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
             if owner == ADAPTER && dep["kind"].is_null() {
                 normal.push(name);
                 ensure!(
-                    name == "meros" || (dep["source"] == REGISTRY && dep["path"].is_null()),
+                    dep["source"] == REGISTRY && dep["path"].is_null(),
                     "{ADAPTER} must use crates.io for {name}"
                 );
             }
@@ -201,10 +171,15 @@ fn validate_lock(packages: &[TomlValue], expected: &[&str]) -> Result<()> {
         let name = package["name"].as_str().context("missing package name")?;
         if is_meros(name) {
             ensure!(
-                package.get("source").is_none()
-                    && package.get("checksum").is_none()
+                package.get("source").and_then(TomlValue::as_str) == Some(REGISTRY)
+                    && package
+                        .get("checksum")
+                        .and_then(TomlValue::as_str)
+                        .is_some_and(|s| s.len() == 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
                     && seen.insert(name),
-                "expected one local source for {name}"
+                "expected one checksummed crates.io release for {name}"
             );
         }
     }
@@ -254,7 +229,7 @@ fn meros_adapter_dependency_boundary_baseline_passes() -> Result<()> {
 }
 
 #[test]
-fn standalone_clients_must_share_the_same_local_dag() -> Result<()> {
+fn standalone_clients_must_share_the_same_published_dag() -> Result<()> {
     let lock: TomlValue = toml::from_str(&fs::read_to_string(root().join("Cargo.lock"))?)?;
     let expected = dag(lock["package"].as_array().context("missing packages")?)?;
     validate_client_lock(std::slice::from_ref(expected), expected)?;
@@ -334,7 +309,7 @@ fn dependency_guard_rejects_bypasses() {
 }
 
 #[test]
-fn lock_guard_rejects_registry_git_and_duplicate_meros_packages() -> Result<()> {
+fn lock_guard_rejects_path_git_and_duplicate_meros_packages() -> Result<()> {
     let lock: TomlValue = toml::from_str(&fs::read_to_string(root().join("Cargo.lock"))?)?;
     let baseline = lock["package"].as_array().context("missing packages")?;
     validate_lock(baseline, &GRAPH_PACKAGES)?;
@@ -347,9 +322,7 @@ fn lock_guard_rejects_registry_git_and_duplicate_meros_packages() -> Result<()> 
             .iter_mut()
             .find(|p| p["name"].as_str() == Some("meros-dag"))
             .unwrap();
-        dag.as_table_mut()
-            .unwrap()
-            .insert(field.into(), REGISTRY.into());
+        dag.as_table_mut().unwrap().remove(field);
         assert!(validate_lock(&packages, &GRAPH_PACKAGES).is_err());
     }
     for name in ["meros", "libmeros"] {

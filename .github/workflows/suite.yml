@@ -45,7 +45,6 @@ jobs:
           path: mcbtodo
           persist-credentials: false
           fetch-depth: 0
-      - uses: ./mcbtodo/.github/actions/checkout-meros
       - name: Verify the native platform and install packaging tools
         run: |
           test "$(uname -m)" = "$ARCH"

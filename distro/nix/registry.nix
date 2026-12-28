@@ -37,7 +37,7 @@ let
     else
       throw ''
         mcbtodo Nix release requires one matching crates.io source and checksum for ${name}.
-        For development use the sibling checkouts and cargo xtask ci.
+        Verify the package versions against the published upstream releases.
         For a release publish the matching upstreams, switch Cargo.toml to registry
         dependencies and regenerate Cargo.lock before building this package.
       '';

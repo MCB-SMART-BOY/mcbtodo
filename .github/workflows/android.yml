@@ -11,7 +11,6 @@ on:
       - "Cargo.lock"
       - "xtask/**"
       - ".github/workflows/android.yml"
-      - ".github/actions/checkout-meros/**"
       - "crates/protocol/**"
       - "crates/client/**"
       - "crates/application/**"
@@ -47,7 +46,6 @@ jobs:
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
-      - uses: ./mcbtodo/.github/actions/checkout-meros
       - name: Prepare stable Rust and the isolated storage test
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt

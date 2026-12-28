@@ -38,7 +38,6 @@ jobs:
         with:
           path: mcbtodo
           persist-credentials: false
-      - uses: ./mcbtodo/.github/actions/checkout-meros
 
       - name: Set up Rust on the native runner
         run: |
@@ -48,7 +47,7 @@ jobs:
       - name: Install sandbox test dependencies
         run: cargo xtask setup-runner
 
-      - name: Resolve all locked dependencies from the sibling checkouts
+      - name: Resolve all locked dependencies from this checkout
         run: cargo metadata --format-version 1 --locked --all-features > "$RUNNER_TEMP/resolved.json"
 
       - name: Verify contracts, feature isolation and daily clients
@@ -102,7 +101,6 @@ jobs:
         with:
           path: mcbtodo
           persist-credentials: false
-      - uses: ./mcbtodo/.github/actions/checkout-meros
 
       - name: Set up native Rust
         run: rustup toolchain install stable-${{ matrix.target }} --profile minimal
