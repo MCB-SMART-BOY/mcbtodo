@@ -61,6 +61,7 @@ impl Desk {
     /// This step only reads the two services and never contacts a model.
     pub fn review_for_agent<'a>(&'a self, selected: &'a Resource) -> Result<ResourceTurn<'a>> {
         ensure!(!self.agent_running(), "当前对话正在回复");
+        ensure!(self.agent_project().is_none(), "请为资料问答选择受限连接");
         self.check_resource_origin(selected)?;
         let mut access = self.authorize_agent(true)?;
         self.verify_dispatch()?;

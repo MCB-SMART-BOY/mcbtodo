@@ -1,6 +1,8 @@
 //! Scope Shell inputs. Native programs own their threads. Only Desk can bind
 //! suggestions to the observed work and ask the resident to publish a draft.
 mod control;
+mod project;
+pub use project::AgentProject;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod resource;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
@@ -79,6 +81,7 @@ pub(super) struct Adapter {
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 #[derive(Clone)]
 enum Model {
+    Project(Box<AgentProject>),
     Local {
         endpoint: String,
         id: String,
@@ -92,6 +95,7 @@ impl Adapter {
         #[cfg(all(target_os = "linux", feature = "native-agent"))]
         if let Some(picked) = &self.picked {
             return Some(match picked {
+                Model::Project(_) => return None,
                 Model::Existing(label) => (label, true),
                 Model::Local { id, .. } => (id, false),
             });
@@ -104,7 +108,7 @@ impl Adapter {
         if let Some(picked) = &self.picked {
             return match picked {
                 Model::Local { endpoint, .. } => Some(endpoint),
-                Model::Existing(_) => None,
+                Model::Existing(_) | Model::Project(_) => None,
             };
         }
         self.profile.endpoint.as_deref()
@@ -386,7 +390,9 @@ impl Desk {
             .as_ref()
             .is_some_and(|a| match a.profile.protocol {
                 Protocol::Acp => a.profile.tools,
-                mode if mode.managed() => matches!(a.model(), Some((_, false))),
+                mode if mode.managed() => {
+                    self.agent_project().is_some() || matches!(a.model(), Some((_, false)))
+                }
                 _ => false,
             })
     }
@@ -549,6 +555,12 @@ impl Desk {
             ensure!(!self.agent_running(), "当前对话正在回复");
             self.verify_dispatch()?;
             let adapter = self.agent.as_ref().context("请先选择 Agent")?;
+            if self.agent_project().is_some() {
+                let access = self.authorize_agent(focus)?;
+                self.check_agent_rules(access)?;
+                ensure!(access.tools, "已关闭工具，请核对项目权限");
+                return self.skill_payload(self.payload(prompt.trim(), focus)?, skills);
+            }
             adapter.profile.executable()?;
             if adapter.profile.protocol == Protocol::Pi {
                 adapter.profile.pi_settings()?;
@@ -572,7 +584,7 @@ impl Desk {
         }
     }
 
-    pub(super) fn ask_question(&mut self, prompt: &str, focus: bool) -> Result<()> {
+    pub(super) fn ask_question(&mut self, prompt: &str, focus: bool, checked: bool) -> Result<()> {
         self.reset_turn_progress();
         let adapter = self
             .agent
@@ -580,7 +592,12 @@ impl Desk {
             .context("请先用 /agent 名称 选择本机 Agent")?;
         let name = adapter.name.clone();
         ensure!(
-            self.profiles()?.get(&name) == Some(&*adapter.profile),
+            checked || self.agent_project().is_none(),
+            "请在本机项目中核对后提问"
+        );
+        ensure!(
+            self.agent_project().is_some()
+                || self.profiles()?.get(&name) == Some(&*adapter.profile),
             "Agent 配置已变化，请重新选择"
         );
         let policy = self.authorize_agent(focus)?;

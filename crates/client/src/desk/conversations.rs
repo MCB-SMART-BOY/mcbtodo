@@ -511,6 +511,7 @@ impl Desk {
         let old = self.conversation_id();
         if old != target.id {
             self.drafting = false;
+            self.forget_project_agent();
             if let Some(adapter) = self.agent.take() {
                 self.chats.adapters.insert(old, adapter);
             }
@@ -538,6 +539,13 @@ impl Desk {
     pub(super) fn select_chat_agent(&mut self, arg: &str) -> Result<()> {
         let _lock = self.chat_lock()?;
         self.select_agent(arg)
+    }
+
+    /// Activate a locally reviewed project only for this desktop chat.
+    /// This does not modify saved providers, tickets or workspace access.
+    pub fn select_project_agent(&mut self, project: super::AgentProject) -> Result<()> {
+        let _lock = self.chat_lock()?;
+        self.install_project(project)
     }
 
     pub(super) fn change_agent(&mut self, selection: AgentSelection) -> Result<()> {
@@ -659,7 +667,7 @@ impl Desk {
                 d.active_model()
                     .map(|(m, personal)| (m.to_owned(), personal)),
                 d.active_endpoint().map(str::to_owned),
-                d.active_service_id(),
+                (d.active_service_id(), d.agent_project().cloned()),
             )
         };
         let target = binding(self);
@@ -679,7 +687,13 @@ impl Desk {
                     )? == payload,
                 "提问接收方、权限或附件已变化，未发送"
             );
-            desk.with_turn_skills(skills, |desk| desk.execute_control(action, &label))
+            desk.with_turn_skills(skills, |desk| {
+                let DeskAction::Ask { prompt, focus } = action else {
+                    unreachable!()
+                };
+                desk.begin_action(label.clone());
+                desk.ask_question(prompt.trim(), focus, true)
+            })
         })
     }
 

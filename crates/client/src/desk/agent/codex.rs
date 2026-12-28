@@ -31,7 +31,11 @@ pub(super) fn run(
             "apps":false,"hooks":false,"multi_agent":false,"goals":false,"shell_snapshot":false
         }}
     });
-    if !io.access.tools {
+    if io.direct() {
+        // The installed client owns its model, sandbox, instructions,
+        // approvals, tools and credentials. Never request an override.
+        params = json!({"cwd": io.cwd()});
+    } else if !io.access.tools {
         for feature in [
             "shell_tool",
             "unified_exec",
@@ -49,7 +53,11 @@ pub(super) fn run(
     let cli = io.has_cli() && io.access.tools && !io.personal;
     io.send(thread_request(params, session, ephemeral, cli)?)?;
     let response = reply(io, 2, &mut pending)?;
-    let thread = thread_id(&response, io.cwd(), session, ephemeral)?;
+    let thread = if io.direct() {
+        matching_thread(&response, io.cwd(), session, ephemeral)?
+    } else {
+        thread_id(&response, io.cwd(), session, ephemeral)?
+    };
     ensure!(
         model.is_none_or(|requested| response["model"] == requested),
         "Codex 未确认所选模型，问题尚未发送"
@@ -105,16 +113,29 @@ fn thread_id<'a>(
     session: Option<&str>,
     ephemeral: bool,
 ) -> Result<&'a str> {
+    let id = matching_thread(result, cwd, session, ephemeral)?;
+    ensure!(
+        result["approvalPolicy"] == "untrusted"
+            && result["approvalsReviewer"] == "user"
+            && result["sandbox"]["type"] == "readOnly"
+            && result["sandbox"]["networkAccess"] == false,
+        "Codex 未确认只读审批设置"
+    );
+    Ok(id)
+}
+
+fn matching_thread<'a>(
+    result: &'a Value,
+    cwd: &str,
+    session: Option<&str>,
+    ephemeral: bool,
+) -> Result<&'a str> {
     let id = string(&result["thread"]["id"])?;
     ensure!(
         session.is_none_or(|previous| id == previous)
             && result["thread"]["ephemeral"] == ephemeral
-            && result["cwd"] == cwd
-            && result["approvalPolicy"] == "untrusted"
-            && result["approvalsReviewer"] == "user"
-            && result["sandbox"]["type"] == "readOnly"
-            && result["sandbox"]["networkAccess"] == false,
-        "Codex 未确认指定对话、临时状态、目录或只读审批设置"
+            && result["cwd"] == cwd,
+        "Codex 未确认指定对话、临时状态或目录"
     );
     Ok(id)
 }

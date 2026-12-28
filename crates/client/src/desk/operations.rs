@@ -380,7 +380,7 @@ impl Desk {
             }
 
             Op::Agent(selection) => self.change_agent(selection)?,
-            Op::Ask { prompt, focus } => self.ask_question(prompt.trim(), focus)?,
+            Op::Ask { prompt, focus } => self.ask_question(prompt.trim(), focus, false)?,
             Op::Focus(id) => {
                 ensure!(
                     self.view.rows.iter().any(|r| r.item.id == id),

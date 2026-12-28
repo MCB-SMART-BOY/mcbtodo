@@ -1,5 +1,5 @@
-//! Native programs keep a private home. Personal connections project only
-//! the chosen provider. Vault control files and host settings stay outside.
+//! The desktop project path starts the user's native client in place.
+//! Restricted connections keep their private home and provider projection.
 mod projection;
 #[cfg(test)]
 mod tests;
@@ -33,16 +33,64 @@ pub(in crate::desk::agent) fn private(path: &Path) -> Result<()> {
 
 pub(super) struct Running {
     pub(super) child: Child,
+    project_group: bool,
     // Keep the source directory alive until bwrap and its descendants exit.
     _projection: Option<tempfile::TempDir>,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
+        if self.project_group {
+            // Keep the leader unreaped until its group has been stopped.
+            use rustix::process::{Pid, Signal, kill_process_group};
+            let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
+        }
         // bwrap's pid namespace and die-with-parent cover its descendants.
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+// Preserve the person's normal tools, native login and provider settings.
+// Parent application control channels are never a child login mechanism.
+fn inherit(key: &std::ffi::OsStr) -> bool {
+    let key = key.as_encoded_bytes();
+    !key.starts_with(b"MCB")
+        && !key.starts_with(b"MSGVAULT_")
+        && (!key.starts_with(b"CODEX_") || key == b"CODEX_HOME")
+        && !key.starts_with(b"OPENCODE_SERVER_")
+        && !key.starts_with(b"OPENAI_CODEX_")
+        && !matches!(
+            key,
+            b"LISTEN_FDS" | b"LISTEN_PID" | b"LISTEN_FDNAMES" | b"NOTIFY_SOCKET"
+        )
+}
+
+pub(super) fn project(project: &super::super::AgentProject) -> Result<Running> {
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    let directory = project.open_directory()?;
+    let mut command = Command::new(project.program());
+    command.arg(if project.agent() == "codex" {
+        "app-server"
+    } else {
+        "acp"
+    });
+    let child = command
+        .current_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))
+        .env_clear()
+        .envs(std::env::vars_os().filter(|(key, _)| inherit(key)))
+        .env("PWD", project.path())
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("无法启动所选项目的本机 Agent")?;
+    Ok(Running {
+        child,
+        project_group: true,
+        _projection: None,
+    })
 }
 
 pub(super) fn start(
@@ -235,6 +283,7 @@ fn spawn(
             .stdout(Stdio::piped())
             .spawn()
             .context("请安装 bubblewrap 以启动独立的会话环境")?,
+        project_group: false,
         _projection: projection,
     })
 }

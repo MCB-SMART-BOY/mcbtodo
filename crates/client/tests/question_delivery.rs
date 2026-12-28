@@ -450,3 +450,6 @@ fn repeated_question_keeps_the_second_reply_when_its_draft_receipt_is_lost() -> 
     assert_eq!(fs::read_to_string(dir.join("inputs"))?.lines().count(), 2);
     Ok(())
 }
+
+#[path = "question_delivery/project.rs"]
+mod project;

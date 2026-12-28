@@ -241,7 +241,7 @@ impl Desk {
     pub fn active_service_id(&self) -> Option<Id> {
         match self.agent.as_ref()?.picked.as_ref()? {
             Model::Local { service, .. } => *service,
-            Model::Existing(_) => None,
+            Model::Existing(_) | Model::Project(_) => None,
         }
     }
 
@@ -267,6 +267,9 @@ impl Desk {
     // native process starts. Check the destination once again at dispatch;
     // the periodic cancellation check only needs the small service list.
     pub(in crate::desk::agent) fn verify_dispatch(&self) -> Result<()> {
+        if let Some(project) = self.agent_project() {
+            return project.verify(self);
+        }
         let adapter = self.agent.as_ref().context("请重新选择 Agent")?;
         ensure!(
             self.profiles()?.get(&adapter.name) == Some(&*adapter.profile),
