@@ -60,7 +60,7 @@ impl Desk {
     /// Host execution is only available to a local desktop owner. This
     /// reports eligibility, not permission to send a particular question.
     pub fn can_select_project_agent(&self) -> bool {
-        cfg!(all(target_os = "linux", feature = "native-agent"))
+        self.supports_project_program_selection()
             && self.frontend == Frontend::Desktop
             && self.is_owner()
             && self.session_id().is_none()
@@ -76,16 +76,42 @@ impl Desk {
         None
     }
 
+    /// Build capability only. Check can_select_project_agent() separately
+    /// before offering this choice to a user.
+    pub fn supports_project_program_selection(&self) -> bool {
+        cfg!(all(target_os = "linux", feature = "native-agent"))
+    }
+
     /// Resolve a local program on PATH and a directory chosen by the user.
     /// Show both resolved paths before calling select_project_agent.
     pub fn review_agent_project(&self, agent: &str, project: &Path) -> Result<AgentProject> {
         #[cfg(all(target_os = "linux", feature = "native-agent"))]
         {
-            local::review(self, agent, project)
+            local::review(self, agent, project, None)
         }
         #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
         {
             let _ = (agent, project);
+            Self::unsupported_agent()
+        }
+    }
+
+    /// Review a specific local Codex or OpenCode executable without starting
+    /// it. Show the chosen absolute entry, the resolved program() and path()
+    /// before selection. On change, ask for a new review. Never try PATH.
+    pub fn review_agent_project_at(
+        &self,
+        agent: &str,
+        project: &Path,
+        program: &Path,
+    ) -> Result<AgentProject> {
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
+        {
+            local::review(self, agent, project, Some(program))
+        }
+        #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
+        {
+            let _ = (agent, project, program);
             Self::unsupported_agent()
         }
     }
@@ -114,7 +140,22 @@ mod local {
     use super::{AgentProject, Desk, Id, Path};
     use crate::desk::agent::{Adapter, Model, Profile, Protocol};
     use anyhow::{Context, Result, ensure};
-    use std::{env, fs, os::unix::fs::MetadataExt, sync::Arc};
+    use std::{env, fs, os::unix::fs::MetadataExt, path::PathBuf, sync::Arc};
+
+    type Identity = (u64, u64, i64, i64);
+
+    fn identity(file: &fs::Metadata) -> Identity {
+        (file.dev(), file.ino(), file.ctime(), file.ctime_nsec())
+    }
+
+    // Re-resolve the user's entry as well as checking the final file.
+    // A symlink can be replaced without touching the executable.
+    #[derive(Clone, PartialEq, Eq)]
+    struct Manual {
+        project: PathBuf,
+        program: PathBuf,
+        entry: Identity,
+    }
 
     #[derive(Clone, PartialEq, Eq)]
     pub(super) struct Binding {
@@ -122,7 +163,8 @@ mod local {
         chat: Id,
         revision: Id,
         directory: (u64, u64),
-        executable: (u64, u64, i64, i64),
+        executable: Identity,
+        manual: Option<Manual>,
     }
 
     fn visible(path: &Path) -> bool {
@@ -133,7 +175,12 @@ mod local {
         })
     }
 
-    pub(super) fn review(desk: &Desk, name: &str, path: &Path) -> Result<AgentProject> {
+    pub(super) fn review(
+        desk: &Desk,
+        name: &str,
+        path: &Path,
+        program: Option<&Path>,
+    ) -> Result<AgentProject> {
         ensure!(
             desk.can_select_project_agent(),
             "仅限本机桌面的工作区所有者选择项目"
@@ -146,16 +193,34 @@ mod local {
         let directory = path.canonicalize().context("请重新选择可访问的项目目录")?;
         let dir = directory.metadata()?;
         ensure!(visible(&directory) && dir.is_dir(), "项目目录无效");
-        let path = env::var_os("PATH").context("请检查本机 Agent 的搜索路径")?;
-        let executable = env::split_paths(&path)
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(name))
-            .find(|p| {
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
-            })
-            .with_context(|| format!("请安装 {name} 并检查桌面应用的 PATH"))?
-            .canonicalize()?;
+        let (executable, manual) = if let Some(entry) = program {
+            use rustix::fs::{Access, AtFlags, CWD, accessat};
+            ensure!(
+                entry.is_absolute() && visible(entry) && visible(path),
+                "请选择可显示的绝对路径"
+            );
+            let chosen = Manual {
+                project: path.into(),
+                program: entry.into(),
+                entry: identity(&entry.symlink_metadata().context("请重新选择本机程序入口")?),
+            };
+            let file = entry.canonicalize().context("请检查本机程序链接")?;
+            accessat(CWD, &file, Access::EXEC_OK, AtFlags::EACCESS)
+                .context("所选本机程序不可执行")?;
+            (file, Some(chosen))
+        } else {
+            let path = env::var_os("PATH").context("请检查本机 Agent 的搜索路径")?;
+            let file = env::split_paths(&path)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(name))
+                .find(|p| {
+                    p.metadata()
+                        .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
+                })
+                .with_context(|| format!("请安装 {name} 并检查桌面应用的 PATH"))?
+                .canonicalize()?;
+            (file, None)
+        };
         let file = executable.metadata()?;
         ensure!(
             visible(&executable) && file.is_file() && file.mode() & 0o111 != 0,
@@ -179,7 +244,8 @@ mod local {
                 chat: desk.conversation_id(),
                 revision: desk.agent_access().revision,
                 directory: (dir.dev(), dir.ino()),
-                executable: (file.dev(), file.ino(), file.ctime(), file.ctime_nsec()),
+                executable: identity(&file),
+                manual,
             },
             threads: Arc::default(),
             selection: Id::new_v4(),
@@ -203,7 +269,10 @@ mod local {
         }
 
         pub(in crate::desk::agent) fn verify(&self, desk: &Desk) -> Result<()> {
-            let current = review(desk, self.agent(), self.path())?;
+            let current = match &self.binding.manual {
+                Some(choice) => review(desk, self.agent(), &choice.project, Some(&choice.program)),
+                None => review(desk, self.agent(), self.path(), None),
+            }?;
             ensure!(
                 current.binding == self.binding
                     && current.directory == self.directory

@@ -109,14 +109,109 @@ fn question() -> DeskAction {
     }
 }
 
+/// Both real protocol peers use the selected executable, even with a
+/// working namesake first on PATH. Review and activation must not spawn.
+fn manual_entry(desk: &mut Desk, name: &str, project: &Path, root: &Path) -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let automatic = root.join("bin").join(name);
+    let custom = root.join("my tools");
+    fs::create_dir(&custom)?;
+    let program = custom.join(name);
+    let link = custom.join("picked agent");
+    let marker = root.join("picked");
+    let wrapper = fs::read_to_string(&automatic)?.replace(
+        "set -eu",
+        r#"set -eu
+echo selected >> "$HOME/picked"
+if [[ -e "$HOME/swap-entry" ]]; then
+  ln -sfn "$HOME/bin/$PROJECT_AGENT" "$HOME/my tools/picked agent"
+fi"#,
+    );
+    fs::write(&program, &wrapper)?;
+    let review = |path: &Path| desk.review_agent_project_at(name, project, path);
+    for invalid in [Path::new(name), &custom, &program, &link] {
+        assert!(review(invalid).is_err());
+    }
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
+    symlink(&program, &link)?;
+    let selected = review(&link)?;
+    assert_eq!(selected.program(), program);
+    desk.select_project_agent(selected.clone())?;
+    assert!(!marker.exists());
+    desk.ask_checked(question(), &[], |_| Ok(()))?;
+    assert_eq!(desk.question_progress(), QuestionProgress::Received);
+    assert_eq!(fs::read_to_string(&marker)?, "selected\n");
+    assert_eq!(
+        fs::read_to_string(root.join("launches"))?.lines().count(),
+        1
+    );
+
+    // Even a replaced symlink to the *same* target invalidates the review.
+    let old = custom.join("old");
+    fs::rename(&link, &old)?;
+    symlink(&program, &link)?;
+    assert!(desk.select_project_agent(selected).is_err());
+    let reject = |desk: &mut Desk| {
+        assert!(
+            desk.ask_checked(question(), &[], |_| panic!("stale destination"))
+                .is_err()
+        );
+        assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
+    };
+    reject(desk);
+    let fresh = desk.review_agent_project_at(name, project, &link)?;
+    desk.select_project_agent(fresh)?;
+    fs::remove_file(&link)?;
+    symlink(&automatic, &link)?;
+    reject(desk);
+    let direct = desk.review_agent_project_at(name, project, &program)?;
+    desk.select_project_agent(direct)?;
+    fs::rename(&program, custom.join("original"))?;
+    fs::write(&program, wrapper)?;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
+    reject(desk);
+    fs::remove_file(&program)?;
+    reject(desk);
+    assert_eq!(fs::read_to_string(&marker)?, "selected\n");
+    assert_eq!(
+        fs::read_to_string(root.join("launches"))?.lines().count(),
+        1
+    );
+    // The entry can also change after spawn while the peer initializes.
+    fs::rename(custom.join("original"), &program)?;
+    fs::remove_file(&link)?;
+    symlink(&program, &link)?;
+    desk.select_project_agent(desk.review_agent_project_at(name, project, &link)?)?;
+    fs::write(root.join("swap-entry"), "")?;
+    assert!(desk.ask_checked(question(), &[], |_| Ok(())).is_err());
+    assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
+    assert_eq!(fs::read_link(&link)?, automatic);
+    assert_eq!(fs::read_to_string(&marker)?, "selected\nselected\n");
+    fs::remove_file(root.join("launches"))?;
+    Ok(())
+}
+
 fn exercise(name: &str) -> Result<()> {
     let home = std::env::home_dir().unwrap();
     let dir = home.join("Project A");
     let (shell, _daemon, paths, _home) = local_agent()?;
+    assert!(shell.supports_project_program_selection());
     assert!(!shell.can_select_project_agent());
     assert!(shell.review_agent_project(name, &dir).is_err());
+    assert!(
+        shell
+            .review_agent_project_at(name, &dir, &home.join("bin").join(name))
+            .is_err()
+    );
     let mut desk = Desk::calendar(&paths, paths.vault_root(), chrono_tz::UTC, None, None)?;
     assert!(desk.can_select_project_agent());
+    if std::env::var_os("SAMPLE_REPLAY").is_some() {
+        let mut manual = desk.clone();
+        manual_entry(&mut manual, name, &dir, &home)?;
+        assert!(desk.agent_project().is_none());
+        let reopened = Desk::calendar(&paths, paths.vault_root(), chrono_tz::UTC, None, None)?;
+        assert!(reopened.agent_project().is_none());
+    }
     let reviewed = desk.review_agent_project(name, &dir)?;
     assert_eq!(reviewed.program(), home.join("bin").join(name));
     assert_eq!(reviewed.path(), dir);
