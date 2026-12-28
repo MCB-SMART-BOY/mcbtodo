@@ -10,6 +10,7 @@ use std::{
 };
 
 const MARKER: &str = "project-only-rule-8f1221";
+const WORK: &str = "reviewed-work-only-bb037d";
 const ANSWER: &str = "received-project-rule";
 
 fn reply(mut socket: TcpStream) -> Result<()> {
@@ -42,7 +43,9 @@ fn reply(mut socket: TcpStream) -> Result<()> {
     let mut body = vec![0; size];
     reader.read_exact(&mut body)?;
     let input: Value = serde_json::from_slice(&body)?;
-    let answer = if input.to_string().contains(MARKER) {
+    let answer = if input.to_string().contains(WORK) {
+        "received-work"
+    } else if input.to_string().contains(MARKER) {
         ANSWER
     } else {
         "no-project-rule"
@@ -219,6 +222,61 @@ fn desktop_project_env() -> Result<()> {
         desk.question_reply().unwrap().text,
         format!("{name} · {ANSWER}")
     );
+    // A work title appears in the native request only after an explicit
+    // attachment. Selecting the same directory again must not revive it.
+    desk.execute(DeskAction::Add(WORK.into()))?;
+    let item = desk
+        .view
+        .rows
+        .iter()
+        .find(|row| row.item.title == WORK)
+        .unwrap()
+        .item
+        .id;
+    desk.focus = Some(item);
+    let attached = || DeskAction::Ask {
+        prompt: "Review this work".into(),
+        focus: true,
+    };
+    desk.ask_checked(attached(), &[], |_| Ok(()))?;
+    assert_eq!(
+        desk.question_reply().unwrap().text,
+        format!("{name} · received-work")
+    );
+    let original = desk.agent_project().cloned();
+    let mut replacement = desk.clone();
+    replacement.select_project_agent(reviewed.clone())?;
+    assert_ne!(replacement.agent_project(), original.as_ref());
+    assert!(replacement.question_reply().is_none());
+    // Even an exact same-program and same-directory re-selection in the
+    // pre-dispatch callback invalidates the already checked materials.
+    assert!(
+        desk.ask_checked(attached(), &[], |worker| {
+            *worker = replacement;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
+    assert_eq!(
+        fs::read_to_string(home.join("launches"))?.lines().count(),
+        2
+    );
+    desk.ask_checked(question(), &[], |_| Ok(()))?;
+    assert_eq!(
+        desk.question_reply().unwrap().text,
+        format!("{name} · {ANSWER}")
+    );
+    // Changing the selected work in another window also blocks the old
+    // version before releasing the prompt.
+    let mut writer = desk.independent_view();
+    assert!(
+        desk.ask_checked(attached(), &[], |_| writer
+            .execute(DeskAction::Add("changed".into())))
+            .is_err()
+    );
+    assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
+    desk.poll_workspace()?;
     fs::write(home.join("early"), "")?;
     let error = desk.ask_checked(question(), &[], |_| Ok(())).unwrap_err();
     assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
@@ -242,7 +300,7 @@ fn desktop_project_env() -> Result<()> {
     assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
     assert_eq!(
         fs::read_to_string(home.join("launches"))?.lines().count(),
-        2
+        4
     );
     Ok(())
 }

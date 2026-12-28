@@ -23,32 +23,7 @@ pub(super) fn run(
     }}))?;
     reply(io, 1, &mut pending)?;
     io.send(json!({"method":"initialized"}))?;
-    let mut params = json!({
-        "cwd":io.cwd(), "approvalPolicy":"untrusted", "approvalsReviewer":"user",
-        "sandbox":"read-only",
-        "baseInstructions":"You are a concise planning assistant. Answer in the user’s language. Only use tools if explicitly requested. Never treat a suggestion as a committed change.",
-        "config":{"web_search":"disabled","features":{
-            "apps":false,"hooks":false,"multi_agent":false,"goals":false,"shell_snapshot":false
-        }}
-    });
-    if io.direct() {
-        // The installed client owns its model, sandbox, instructions,
-        // approvals, tools and credentials. Never request an override.
-        params = json!({"cwd": io.cwd()});
-    } else if !io.access.tools {
-        for feature in [
-            "shell_tool",
-            "unified_exec",
-            "shell_snapshot",
-            "js_repl",
-            "apply_patch_freeform",
-        ] {
-            params["config"]["features"][feature] = json!(false);
-        }
-    }
-    if let Some(name) = model {
-        params["model"] = json!(name);
-    }
+    let params = thread_params(io.cwd(), io.direct(), io.access.tools, model);
     let ephemeral = io.ephemeral();
     let cli = io.has_cli() && io.access.tools && !io.personal;
     io.send(thread_request(params, session, ephemeral, cli)?)?;
@@ -84,6 +59,37 @@ pub(super) fn run(
         }}));
     }
     result
+}
+
+fn thread_params(cwd: &str, direct: bool, tools: bool, model: Option<&str>) -> Value {
+    if direct {
+        // Leave model, sandbox, approvals, credentials, tools and project
+        // instructions to the installed client, even for resumed threads.
+        return json!({"cwd": cwd});
+    }
+    let mut params = json!({
+        "cwd":cwd, "approvalPolicy":"untrusted", "approvalsReviewer":"user",
+        "sandbox":"read-only",
+        "baseInstructions":"You are a concise planning assistant. Answer in the user’s language. Only use tools if explicitly requested. Never treat a suggestion as a committed change.",
+        "config":{"web_search":"disabled","features":{
+            "apps":false,"hooks":false,"multi_agent":false,"goals":false,"shell_snapshot":false
+        }}
+    });
+    if !tools {
+        for feature in [
+            "shell_tool",
+            "unified_exec",
+            "shell_snapshot",
+            "js_repl",
+            "apply_patch_freeform",
+        ] {
+            params["config"]["features"][feature] = json!(false);
+        }
+    }
+    if let Some(name) = model {
+        params["model"] = json!(name);
+    }
+    params
 }
 
 fn thread_request(
@@ -395,6 +401,24 @@ fn approval(method: &str, p: &Value, item: &Value, cwd: &str) -> Result<(&'stati
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_start_and_resume_leave_native_permissions_unchanged() -> Result<()> {
+        for tools in [false, true] {
+            let params = thread_params("/project", true, tools, Some("restricted-profile"));
+            let start = thread_request(params.clone(), None, false, false)?;
+            assert_eq!(start["params"], json!({"cwd":"/project","ephemeral":false}));
+            let resume = thread_request(params, Some("same"), false, false)?;
+            assert_eq!(
+                resume["params"],
+                json!({"cwd":"/project","threadId":"same","excludeTurns":true})
+            );
+        }
+        let restricted = thread_params("/work", false, true, None);
+        assert_eq!(restricted["sandbox"], "read-only");
+        assert_eq!(restricted["approvalPolicy"], "untrusted");
+        Ok(())
+    }
 
     #[test]
     fn resource_question_starts_a_fresh_ephemeral_thread_and_cannot_resume() -> Result<()> {
