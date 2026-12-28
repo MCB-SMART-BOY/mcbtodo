@@ -12,6 +12,22 @@
 
 用干净检出对照公开的 .crate 文件、锁文件中的 crates.io 来源和 SHA-256。根工作区、`apps/android/native`、`apps/android-owner`、`examples/sdk-daily` 与 `xtask/src/android_device/ime-fixture` 各有锁文件，在各项目运行完整的 `cargo metadata --locked --all-features --format-version 1`。每份图只检查实际用到的包，缺失、重复或混合来源时先核实清单和锁。按[发布检查](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/.agents/workflows/release.md)验证通知、解包和发布顺序。[Nix 配方](../distro/nix/README.md)也只接收单仓发行源码。重复验证同名同版本候选时给 `cargo xtask crate-check` 新的 `CARGO_TARGET_DIR`。
 
+本次只更新核心 0.12.1 的 12 个包和 SDK 0.14.0。`mcbtodo-domain`、`mcbtodo-workflow`、`mcbtodo-ports`、`mcbtodo-platform`、`mcbtodo-protocol` 继续用已公开的 0.12.0。整仓检查会在本地重打这些基础包，归档摘要随提交变化。用新的临时目录再单独预演 13 个待发包，解包核对它们的 `Cargo.lock` 中五个基础包的实际来源与公开摘要。以下命令在仓库根目录执行，不上传。
+
+```sh
+(
+  set -eu
+  export CARGO_TARGET_DIR="$(mktemp -d)"
+  test -n "$CARGO_TARGET_DIR"
+  set -- --workspace --locked --exclude mcbtodo-xtask \
+    --exclude mcbtodo-domain --exclude mcbtodo-workflow --exclude mcbtodo-ports \
+    --exclude mcbtodo-platform --exclude mcbtodo-protocol
+  cargo package "$@"
+  cargo publish --dry-run --no-verify "$@"
+  printf '已解包编译的候选件保存在 %s/package\n' "$CARGO_TARGET_DIR"
+)
+```
+
 ## 修改根依赖
 
 1. 先看 `cargo tree --locked -i 包名` 查明实际消费者。检查上游变更、平台要求、相关安全公告与许可。用 `cargo update -p 包名` 局部更新，并逐项审查锁文件新增、移除和多版本依赖。
