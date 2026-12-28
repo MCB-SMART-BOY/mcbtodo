@@ -715,6 +715,8 @@ dependencies = [
 [[package]]
 name = "meros-dag"
 version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2b74a9b996bd174177fd1db11b971cebd5c40ed80bbe2e718397b16c8d7f05c"
 
 [[package]]
 name = "multiversion_no_op"
