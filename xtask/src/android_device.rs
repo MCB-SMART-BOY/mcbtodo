@@ -26,8 +26,8 @@ const SERIAL: &str = "emulator-5554";
 const ARCHIVE_NAME: &str = "mcbtodo-backup.tar";
 const ARCHIVE_PATH: &str = "/sdcard/Download/mcbtodo-backup.tar";
 // Current signed GPUI candidate, independent of the core package version.
-const VERSION: &str = "0.13.0";
-const VERSION_CODE: &str = "6";
+const VERSION: &str = "0.14.0";
+const VERSION_CODE: &str = "7";
 const FIRST_ITEM: &str = "Meros-Offline";
 const SECOND_ITEM: &str = "GPUI-Offline-After";
 const WIDTH: usize = 720;
@@ -838,10 +838,8 @@ impl Phone<'_> {
         self.foreground()?;
         self.shell(&["test", "!", "-e", ARCHIVE_PATH])?;
         let (_, toolbar) = self.button(Button::Add)?;
-        self.tap((
-            687,
-            toolbar.checked_sub(81).context("invalid Android toolbar")?,
-        ))?;
+        let menu = workbench_button(&self.hierarchy()?, "更多视图与命令")?;
+        self.tap(menu)?;
         self.tap(self.read_screen("backup-menu", |tsv| backup_menu(tsv, toolbar))?)?;
         let point = retry(25, || {
             self.foreground()?;
@@ -1077,10 +1075,11 @@ impl Phone<'_> {
     fn select_work_list(&mut self) -> Result<()> {
         self.offline()?;
         self.wait_for_workbench()?;
-        let (_, toolbar) = retry(55, || self.button(Button::Add)).inspect_err(|_| {
-            let _ = self.screenshot("missing-toolbar");
+        let tab = retry(55, || {
+            self.foreground()?;
+            workbench_button(&self.hierarchy()?, "工作项")
         })?;
-        self.tap((540, toolbar))
+        self.tap(tab)
     }
 
     fn work_list(&mut self, name: &str, both: bool) -> Result<()> {
@@ -1117,7 +1116,7 @@ impl Phone<'_> {
         self.tap(retry(12, || self.button(Button::Create))?)?;
         self.read_screen(&format!("{label}-detail"), |tsv| {
             ensure!(
-                title_rows(tsv, title, 15..76, 170..460).len() == 1,
+                title_rows(tsv, title, 65..111, 170..460).len() == 1,
                 "new detail title missing"
             );
             Ok(())
@@ -1141,7 +1140,7 @@ pub(crate) fn run(args: Args) -> Result<()> {
     // An empty week shows the first-work prompt instead of the toolbar add button.
     let first = retry(60, || {
         phone.foreground()?;
-        first_work(&phone.hierarchy()?)
+        workbench_button(&phone.hierarchy()?, "新建第一项工作")
     })?;
     phone.add_offline("first", FIRST_ITEM, first)?;
     phone.cold_launch()?;
@@ -1225,16 +1224,18 @@ fn matching<'a>(
     Ok(item)
 }
 
-fn first_work(xml: &str) -> Result<Point> {
+fn workbench_button(xml: &str, label: &str) -> Result<Point> {
     workbench_visible(xml)?;
-    let mut buttons = nodes(xml).filter(|n| attr(n, "content-desc") == Some("新建第一项工作"));
-    let button = buttons.next().context("empty workbench not ready")?;
+    let mut buttons = nodes(xml).filter(|n| attr(n, "content-desc") == Some(label));
+    let button = buttons
+        .next()
+        .with_context(|| format!("missing workbench button {label}"))?;
     ensure!(
         buttons.next().is_none()
             && attr(button, "class") == Some("android.widget.Button")
             && attr(button, "package") == Some(PACKAGE)
             && attr(button, "enabled") == Some("true"),
-        "unexpected first-work control"
+        "unexpected workbench button {label}"
     );
     clickable(button)
 }
@@ -1689,12 +1690,12 @@ fn chinese_title(raw: &[u8], tsv: &str, stage: TextStage) -> Result<()> {
     let rgba = portrait_pixels(raw)?;
     let (start, xs, ys) = match stage {
         TextStage::Composing | TextStage::Committed => (70, 220..290, 350..760),
-        TextStage::Detail => (20, 215..290, 180..460),
+        TextStage::Detail => (65, 215..290, 180..460),
         TextStage::List => {
             // A cold start can sort the new title into any of three 76 px rows.
             // Anchor the full search area to the measured toolbar (API 35/37).
             let (_, toolbar) = locate_button(raw, Button::Add)?;
-            (205, 320..410, toolbar + 40..toolbar + 40 + 3 * 76)
+            (135, 270..310, toolbar + 40..toolbar + 40 + 3 * 76)
         }
     };
     let (emoji_x, line) = yellow_glyph(rgba, xs, ys)?;
@@ -1762,13 +1763,13 @@ fn title_rows(
 }
 
 fn portrait_list_rows(tsv: &str, title: &str) -> Vec<usize> {
-    let mut rows = title_rows(tsv, title, 170..275, PORTRAIT_ROWS);
-    // On the 720px AVD a short ID begins at x=150, before the title
+    let mut rows = title_rows(tsv, title, 135..170, PORTRAIT_ROWS);
+    // In the compact list the ID begins at x=76, before the title
     // column. Tesseract can merge the two as "#34ba_Meros-Offline".
     // Only accept this exact cell shape. Count it alongside any separate
     // hits so duplicate rows still fail the uniqueness check.
     rows.extend(words(tsv).filter_map(|(x, y, word)| {
-        if x != 150 || !PORTRAIT_ROWS.contains(&y) {
+        if !(72..83).contains(&x) || !PORTRAIT_ROWS.contains(&y) {
             return None;
         }
         let (id, text) = word.trim().strip_prefix('#')?.split_once('_')?;
@@ -1908,7 +1909,7 @@ mod tests {
             "Verified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: 1\nV3.0 Signer: certificate SHA-256 digest: {SIGNER}"
         );
         let info = format!(
-            "package: name='{PACKAGE}' versionCode='6' versionName='0.13.0'\nlaunchable-activity: name='{GPUI}'\nminSdkVersion:'26'\ntargetSdkVersion:'37'\nnative-code: 'arm64-v8a' 'x86_64'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'"
+            "package: name='{PACKAGE}' versionCode='7' versionName='0.14.0'\nlaunchable-activity: name='{GPUI}'\nminSdkVersion:'26'\ntargetSdkVersion:'37'\nnative-code: 'arm64-v8a' 'x86_64'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'"
         );
         check_identity(&info, &cert)?;
         let test_signer = "ab".repeat(32);
@@ -1929,8 +1930,8 @@ mod tests {
             info.replace(PACKAGE, "other"),
             info.replace(GPUI, "other.Activity"),
             format!("{info}\ntestOnly='-1'"),
-            info.replace("'6'", "'5'"),
-            info.replace("0.13.0", "0.12.0"),
+            info.replace("'7'", "'6'"),
+            info.replace("0.14.0", "0.13.0"),
             info.replace("x86_64", "x86"),
             info.replace("arm64-v8a", "armeabi-v7a"),
             info.replace("'26'", "'25'"),
@@ -2286,16 +2287,16 @@ mod tests {
                     [74, 91, 203, 255],
                 );
                 let y = toolbar + 79 + (row - 1) * 76;
-                paint(&mut raw, 353..376, y - 10..y + 12, yellow);
+                paint(&mut raw, 279..302, y - 10..y + 12, yellow);
                 let list = format!(
-                    "5\t1\t1\t1\t1\t1\t226\t{}\t149\t24\t91\t安卓排程验证\n",
+                    "5\t1\t1\t1\t1\t1\t155\t{}\t149\t24\t91\t安卓排程验证\n",
                     y - 10
                 );
                 chinese_title(&raw, &list, TextStage::List)?;
                 assert!(chinese_title(&raw, &caption, TextStage::List).is_err());
                 assert!(chinese_title(&raw, &list.repeat(2), TextStage::List).is_err());
-                paint(&mut raw, 353..376, 960..982, yellow);
-                paint(&mut raw, 353..376, y - 10..y + 12, [255; 4]);
+                paint(&mut raw, 279..302, 960..982, yellow);
+                paint(&mut raw, 279..302, y - 10..y + 12, [255; 4]);
                 assert!(chinese_title(&raw, &list, TextStage::List).is_err());
             }
         }
@@ -2381,7 +2382,18 @@ mod tests {
             r#"<node index="0" class="android.view.View" package="{PACKAGE}" enabled="true">
 <node index="4" text="" class="android.widget.Button" package="{PACKAGE}" content-desc="新建第一项工作" clickable="true" enabled="true" bounds="[109,729][682,801]"/></node>"#
         );
-        assert_eq!(first_work(&button)?, (395, 765));
+        for (label, rect, point) in [
+            ("新建第一项工作", "[35,682][685,754]", (360, 718)),
+            ("工作项", "[507,140][606,186]", (556, 163)),
+            ("更多视图与命令", "[666,61][709,104]", (687, 82)),
+        ] {
+            let node = button
+                .replace("新建第一项工作", label)
+                .replace("[109,729][682,801]", rect);
+            assert_eq!(workbench_button(&node, label)?, point);
+            assert!(workbench_button(&node.repeat(2), label).is_err());
+            assert!(workbench_button(&node.replace("true", "false"), label).is_err());
+        }
         for wrong in [
             button.replace(PACKAGE, "other"),
             button.replace("新建第一项工作", "其他"),
@@ -2390,7 +2402,7 @@ mod tests {
             button.repeat(2),
             format!("{xml}{button}"),
         ] {
-            assert!(first_work(&wrong).is_err());
+            assert!(workbench_button(&wrong, "新建第一项工作").is_err());
         }
         Ok(())
     }
@@ -2439,13 +2451,13 @@ mod tests {
 
     #[test]
     fn merged_id_and_title_are_confined_to_the_list_and_counted_once() -> Result<()> {
-        let new = "5\t1\t1\t1\t5\t4\t222\t318\t181\t19\t91.038666\tGPUI-Offline-After\n";
-        let first = "5\t1\t1\t1\t6\t3\t150\t394\t250\t18\t0.000000\t#34ba_Meros-Offline\n";
+        let new = "5\t1\t1\t1\t5\t4\t148\t318\t181\t19\t91.038666\tGPUI-Offline-After\n";
+        let first = "5\t1\t1\t1\t6\t3\t76\t394\t250\t18\t0.000000\t#34ba_Meros-Offline\n";
         let pair = format!("{new}{first}");
         check_list(&pair, true, Display::Portrait)?;
         assert!(check_list(&pair, true, Display::Landscape).is_err());
         for bad in [
-            pair.replace("150", "34"),
+            pair.replace("76", "34"),
             pair.replace("394", "720"),
             pair.replace("34ba", "34bg"),
             pair.replace("34ba", "34b"),
@@ -2454,10 +2466,7 @@ mod tests {
             pair.replace('_', "-"),
             pair.replace("Meros", "Other"),
             pair.replace(FIRST_ITEM, &format!("{FIRST_ITEM}Extra")),
-            format!(
-                "{pair}{}",
-                first.replace("150", "223").replace("#34ba_", "")
-            ),
+            format!("{pair}{}", first.replace("76", "149").replace("#34ba_", "")),
         ] {
             assert!(check_list(&bad, true, Display::Portrait).is_err());
         }
@@ -2465,9 +2474,26 @@ mod tests {
     }
 
     #[test]
+    fn compact_work_list_only_counts_the_two_distinct_title_cells() -> Result<()> {
+        let first = "5\t1\t1\t1\t1\t1\t149\t233\t138\t22\t93\tMeros-Offline\n";
+        let second = "5\t1\t1\t1\t2\t1\t148\t309\t225\t22\t95\tGPUI-Offline-After\n";
+        let list = format!("{first}{second}");
+        check_list(first, false, Display::Portrait)?;
+        check_list(&list, true, Display::Portrait)?;
+        for wrong in [
+            list.replace("149", "76"),
+            list.replace("309", "233"),
+            list.repeat(2),
+        ] {
+            assert!(check_list(&wrong, true, Display::Portrait).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn keyboard_and_details_cannot_satisfy_list_assertions() -> Result<()> {
-        let new = "5\t1\t10\t1\t1\t4\t222\t234\t181\t19\t85.61\tGPUI-Offline-After\n";
-        let first = "5\t1\t11\t1\t1\t4\t223\t310\t177\t18\t75.26\tMeros-Offline\n";
+        let new = "5\t1\t10\t1\t1\t4\t148\t234\t181\t19\t85.61\tGPUI-Offline-After\n";
+        let first = "5\t1\t11\t1\t1\t4\t149\t310\t177\t18\t75.26\tMeros-Offline\n";
         let both = format!("{new}{first}");
         check_list(first, false, Display::Portrait)?;
         check_list(&both, true, Display::Portrait)?;
@@ -2476,8 +2502,8 @@ mod tests {
             new.to_owned(),
             first.to_owned(),
             both.replace("310", "234"),
-            both.replace("222", "35"),
-            both.replace("222", "86"),
+            both.replace("148", "35"),
+            both.replace("148", "86"),
             both.replace("Meros", "Other"),
             format!("{both}{first}"),
         ] {
