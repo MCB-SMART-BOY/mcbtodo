@@ -378,7 +378,12 @@ fn segments(ws: &Workspace) -> Result<()> {
     t.step(":append 13:15 14:15\r", "追加时段")?;
     t.step("\r", "其他时段重叠")?;
     ensure!(read()? == undone, "overlapping append wrote a change");
-    t.step("\x1b", "第2/2段")?;
+    // The interval label remains visible under the prompt. Wait until Esc
+    // restores the work controls before typing the next command.
+    ensure!(
+        t.step("\x1b", "Tab 换组")?.contains("第2/2段"),
+        "closing the overlap prompt changed the selected interval"
+    );
     t.step(":append 14:00 14:45\r", "追加时段")?;
     t.step("\r", "第2/3段")?;
     let appended = read()?;
