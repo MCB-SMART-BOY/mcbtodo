@@ -29,7 +29,7 @@ args = ["mcp", "serve"]
 
 ### 以自己的 User 接入
 
-将 [Scope Shell 手册](scope-shell.md)签发的票据路径作为 `MCB_SESSION` 传给 `mcbtodo mcp serve` 进程。先用 `daily_whoami` 核对 User、会话、Scope 和当前授权。普通具名票据绑定签发时的 Scope，只能查看直接归属的工作，不能查看全局变化。使用远端票据时请省略 `--vault`，见[按范围授权](scope-authorization.md)。工作区检查每次操作的有效授权。启动参数另设工具上限，两者都满足才能执行。已连接的服务也会收到撤权或关闭后的拒绝。新建连接才能更换 User。
+将 [Scope Shell 手册](scope-shell.md)签发的票据路径作为 `MCB_SESSION` 传给 `mcbtodo mcp serve` 进程。先用 `daily_whoami` 核对 User、会话、Scope 和当前授权。普通具名票据绑定签发时的 Scope，只能查看直接归属的工作，不能查看全局变化。使用远端票据时，把 `--vault "$ROOT"` 换成 `--require-remote`，这样即使票据配置有误也不会连接本地工作区，见[按范围授权](scope-authorization.md)。工作区检查每次操作的有效授权。启动参数另设工具上限，两者都满足才能执行。已连接的服务也会收到撤权或关闭后的拒绝。新建连接才能更换 User。
 
 ### 先交一份可以拒绝的草稿
 
@@ -179,19 +179,23 @@ SQLite 连接调用 `daily_week`，传 `{"date":"2026-12-24"}` 或 `{}`。周一
 
 ### 人先选定执行者和工作
 
-由管理者在自己的终端核对 `ROOT`、`SCOPE`、工作 `WORK` 和执行者账号 `MEMBER`。下面示例使用已经具备读写授权的成员，保留本人复核；会修改指派，运行前请先看清当前工作和已有指派。已有运行不能改派。需要管理其他成员或签发票据时见[按 Scope 授权](scope-authorization.md)。
+由管理者在自己的终端核对 `ROOT`、`SCOPE`、工作 `WORK` 和执行者账号 `MEMBER`。下面示例使用已经具备读写授权的成员，由指派人复核。请先看清当前工作和已有指派。运行中不能改派。需要管理其他成员或签发票据时见[按 Scope 授权](scope-authorization.md)。
 
 ```sh
 mcbtodo --vault "$ROOT" --scope "$SCOPE" show "$WORK" --json
 ```
 
-确认工作归属、执行者和复核人后，在同一管理终端组装单项指派。示例需要 `jq` 和 `uuidgen`。保留本次 `ASSIGN_ID` 和完整请求，发送一次即可。
+在原管理终端准备指派。以下命令只生成请求，使用 `jq` 提取编号并显示内容。准备请求时不会修改工作。
 
 ```sh
-BASE=$(mcbtodo --vault "$ROOT" --scope "$SCOPE" workspace head)
-ASSIGN_ID=$(uuidgen)
-ASSIGN=$(jq -cn --argjson base "$BASE" --arg key "$ASSIGN_ID" --arg item "$WORK" --arg user "$MEMBER" \
-  '{base:$base,request_id:$key,actions:[{op:"assign",id:$item,assignment:{executor:{member:$user},reviewer:"me",observers:[]}}]}')
+ASSIGN=$(mcbtodo --vault "$ROOT" --scope "$SCOPE" --prepare workspace assign "$WORK" "$MEMBER")
+ASSIGN_ID=$(printf '%s\n' "$ASSIGN" | jq -er .request_id)
+printf '%s\n' "$ASSIGN" | jq .
+```
+
+核对 `base.root`、`base.epoch`、工作 UUID、执行者和复核人。此操作会替换全部指派角色，示例会清空观察者。需要保留观察者时，在准备命令后为每位成员加上 `--observer 成员UUID`。请求不绑定登录身份或范围，提交和核对回执时要用原身份和原 Scope。保存完整请求和 `ASSIGN_ID`，**只有确认指派内容后才提交一次**。
+
+```sh
 printf '%s\n' "$ASSIGN" | mcbtodo --vault "$ROOT" --scope "$SCOPE" workspace apply
 ```
 
@@ -201,7 +205,7 @@ printf '%s\n' "$ASSIGN" | mcbtodo --vault "$ROOT" --scope "$SCOPE" workspace app
 MCB_SESSION="$TICKET" mcbtodo --vault "$ROOT" --scope "$SCOPE" mcp serve --allow-run "$WORK"
 ```
 
-`--scope` 和单项工作 UUID 必须显式提供。`--allow-run` 与其他授权开关互斥。若使用远端会话，只省略 `--vault "$ROOT"`，保留签发票据时选定的 Scope。工具不会启动外部 Agent、执行脚本或替你终止已启动的进程。
+`--scope` 和单项工作 UUID 必须显式提供。`--allow-run` 与其他授权开关互斥。若使用远端会话，把 `--vault "$ROOT"` 换成 `--require-remote`，保留签发票据时选定的 Scope。工具不会启动外部 Agent、执行脚本或替你终止已启动的进程。
 
 ### 让受托者逐步汇报
 
@@ -219,7 +223,7 @@ MCB_SESSION="$TICKET" mcbtodo --vault "$ROOT" --scope "$SCOPE" mcp serve --allow
 | `run_stop` | 最新 `base`、新的 `request_id`、原 `run`、非空 `reason` | 记录 `stopped`，向人说明卡点、已有证据和下一步所需决定 |
 | `run_receipt` | 原 `request_id`、原 `run`、`operation`（`start`、`finish` 或 `stop`） | 核对指定提交的原始结果。不要以当前状态猜测原操作是否成功 |
 
-每次写入前保存完整 `base` 和两个 UUID。一次运行共用一个 `run`，开始、结束或停止各用不同的 `request_id`。不要自行填写身份、目标、执行时间或审批意见。结束或停止前重新调用 `run_status`，确认 `can_finish=true` 且 `run` 正是本次运行。结果和原因各限 8192 个 UTF-8 字节。超长内容会被拒绝，重新拟定摘要并核对原意，仅提交获准分享的摘要，不粘贴私人对话或凭据。
+每次写入前保存完整 `base` 和两个 UUID。一次运行共用一个 `run`，开始、结束或停止各用不同的 `request_id`。不要自行填写身份、目标、执行时间或审批意见。结束或停止前重新调用 `run_status`，确认 `can_finish=true` 且 `run` 正是本次运行。结果和原因各限 8192 个 UTF-8 字节，不能只含空白或包含 NUL 字符。超长内容会被拒绝，请重新拟定摘要并核对原意。只提交获准分享的摘要，不粘贴私人对话或凭据。
 
 - 开始前 `ready=false` 或 `can_start=false` 时，向负责人报告未能开始。让人检查前置、收件箱状态、已有运行和待审记录。没有开始的工作不能用 `run_stop` 制造一条阻塞记录。
 - 开始后发现材料缺失，先确认外部动作是否已停，再用 `run_stop` 说明原因。若外部效果不明，明确写出不确定之处，交由人核实。
@@ -227,7 +231,7 @@ MCB_SESSION="$TICKET" mcbtodo --vault "$ROOT" --scope "$SCOPE" mcp serve --allow
 
 ### 人复核并接管
 
-由人用原管理身份查看 `mcbtodo --vault "$ROOT" --scope "$SCOPE" show "$WORK" --json` 中的 `rows[].item.execution.runs`。核对执行者、运行号、结果摘要和验收材料，按[指派与实际执行](workspace-root.md#指派与实际执行)决定通过或退回。工作完成另行决定。需要停止委托时撤权并关闭会话，保存未决请求号。撤权会拒绝后续请求，不会抹掉历史或停止外部进程。
+由人用原管理身份查看 `mcbtodo --vault "$ROOT" --scope "$SCOPE" show "$WORK" --json` 中的 `rows[].item.execution.runs`。核对执行者、运行号、结果摘要和验收材料，按[指派与实际执行](workspace-root.md#指派与实际执行)决定通过或退回。工作完成另行决定。需要停止委托时撤权并关闭会话，保存未决请求号。失去所需授权后，原连接也无法再查回执或提交结果。由负责人核对留存的请求号和历史记录。撤权不会抹掉历史或停止外部进程。
 
 ## 独立的 Markdown Vault
 

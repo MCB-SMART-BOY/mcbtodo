@@ -15,6 +15,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "mcp_authority/disconnect.rs"]
+mod disconnect;
+
 const PRIVATE: &str = "PRIVATE_FIXTURE_CONTENT";
 
 struct Process(Child);
@@ -32,7 +35,7 @@ fn command(home: &Path) -> Command {
         .env("HOME", home)
         .current_dir(home)
         .arg("--vault")
-        .arg(home.join("book"));
+        .arg(WorkspacePaths::from_home(home.to_owned()).vault_root());
     cmd
 }
 
@@ -51,7 +54,7 @@ fn cli(mut cmd: Command, args: &[&str], input: Option<Value>) -> Result<String> 
 }
 
 struct Fixture {
-    _service: Process,
+    service: Process,
     home: tempfile::TempDir,
     scope: String,
     member: String,
@@ -100,7 +103,7 @@ impl Fixture {
             ticket.to_str().unwrap(),
         ])?;
         Ok(Self {
-            _service: service,
+            service,
             home,
             scope,
             member,
@@ -132,6 +135,21 @@ impl Fixture {
             &["workspace", "apply"],
             Some(request),
         )?)?)
+    }
+
+    fn prepare_and_apply(&self, args: &[&str]) -> Result<()> {
+        let head = self.json(&["workspace", "head"])?;
+        let mut prepare = vec!["--prepare", "workspace"];
+        prepare.extend_from_slice(args);
+        let request = self.json(&prepare)?;
+        assert_eq!(request["base"], head);
+        assert_eq!(self.json(&["workspace", "head"])?, head);
+        let key = request["request_id"].as_str().unwrap().to_owned();
+        let applied: Value =
+            serde_json::from_str(&cli(self.scoped(), &["workspace", "apply"], Some(request))?)?;
+        assert_eq!(applied["request_id"], key);
+        assert_eq!(applied, self.json(&["workspace", "receipt", &key])?);
+        Ok(())
     }
 
     fn assign(&self, item: &str, executor: Value) -> Result<()> {
@@ -329,6 +347,29 @@ fn run_mode_requires_a_named_scope_and_cannot_be_combined_with_other_tools() -> 
     };
     let args = ["mcp", "serve", "--allow-run", &item];
     refused(f.scoped().args(args))?;
+    // Exercise the real local default first, so a refusal cannot be due to
+    // a missing local service. Require TLS even when a local ticket would work.
+    let default_root = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcbtodo"));
+        cmd.env_clear()
+            .env("HOME", f.home.path())
+            .current_dir(f.home.path())
+            .args(["--scope", &f.scope]);
+        cmd
+    };
+    let local = default_root()
+        .env("MCB_SESSION", &f.ticket)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(local.status.success());
+    refused(default_root().arg("--require-remote").args(args))?;
+    refused(
+        default_root()
+            .env("MCB_SESSION", &f.ticket)
+            .arg("--require-remote")
+            .args(args),
+    )?;
     refused(
         command(f.home.path())
             .env("MCB_SESSION", &f.ticket)
@@ -369,7 +410,7 @@ fn only_a_ready_member_can_start_and_the_owner_decides_after_submission() -> Res
         None,
     )?;
     let args = ["--allow-run", item.as_str()];
-    f.assign(&item, json!({"member":f.member}))?;
+    f.prepare_and_apply(&["assign", &item, &f.member])?;
     let mut peer = f.mcp(&args)?;
     let blocked = peer.success("run_status", json!({}))?;
     assert_eq!(blocked["item"], item);
@@ -440,7 +481,7 @@ fn only_a_ready_member_can_start_and_the_owner_decides_after_submission() -> Res
     assert_eq!(history["started_by"], f.member);
     assert_eq!(history["result"], PRIVATE);
     assert_eq!(history["status"], "pending_review");
-    f.apply(json!({"op":"run","update":{"item":item,"run":run,"operation":"review","approve":true,"feedback":"Verified by the editor"}}))?;
+    f.prepare_and_apply(&["run", "review", &item, &run.to_string(), "approve"])?;
     let approved = show()?;
     assert_eq!(
         approved["rows"][0]["item"]["execution"]["runs"][0]["status"],
@@ -518,7 +559,9 @@ fn another_assignment_session_or_revoked_grant_cannot_recover_a_run() -> Result<
             json!({"base":stopped["cursor"],"request_id":Uuid::new_v4(),"run":Uuid::new_v4()}),
         ),
     ] {
-        assert_eq!(peer.failed(name, args)?["code"], "permission_denied");
+        let denial = peer.failed(name, args)?;
+        assert_eq!(denial["code"], "permission_denied");
+        assert!(denial.get("commit").is_none());
     }
     Ok(())
 }
@@ -564,9 +607,20 @@ fn a_dropped_reply_is_recovered_by_reading_only_the_original_receipt() -> Result
     );
     let wrong=peer.failed("run_finish",json!({"base":ready["base"],"run":run,"request_id":Uuid::new_v4(),"success":false,"result":PRIVATE}))?;
     assert_eq!(wrong["reason"], "stale_version");
-    let too_long=peer.failed("run_finish",json!({"base":after,"run":run,"request_id":Uuid::new_v4(),"success":false,"result":"文".repeat(2731)}))?;
-    assert_eq!(too_long["field"], "result");
-    assert_eq!(too_long["outcome"], "not_sent");
+    for (name, field, value) in [
+        ("run_finish", "result", "文".repeat(2731)),
+        ("run_finish", "result", format!("ok\0{PRIVATE}")),
+        ("run_stop", "reason", format!("blocked\0{PRIVATE}")),
+    ] {
+        let mut args = json!({"base":after,"run":run,"request_id":Uuid::new_v4()});
+        if name == "run_finish" {
+            args["success"] = json!(false);
+        }
+        args[field] = json!(value);
+        let rejected = peer.failed(name, args)?;
+        assert_eq!(rejected["outcome"], "not_sent");
+        assert_eq!(rejected["field"], field);
+    }
     assert_eq!(after, f.json(&["workspace", "head"])?);
     let failed=peer.success("run_finish",json!({"base":after,"run":run,"request_id":Uuid::new_v4(),"success":false,"result":PRIVATE}))?;
     assert_eq!(failed["status"], "failed");
