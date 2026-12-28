@@ -369,6 +369,7 @@ pub(super) fn run(
     fcntl_setfl(&input, OFlags::NONBLOCK)?;
     fcntl_setfl(&output, OFlags::NONBLOCK)?;
     let mut io = Bridge {
+        run_base: None,
         cli,
         name,
         model: None,
@@ -430,6 +431,7 @@ pub(super) fn run(
 }
 
 pub(super) struct Bridge<'a> {
+    run_base: Option<mcbtodo_domain::workspace::Cursor>,
     cli: Option<cli::Channel>,
     name: &'a str,
     model: Option<String>,
@@ -716,6 +718,52 @@ impl Bridge<'_> {
         );
         Ok(())
     }
+    pub(super) fn approve_run(
+        &mut self,
+        id: &str,
+        status: &crate::workspace::AssignedRunStatus,
+        item: &Value,
+    ) -> Result<bool> {
+        use mcbtodo_domain::workspace::Performer;
+        let project = self.desk.agent_project().context("请先选择本机项目")?;
+        let original = &self.desk.view.cursor;
+        ensure!(
+            self.task.is_none()
+                && self.resource.is_none()
+                && self.desk.is_owner()
+                && self.desk.scope == status.scope
+                && original.root == status.base.root
+                && original.epoch == status.base.epoch
+                && (!self.focus || original == &status.base),
+            "请在本机核对工作区、范围和当前工作"
+        );
+        let (items, cursor) = self.desk.resolve_items(vec![status.item.to_string()])?;
+        ensure!(
+            cursor == status.base
+                && matches!(items.as_slice(), [work] if
+                work.id == status.item && work.home == status.scope &&
+                work.execution.assignment.executor == Some(Performer::Member(status.user))),
+            "工作、执行成员或版本已变化，请重新核对"
+        );
+        let detail = format!(
+            "程序 {}\n项目 {}\n服务 {} · 工具 {}\nScope {}\n工作 {}\n执行成员 {}\n本次调用参数\n{}",
+            project.program().display(),
+            project.path().display(),
+            item["server"],
+            item["tool"],
+            status.scope,
+            status.item,
+            status.user,
+            serde_json::to_string_pretty(&item["arguments"])?
+        );
+        // run_start can advance the cursor. Bind only this prompt to the fresh,
+        // independently resolved run_status. Never rebase an unrelated approval.
+        self.run_base = Some(cursor);
+        let result = self.approve(id, "Codex · MCP 单项执行", &detail);
+        self.run_base = None;
+        result
+    }
+
     pub(super) fn approve(&mut self, id: &str, name: &str, detail: &str) -> Result<bool> {
         ensure!(
             !self.denied
@@ -734,7 +782,9 @@ impl Bridge<'_> {
             .iter()
             .position(|t| t.id == id && t.status == "running")
             .context("工具请求已过期")?;
-        self.tools[index].detail = detail.to_owned();
+        if self.run_base.is_none() {
+            self.tools[index].detail = detail.to_owned();
+        }
         self.tools[index].status = "pending".into();
         self.publish();
         self.desk.turn.ask(name, detail)?;

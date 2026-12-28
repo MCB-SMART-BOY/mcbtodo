@@ -1,6 +1,7 @@
 //! A single Codex app-server turn. Resource questions require a fresh ephemeral
 //! thread. Never retry dispatch or implicitly replace a missing durable thread.
 mod dynamic;
+mod mcp;
 use super::native::{APPROVAL_LIMIT, Bridge};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -186,21 +187,27 @@ struct Approvals {
 impl Approvals {
     fn bind<'a>(&mut self, frame: &'a Value, thread: &str, turn: &str) -> Result<&'a str> {
         let p = &frame["params"];
-        let id = &frame["id"];
         let item_id = if frame["method"] == "item/tool/call" {
             string(&p["callId"])?
         } else {
             string(&p["itemId"])?
         };
+        self.claim(frame, thread, turn, item_id)?;
+        Ok(item_id)
+    }
+
+    fn claim(&mut self, frame: &Value, thread: &str, turn: &str, item_id: &str) -> Result<()> {
+        let id = &frame["id"];
+        let p = &frame["params"];
         ensure!(
             p["threadId"] == thread
                 && p["turnId"] == turn
-                && (id.is_i64() || id.is_string())
+                && (id.is_i64() || id.as_str().is_some_and(|s| !s.is_empty()))
                 && self.requests.insert(id.to_string())
                 && self.reviewed.insert(item_id.to_owned()),
             "Codex 审批不属于本轮或重复"
         );
-        Ok(item_id)
+        Ok(())
     }
 }
 
@@ -210,6 +217,7 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
     let mut messages = BTreeMap::<String, String>::new();
     let mut approvals = Approvals::default();
     let mut outcomes = BTreeMap::new();
+    let mut runs = mcp::Runs::default();
     loop {
         let frame = early.next().map_or_else(|| io.recv(), Ok)?;
         let method = string(&frame["method"])?;
@@ -217,6 +225,13 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
         if let Some(id) = frame.get("id") {
             // All server-initiated requests are denied unless they identify this
             // exact thread, turn, and already announced tool.
+            if method == "mcpServer/elicitation/request" && io.direct() {
+                let (item_id, status) = runs.review(p, &tools)?;
+                approvals.claim(&frame, thread, turn, item_id)?;
+                let allow = io.approve_run(item_id, &status, &tools[item_id])?;
+                io.send(mcp::reply(id, allow))?;
+                continue;
+            }
             let item_id = approvals.bind(&frame, thread, turn)?;
             let item = tools.get(item_id).context("Codex 审批缺少工具记录")?;
             if method == "item/tool/call" {
@@ -315,10 +330,16 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
                             && tools.insert(id.into(), item.clone()).is_none(),
                         "Codex 重复启动工具"
                     );
+                    if kind == "mcpToolCall" && io.direct() {
+                        runs.started(item, &tools)?;
+                    }
                     "running"
                 } else {
                     let started = tools.remove(id).context("Codex 工具结束前没有启动记录")?;
                     ensure!(started["type"] == kind, "Codex 工具身份改变");
+                    if kind == "mcpToolCall" && io.direct() {
+                        runs.completed(&started, item);
+                    }
                     match item["status"].as_str() {
                         Some("completed")
                             if kind == "commandExecution"

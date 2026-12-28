@@ -246,6 +246,9 @@ impl Bridge<'_> {
     }
 
     pub(super) fn expected_cursor(&self) -> &Cursor {
+        if let Some(base) = &self.run_base {
+            return base;
+        }
         self.cli
             .as_ref()
             .map_or(&self.desk.view.cursor, |cli| &cli.cursor)
