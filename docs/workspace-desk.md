@@ -12,12 +12,15 @@ Linux 上由桌面端自动启动的附属服务可供多个已认证的本机�
 
 按[安装说明](../distro/README.md#按平台安装)安装核心 0.12.0，需要图形界面时配套使用 Desktop 0.13.0。也可分别从各自仓库构建[核心程序](../examples/README.md)和 [GPUI 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)。命令示例假定程序都在 PATH 内。练习请选新的空目录。已有 SQLite 工作区请先阅读[升级和回退](release-0.12.md#升级和回退)，保留原件。Markdown 库不会自动转换。
 
-在第一个终端准备一个隔离的 HOME，把第一行输出的路径也用于第二个终端。Daemon 保持运行。
+如果刚完成[影展练习](first-project.md)，可先在原库打开工作台。下面另建一个工作室，使用两个新的 Bash 窗口，确保核心、桌面和 jq 在 PATH 的绝对目录里。在第一个终端准备一个隔离的 HOME，把第一行输出的路径也用于第二个终端。Daemon 保持运行。
 
 ```sh
 demo=$(mktemp -d)
 printf '%s\n' "$demo"
+cd "$demo" || exit 1
+unset MCB_SESSION MCB_VAULT MCB_RUNTIME_DIR
 export HOME="$demo" XDG_CONFIG_HOME="$demo/config"
+export XDG_DATA_HOME="$demo/data" XDG_STATE_HOME="$demo/state" XDG_CACHE_HOME="$demo/cache"
 mcbtodo workspace init 工作室
 mcbtodo serve
 ```
@@ -26,7 +29,10 @@ mcbtodo serve
 
 ```sh
 demo=/tmp/示例目录
+cd "$demo" || exit 1
+unset MCB_SESSION MCB_VAULT MCB_RUNTIME_DIR
 export HOME="$demo" XDG_CONFIG_HOME="$demo/config"
+export XDG_DATA_HOME="$demo/data" XDG_STATE_HOME="$demo/state" XDG_CACHE_HOME="$demo/cache"
 mcbtodo add 回顾本周
 design=$(mcbtodo workspace scope 产品设计 | jq -er '.created[0]')
 mcbtodo workspace scopes
@@ -191,7 +197,7 @@ mcbtodo --scope "$os" plan show "$id"
 
 1. [同一个计划服务](../crates/application/src/workspace/plans.rs)解析最多 24 行、64 KiB 的创建、标题、截止日、安排或移除时间块、增删前置。完整字段见 [MCP 与 CLI 输入](mcp-daily.md)。用标题定位时必须在当前范围唯一。同一工作可一次移动多个不同原段。每个原段占一行，同一工作下的时间行必须一起选择或一起取消。整组先核对原段，再校验最终日程，采纳和撤销各更新一次工作修订。重复指定同一原段、重复勾选其他同一字段、无变化、环、错误原时段都会阻止发布。同时段工作按勾选后的最终日程计算。即使重叠超过 64 处也可并行安排。预览最多展示 64 条提示，超过时末条说明省略情况，全部变更、依赖和相关时段仍参与校验。
 2. 预览绑定根、世代、Scope、计划修订、时区、工作修订、依赖身份和重叠时段。带 `basis` 的计划还核对范围和资料修订。资料变化后须重新阅读并另起草案。`proof` 只能识别所见差异。无关工作变化通常不影响决策。目标移出范围后只能查看历史差异，不能按旧预览提交。
-3. 草拟和调整各自推进一次游标。采纳或撤回时，选中工作的变化、计划状态和回执同一事务落盘。重试已决定的同一动作和证明不会再次写入。新草稿丢应答先查列表，普通业务请求丢应答按原请求 UUID 查回执或原样重试。不要凭超时推断失败。
+3. 草拟和调整各自推进一次游标。采纳或撤回时，选中工作的变化、计划状态和回执同一事务落盘。重试已决定的同一动作和证明不会再次写入。新草稿丢应答先查列表，普通业务请求丢应答要沿用原身份、根、世代和范围查原请求 UUID，查不到请先核对权限和当前记录。切勿凭超时判定失败或自动重发。
 4. [工作台](../crates/application/src/workspace/views.rs)按游标返回最终变化行、移除编号与变化计划摘要。桌面端额外请求当前范围的日历记录和直接关系，包括已完成项。依赖增删刷新两端，部分解锁也刷新后续的待完成数。归属变化时重新核对可见范围。目录有变化时单独替换目录。跨日、窗口淘汰、重启后有缺口时重读当前视图。换范围或时区从完整视图开始。路径相同却换了根或世代时，旧会话拒绝继续写。需要每笔事件时使用[持久日志](workspace-resident.md#两种追赶语义)。
 
 ### 改过前置项还能撤回吗

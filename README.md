@@ -6,98 +6,102 @@
   </picture>
 </h1>
 
-**你决定做什么、交给谁、什么算做完。** mcbtodo 把工作、依赖、计划和执行记录放在一个工作区。你可以亲自处理，也可以让 AI Agent 准备材料、提出排期或交回一次执行的结果。审阅时能看到原任务、实际改动和仍未解决的问题。
+**mcbtodo 是一个本地优先的工作管理工具。** 它把工作之间的依赖、交给人或 AI Agent 的任务和交回的证据放在一起。你决定验收什么、何时完成，以及下一件事能不能开始。
 
-[试一次委派](docs/human-led-work.md) · [安装与升级](docs/release-0.12.md) · [桌面操作](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md) · [终端操作](docs/tui-daily.md) · [手册目录](docs/README.md) · [English](#english-quick-start)
+影展开场前，有人交回了字幕文件。你核过片尾，再决定是否可以试放。下面是终端中的状态变化，省略了日期和编号。
 
-比如要给读书会发一份通知。你先把「核对活动时间」设成「发出通知」的前置工作，指定原始日程为依据。助手可以交回日程出处和通知草稿。你发现两份日程冲突，就写明原因退回。确认时间无误后，再完成核对工作。此时清单才会提示可以发出通知。**完成前置工作不会自动向外发送任何内容。**
+```text
+全片试放  [blocked]     等核对字幕
+核对字幕  [ready]       先做这一项
+全片试放  [ready]       人确认字幕无误
+全片试放  [blocked]     发现漏译，撤回上一次完成
+```
+
+[亲自试一次](#试一次完成和撤回) · [看关系图实拍](docs/first-project.md#同一库的两次观察) · [已有库升级](docs/compatibility.md#已有工作区) · [图形工作台](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) · [接入 SDK](docs/client-sdk.md) · [全部手册](docs/README.md) · [English](#english-quick-start)
+
+清单能提醒你有两项工作，聊天记录能告诉你 Agent 说了什么。片尾要重做时，哪几项会跟着受阻？在 mcbtodo 里，为后续工作写一次前置条件，清单就能根据**现在的完成状态**回答这个问题。维护这些关系需要花时间。若只想随手记一个互不相关的提醒，一张便签就够了。
 
 <a id="开始使用"></a>
 
 ## 安装当前版本
 
-核心 **0.12.0** 配套 Desktop、Android 和 Rust SDK **0.13.0**。先查[版本配对和备份步骤](docs/release-0.12.md#升级和回退)，再选择[对应架构的安装包](distro/README.md#按平台安装)。核心 0.11.0 的普通 SQLite 库可继续使用。升级后要重新查看待审计划。
+首次试用准备一个核心程序就够了。Linux 用户可从 [0.12.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) 下载预编译包，按[下载与校验](distro/README.md#按平台安装)核对摘要并把解压出的 `usr/bin` 绝对路径放到当前终端 `PATH` 开头。已有 Rust stable 的用户也可运行 `cargo install --locked --version '=0.12.0' mcbtodo`。
 
-| 我想用 | 安装与启动 |
-| --- | --- |
-| Linux 终端 | 下载[核心](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0)，也可用 `cargo install --locked --version '=0.12.0' mcbtodo`。用 `mcbtodo tui` 打开终端工作台 |
-| Linux 桌面 | 安装核心和 [Desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0)，先启动核心服务，再运行 `mcbtodo-desktop` |
-| macOS 或 Windows | Windows Desktop MSI 默认自带私有核心。使用便携版或 .app 时把同架构核心放在应用旁。Windows 工作区需使用本地 NTFS 卷 |
-| Android | 下载[签名 APK](docs/release-0.12.md#android)，内含本机核心。已有 GPUI 应用请原地更新并保留数据 |
+**已有数据请先看[配对和备份](docs/compatibility.md)。** 正在运行的服务、桌面和脚本都要考虑。Linux、macOS、Windows 和 Android 的安装方式见[平台表](distro/README.md#按平台安装)。
 
-## 试用单根工作区
+<a id="试用单根工作区"></a>
 
-在 Linux 的 Bash 中运行下面这一段。它只向新建的临时工作区写入两项示例，退出括号后恢复原环境。先用 `why` 看阻塞原因。核过原日程，再执行 `done`，最后一行会列出刚解锁的工作。
+## 试一次完成和撤回
+
+在 Linux Bash 中运行，需要 `mcbtodo --version` 显示 `mcbtodo 0.12.0`，并已安装 `jq`。整段在临时 HOME 新建 SQLite 工作区，无需启动服务、登录或接入模型。示例把人工决定写成了两条命令，运行后保留演练目录。
 
 ```bash
 (
   set -euo pipefail
-  demo=$(mktemp -d)
+  core=$(realpath "$(type -P mcbtodo)")
+  demo=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
+  cd "$demo"
+  export XDG_DATA_HOME="$demo/data" XDG_CACHE_HOME="$demo/cache"
   export HOME="$demo" XDG_CONFIG_HOME="$demo/config" XDG_STATE_HOME="$demo/state"
   unset MCB_SESSION MCB_VAULT MCB_RUNTIME_DIR XDG_RUNTIME_DIR
   printf '演练目录 %s\n' "$demo"
-  mcbtodo workspace init 读书会
-  check=$(mcbtodo add '核对活动时间' --ids)
-  publish=$(mcbtodo add '发出通知' --after "$check" --ids)
-  mcbtodo why "$publish"
-  mcbtodo next
-  mcbtodo done "$check" --ids | mcbtodo show --stdin
+  "$core" workspace init 影展
+  "$core" add 核对字幕
+  "$core" add 全片试放 --after 核对字幕
+  "$core" why 全片试放
+  "$core" next
+  commit=$("$core" done 核对字幕 --json | jq -er .commit)
+  "$core" next
+  "$core" undo "$commit"
+  "$core" why 全片试放
 )
 ```
 
-准备长期使用时，在自己的账号下运行 `mcbtodo workspace init 我的工作` 创建默认工作区。已有工作区时跳过建库，用 `mcbtodo workspace head` 确认根和版本。Linux 上运行 `mcbtodo serve` 后，可在另一个终端、桌面或 MCP 客户端继续。已启用 [systemd 用户服务](deploy/systemd/README.md)的账号只需一个服务进程。
+第二次 `next` 应列出「全片试放」。撤回针对**这次完成的提交编号**，工作和历史都保留。末次 `why` 再次显示 `blocked`。如果看到不同的结果，先查版本和演练目录。[逐步做、试一次失败、换到 TUI 或桌面](docs/first-project.md)。
 
 ## 按 Scope 共享工作区
 
-把一批相关工作归到同一范围（Scope），再按需要选择参与方式。
+假设漏译的片尾需要重校。先约定交回哪份文件、标出哪些时间码、由谁验收。**指派不授予访问权，也不会启动程序。** 要让别人参与，挑出一组可见工作作为范围（Scope），再为对应账号单独授权。
 
-- **我亲自提问。** 在 Linux Desktop 用 `Ctrl+L` 选本机项目和 Codex 或 OpenCode。查看接收方、目录和随附材料，再发送。程序使用你自己的本机环境和它的权限设置。[本机项目与受限连接](docs/agent-programs.md)
-- **请成员提出方案。** 给独立用户授予指定范围内的读取和起草权限。按行选择、检查日期与依赖后再采纳。[从建库到审阅](docs/human-led-work.md)
-- **把一项工作交给 Agent。** 给具名成员指派工作。可信宿主保管原票据，用 [MCP 五个工具](docs/mcp-daily.md#allow-run)提供这一项工作的状态、开工、结果、中止和原回执查询。宿主的读写票据仍能做其他修改，不能交给受托 Agent。同一系统账号无法保证隔离。
-- **跨设备或跨账号。** 服务默认只开放本机套接字。按[授权与撤权](docs/scope-authorization.md)签发 TLS 会话，远端脚本每条命令带 `--require-remote`。用 `whoami` 核对当前身份和范围。
-
-工具失联时，先保留请求编号。沿用同一身份、工作区和范围查 `workspace receipt`。缺少回执或当前无法查看时，先请有权的人核实，切勿直接重发。[执行记录和恢复](docs/workspace-root.md)
+| 你要做的事 | 如何保留决定权 |
+| --- | --- |
+| 亲自安排试放 | 终端用 [TUI](docs/tui-daily.md#在影展中核对字幕) 操作同一份工作。桌面可[查看依赖和日历](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md) |
+| 请 Agent 核对项目材料 | Linux Desktop 本机所有者选项目后，核对目录、程序和材料才发送。客户端沿用本机环境与自身审批。[会话与单次资料问答](docs/agent-programs.md) |
+| 让别人先出方案 | [分配范围、起草与逐项采纳](docs/human-led-work.md)。交回结果、审核通过、标记工作完成各自独立 |
+| 把一次执行交给工具 | 可信宿主持有具名成员的票据，只提供[单项 MCP 通道](docs/mcp-daily.md#allow-run)。底层票据仍有一般读写权，同一系统账户内没有强制隔离 |
+| 请求发出后断线 | [用原请求编号核对](docs/error-contract.md)。在原身份和范围下查回执，查不到也不能据此重发 |
 
 ## 日历和任务
 
-| 我要做什么 | 从这里开始 |
-| --- | --- |
-| 整理收件箱，安排日期、时间块和依赖 | [日常命令](docs/workspace-resident.md) · `mcbtodo workbench` |
-| 查看一周安排，核对同一工作分成的几段 | `mcbtodo week --json` · `mcbtodo tui --week` |
-| 在不同客户端调整同一份计划，选几行采纳 | [工作区与共享计划](docs/workspace-desk.md) |
-| 按原始资料复核一条结论 | [资料、引用与授权](docs/vault-sources.md) |
-| 在终端处理指派、执行和复核 | [TUI 操作](docs/tui-daily.md#指派执行和复核) · [CLI 指派](docs/workspace-root.md#指派与实际执行) |
+[日常命令](docs/workspace-resident.md) · [分段排期](docs/workspace-segments.md) · [多人计划](docs/workspace-desk.md) · [执行与复核](docs/workspace-root.md#指派与实际执行) · [资料引用](docs/vault-sources.md)
 
 ## 数据位置与设置
 
-未选择其他位置时，先从 `~/.mcbtodo/vault/` 查找默认库。`--vault 路径` 显式指定目标。备份、换机和从旧格式迁移前先停止写入，按[迁移手册](docs/migration.md)保留原件并在新目录核验恢复结果。手机与电脑的本机库分别保存。
+默认位置为 `~/.mcbtodo/vault`，设备可以选择已有根。先确认 `--vault` 指定的路径或设备当前选择。Linux 多个客户端共享[常驻服务](deploy/systemd/README.md)，跨账号或设备按[会话与 TLS](docs/scope-authorization.md#同机跨账号与跨设备)配置。手机独立保存本机工作区。
+
+SQLite 工作的说明可以用 Markdown 写。想让文件本身充当工作库时，请从[独立 Markdown 入门](docs/daily-loop.md)开始，使用另一目录。两者的初始化、撤回与恢复方式不同。
 
 ## 工作流
 
-一次委派要交代目标、范围、输入、验收条件和谁来决定。跨多个 Agent 交接时，可参考 [mcbharness](https://github.com/MCB-SMART-BOY/mcbharness) 组织工作目录和交接记录。工作区继续保留指派与核对依据。单独使用 mcbtodo 时不需要安装它。
-
-已有 Markdown 库可查[日历](docs/calendar.md)、[工作项](docs/workitems.md)、[提醒与工作流](docs/workflows.md)和[转换演练](docs/vault-markdown.md)。这些说明针对独立的 Markdown 入口。
+跨 Agent 分工和交接时可选用 [mcbharness](https://github.com/MCB-SMART-BOY/mcbharness)。独立 Markdown 库的[工作流调度](docs/workflows.md)有自己的发布和执行许可。上面的影展例子不需要任何自动化。
 
 ## 从开发树构建
 
-只需检出本仓库，使用最新 stable Rust。Meros 依赖与其他公开包都由 Cargo 按锁文件解析。
+在完整检出的仓库根目录运行。Cargo 按锁文件从注册表解析 Meros 依赖。
 
 ```sh
-cargo +stable metadata --locked --format-version 1 > /dev/null
-cargo +stable build --locked -p mcbtodo
+cargo +stable build --locked -p mcbtodo --bin mcbtodo
 cargo +stable xtask quick
 ```
 
 ## English quick start
 
-Set the goal, choose who may work on it and check the evidence before you mark it done. mcbtodo keeps prerequisites, proposed changes and execution receipts together. A reviewer can return a result with a reason. Approving the result leaves completion to a separate decision.
+mcbtodo tracks prerequisites, assignments and evidence in a local workspace. You decide when a result is good enough to unblock the next task. On Linux, install [core 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) and jq, then run the Bash example above. The screening goes from blocked to ready and back when you undo the subtitle check. It runs in a temporary home directory, without an account or model.
 
-Pair [core 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) with [Desktop 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0). Check `--build-info` on both for IPC 13. Stop all writers and verify your backup before upgrading. A 0.11.0 SQLite workspace opens in place. Review pending plans again. If a reply is lost, look up the original request before considering another write.
-
-On Linux, run `mcbtodo workspace init Work` once for a new workspace, then `mcbtodo serve`. In another terminal, run `mcbtodo add 'Check the meeting date'` and `mcbtodo next`. Use `mcbtodo tui` for the terminal workbench. On macOS and portable Windows builds, place the matching core beside the desktop application. The Windows MSI includes a private core by default. Keep Windows workspaces on local NTFS.
+[Check the matching client and back up first](docs/compatibility.md) before upgrading an existing workspace. For a lost reply, keep the original request ID and look up its receipt before deciding what to do next.
 
 ## 开发
 
-[贡献指南](CONTRIBUTING.md) · [工程检查](docs/engineering.md) · [客户端 SDK](docs/client-sdk.md) · [架构与存储](docs/architecture.md) · [Meros 集成](docs/meros-integration.md) · [产品蓝图](docs/blueprint-review.md)
+[贡献与复现](CONTRIBUTING.md) · [18 个 Rust 包](docs/packages.md) · [工程检查](docs/engineering.md) · [架构与存储](docs/architecture.md) · [Meros 集成](docs/meros-integration.md) · [设计方向](docs/blueprint-review.md)
 
 [Apache-2.0](LICENSE) · [第三方材料](docs/third-party-notices.md) · [安全报告](SECURITY.md)

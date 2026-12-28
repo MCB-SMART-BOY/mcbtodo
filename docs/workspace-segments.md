@@ -4,28 +4,41 @@
 
 ## 在 SQLite 工作区操作
 
-下例假设工作区已经初始化，用当前工作区时区解读没有偏移的本地时刻。
+在[影展练习](first-project.md#建一间临时放映室)撤回完成后，字幕还要分两次核对。本例复用原工作和 `film` 函数。换了终端先按该页恢复演练目录和函数。**不要去掉 `film` 换成裸命令**，那可能写入你平时的库。
 
-```sh
-report=$(mcbtodo add '撰写报告' --ids)
-mcbtodo due "$report" 2027-01-08
-mcbtodo schedule "$report" 2027-01-05T09:00 10:30
-mcbtodo schedule "$report" 2027-01-07T15:00 17:00 --append
-mcbtodo show "$report"
-mcbtodo move "$report" 2027-01-07T16:00 18:00 --from 2027-01-07T15:00 --until 17:00
-mcbtodo today --date 2027-01-07 --json
+```bash
+film workspace head
+film why 核对字幕
 ```
+
+核对根编号。若只做完命令行演练，进度应为 `#4`，字幕显示 `[ready]  unscheduled`。用下面的命令安排周二和周四，推迟周四的时段。没有偏移的时刻按工作区时区解读。
+
+```bash
+film due 核对字幕 2027-01-08
+film schedule 核对字幕 2027-01-05T09:00 10:30
+film schedule 核对字幕 2027-01-07T15:00 17:00 --append
+film show 核对字幕
+film move 核对字幕 2027-01-07T16:00 18:00 --from 2027-01-07T15:00 --until 17:00
+film today --date 2027-01-07 --json
+film why 全片试放
+```
+
+周四改为 16:00–18:00，周二不动。排期本身不会完成工作，试放仍受阻。
 
 - 首次排期可直接指定起止时间。再次添加需带 `--append`，避免把误重试当成新时段。可以在 `schedule` 和 `move` 后加 `--preview --json` 查看差异，再用原参数和 `--confirm PROOF` 确认同一次预览。
 - 多段时使用 `--from` 选中要移动或删除的原段。可加 `--until` 一起核对原终点。跨日请提供完整的结束日期。夏令时回拨出现两次的本地时刻须给出明确 UTC 偏移。
 - 一项工作最多安排 32 段。每段时长必须大于零且不超过 366 天。前一段的终点可以等于下一段的起点。同一工作内的重叠和重复会被拒绝，不同工作的时间可以并行。
 - 完成后，今日待办和空档建议不再把这项工作视为待处理。用 `show`、桌面日历和手账回看原安排。已结束的工作须先重新打开才能改期。
 
-例如，只撤掉周四的写作时段，可以先运行下面的命令。需要恢复时，使用保存回执里的 `commit` 运行 `mcbtodo undo COMMIT`。工作若已有后续修改，先核对最新版本。
+只撤掉周四时段并保留回执。`show` 应只剩周二时段，截止日仍是 8 日。需要恢复时，先按[撤回流程](first-project.md#撤回一次完成)用 `removed.json` 的 `commit` 预览，检查冲突，再决定是否确认。
 
-```sh
-mcbtodo unschedule "$report" --from 2027-01-07T16:00 --json
+```bash
+film unschedule 核对字幕 --from 2027-01-07T16:00 --json > removed.json
+film show 核对字幕
+film workspace head | jq .seq
 ```
+
+从第 4 次提交开始，四次排期相关修改和一次移除后，末行应为 `9`。若中间收到拒绝，重读 `film show 核对字幕` 核对已有时段，别整段重跑。
 
 ## 在 Desktop 操作
 
