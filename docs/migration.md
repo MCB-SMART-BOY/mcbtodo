@@ -154,7 +154,7 @@ HOME="$trial/restored" mcbtodo doctor
 
 ## 判断能否迁移
 
-下面的转换只适用于 Markdown 文件之间的迁移。导入单根 SQLite 仍是[目标架构](vault-architecture.md#现有-vault-的一次性迁移)。旧 Markdown 库可以同时包含 Task、WorkUnit 和原生 WorkItem。从仓库根目录复制[固定回归输入](../tests/fixtures/vault/)到临时目录后演练。检查自己的数据时，把 `vault` 设为上面的恢复副本，并使用实际时区。报告可能含完整正文和事件，按原库权限保管。
+下面的转换只适用于 Markdown 文件之间的迁移。导入单根 SQLite 仍是[目标架构](vault-architecture.md#现有-vault-的一次性迁移)。旧 Markdown 库可以同时包含 Task、WorkUnit 和原生 WorkItem。从仓库根目录复制[固定回归输入](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/vault)到临时目录后演练。检查自己的数据时，把 `vault` 设为上面的恢复副本，并使用实际时区。报告可能含完整正文和事件，按原库权限保管。
 
 ```sh
 scratch=$(mktemp -d)

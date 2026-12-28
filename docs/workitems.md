@@ -1,6 +1,6 @@
 # 工作区、原生 WorkItem 与直接编辑
 
-新根的创建、排期和完成见[单根 SQLite 指南](workspace-root.md)。本文记录[旧 Markdown 布局](vault-markdown.md)下的 Tasks 与 Projects 面板、原生 WorkItem 字段和直接编辑命令。请在临时 HOME 和[固定回归输入](../tests/fixtures/vault/)的副本里试用。示例里的 UUID 和 revision 占位符须换成实际查询结果。
+新根的创建、排期和完成见[单根 SQLite 指南](workspace-root.md)。本文记录[旧 Markdown 布局](vault-markdown.md)下的 Tasks 与 Projects 面板、原生 WorkItem 字段和直接编辑命令。请在临时 HOME 和[固定回归输入](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/vault)的副本里试用。示例里的 UUID 和 revision 占位符须换成实际查询结果。
 
 [跨类型工作项查询](workitem-query.md)覆盖筛选、排序、保存视图、编辑和批量移动。`mcbtodo query` 与工作台的 `mcbtodo next` 有各自的对象范围。
 
@@ -20,7 +20,7 @@
 
 Undo 保存本次 TUI 会话最近 32 项可逆变更，包括属性表单保存和工作区内支持逆向转换的状态变更。先用 `u` 查看目标，再按 `Enter` 确认或 `Esc` 取消。创建、依赖、提案和工作流审批均有各自的操作路径。撤销与修改都校验观察到的 revision。属性表单遇到冲突会保留草稿，可复制草稿内容并退出表单，再从新修订重新打开。
 
-默认及项目范围查询各取前 50 条结果。可用 Saved Views 缩小范围。各面板在窄屏上逐个显示，切换键一致。实测步骤、按键数和复现命令见 [Phase 3 工作区证据](../evidence/phase3-pane-workspace/report.md)。
+默认及项目范围查询各取前 50 条结果。可用 Saved Views 缩小范围。各面板在窄屏上逐个显示，切换键一致。实测步骤、按键数和复现命令见 [Phase 3 工作区证据](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase3-pane-workspace/report.md)。
 
 ## 搜索和命令面板
 
@@ -127,7 +127,7 @@ TUI 用 `:saved-view` 选择，或用 `:saved-view open review-next` 直接打�
 
 Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo serve` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 
-以 [Rust OS 回归输入](../tests/fixtures/vault/projects/rust-os/project.md)为参考。每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。常用文档路径如下。
+以 [Rust OS 回归输入](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/vault/projects/rust-os/project.md)为参考。每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。常用文档路径如下。
 
 | 文件 | `schema` |
 | --- | --- |

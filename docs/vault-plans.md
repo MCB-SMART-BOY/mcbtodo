@@ -10,7 +10,7 @@
 
 [应用命令](../crates/application/src/lib.rs)的 `apply_plan` 一次提交一项计划决定。支持修改已有 Project、Task、WorkUnit 的截止日，替换 WorkUnit 的直接前置列表，以及把 WorkUnit 移到同项目的另一个 Task 下。后者修改父引用，保留文件路径和工作单元 UUID。截止日表单和依赖编辑共用[计划校验](../crates/vault/src/persistence/plan.rs)。CLI 的即时设置和清除截止日直接使用锁内版本，已打开的表单和批次仍须提供所读版本。
 
-在仓库根目录执行 `work=$(mktemp -d)`，把下列 JSON 保存为 `"$work/plan.json"`。它对应 [Demo](../tests/fixtures/projection-vault) 两份原始 Markdown 的小写 SHA-256，依赖方向翻转，第二份同时清空截止日。任一字节变化都会令原版本失效。
+在仓库根目录执行 `work=$(mktemp -d)`，把下列 JSON 保存为 `"$work/plan.json"`。它对应 [Demo](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault) 两份原始 Markdown 的小写 SHA-256，依赖方向翻转，第二份同时清空截止日。任一字节变化都会令原版本失效。
 
 ```json
 [

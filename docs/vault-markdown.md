@@ -146,7 +146,7 @@ mcbtodo --vault "$backup/data/.mcbtodo/vault" --timezone Asia/Shanghai \
 
 ## 五、演练边界与验收
 
-2026-12-19 在临时 HOME 内复制[投影样例](../tests/fixtures/projection-vault/)，用开发树的命令执行上面三步。清点覆盖 8 份业务文档，2 个 Task 和 2 个 WorkUnit 均可转换。独立重读核得 4 项工作、1 个周期模板、1 个实例、1 条依赖。切换和回退成功，输入副本的 9 个文件 SHA-256 前后一致。该样本完成事件为零，未提供设备快照。新格式和跨设备接管不在本次验证范围。
+2026-12-19 在临时 HOME 内复制[投影样例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault)，用开发树的命令执行上面三步。清点覆盖 8 份业务文档，2 个 Task 和 2 个 WorkUnit 均可转换。独立重读核得 4 项工作、1 个周期模板、1 个实例、1 条依赖。切换和回退成功，输入副本的 9 个文件 SHA-256 前后一致。该样本完成事件为零，未提供设备快照。新格式和跨设备接管不在本次验证范围。
 
 映射覆盖结构化 UUID 引用。Markdown 正文按原字节保留，移动文档后相对链接的解析结果可能改变，需单独检查。设备目录与 Vault 是否来自同一次备份需要由操作者确认。
 

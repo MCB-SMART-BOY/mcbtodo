@@ -49,4 +49,4 @@ cargo xtask aur --build
 cargo xtask aur
 ```
 
-版本取自工作区核心包。工具使用对应的 Git 标签重建源码 tar，比对完整内容，并从标签锁文件核对发行二进制所使用的 SDK。两种架构都要通过来源清单、摘要、ELF 和服务单元检查。全部通过后才根据 [源码模板](PKGBUILD.in) 与 [预编译模板](../aur-bin/PKGBUILD.in) 更新各自的 `PKGBUILD` 和 `.SRCINFO`。命令只修改本地配方，不向 AUR 发布。
+版本取自工作区核心包。工具使用对应的 Git 标签重建源码 tar，比对完整内容，并从标签锁文件核对发行二进制所使用的 SDK。两种架构都要通过来源清单、摘要、ELF 和服务单元检查。全部通过后才根据 [源码模板](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/distro/aur/PKGBUILD.in) 与 [预编译模板](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/distro/aur-bin/PKGBUILD.in) 更新各自的 `PKGBUILD` 和 `.SRCINFO`。命令只修改本地配方，不向 AUR 发布。

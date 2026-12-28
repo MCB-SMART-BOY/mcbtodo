@@ -1,6 +1,6 @@
 # Android GPUI 离线设备验收
 
-[Android signed GPUI](../.github/workflows/android-device.yml) 使用 0.13.0 正式签名候选 APK（code 6），在全新的 Android 35 x86_64 模拟器中验证工作台、同版备份恢复和中文输入。作业只在原仓库的 `main` 分支手动运行。先核对主分支提交，再输入同仓发行附件的数字 ID `asset_id` 和独立记录的 64 位十六进制 `sha256`。
+[Android signed GPUI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/android-device.yml) 使用 0.13.0 正式签名候选 APK（code 6），在全新的 Android 35 x86_64 模拟器中验证工作台、同版备份恢复和中文输入。作业只在原仓库的 `main` 分支手动运行。先核对主分支提交，再输入同仓发行附件的数字 ID `asset_id` 和独立记录的 64 位十六进制 `sha256`。
 
 ## 运行边界
 

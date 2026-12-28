@@ -14,7 +14,7 @@
 
 ## 完成一项工作后，下一项能否开始？
 
-在 Linux AArch64 上用[原 0.7.0 发行程序](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)、[迁移前的源码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/84f813d1b9710efea418c77b54b997ff50015f34)和 0.7.1 构建的 CLI 作对照。为每一版设置独立临时 HOME。各自执行 `mcbtodo init`，再把[同一份示例 Markdown 库](../tests/fixtures/vault)复制到各自的 `~/.mcbtodo/vault/`，启动 `mcbtodo serve` 后执行以下命令。表中省略 `mcbtodo` 前缀。
+在 Linux AArch64 上用[原 0.7.0 发行程序](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)、[迁移前的源码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/84f813d1b9710efea418c77b54b997ff50015f34)和 0.7.1 构建的 CLI 作对照。为每一版设置独立临时 HOME。各自执行 `mcbtodo init`，再把[同一份示例 Markdown 库](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/vault)复制到各自的 `~/.mcbtodo/vault/`，启动 `mcbtodo serve` 后执行以下命令。表中省略 `mcbtodo` 前缀。
 
 | 操作 | 两个版本观察到的结果 |
 | --- | --- |
@@ -27,7 +27,7 @@
 
 ## 导出清单为何不同？
 
-将[投影样例](../tests/fixtures/projection-vault)复制到临时目录，按[投影契约](contracts/mcbtodo-projection-v1.md)在 UTC 的 `2026-11-20T00:00:00Z` 导出。两版写出的 8 条 `records.ndjson` 记录逐字节一致。[清单](contracts/vectors/valid/complete-snapshot/manifest.json)只有 `exporter.version` 和 `snapshot_id` 改变。投影标识包含导出器版本，比较实际内容时还要核对记录、来源和观察时间。
+将[投影样例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault)复制到临时目录，按[投影契约](contracts/mcbtodo-projection-v1.md)在 UTC 的 `2026-11-20T00:00:00Z` 导出。两版写出的 8 条 `records.ndjson` 记录逐字节一致。[清单](contracts/vectors/valid/complete-snapshot/manifest.json)只有 `exporter.version` 和 `snapshot_id` 改变。投影标识包含导出器版本，比较实际内容时还要核对记录、来源和观察时间。
 
 ## 依赖变化
 

@@ -70,7 +70,7 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 
 ### 两份独立编辑怎样得到相同的依赖图
 
-在 Linux ARM64 上，用 [0.7.3 的合并测试](../crates/meros-adapter/tests/constraints.rs)复制两份[同一 Markdown 库](../tests/fixtures/projection-vault)，分别运行正式导出器。第一份新增一个项目，给实现任务的文件改名并将任务标记为完成。第二份新增一项依赖该实现的复核工作，此时复核仍受阻。
+在 Linux ARM64 上，用 [0.7.3 的合并测试](../crates/meros-adapter/tests/constraints.rs)复制两份[同一 Markdown 库](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault)，分别运行正式导出器。第一份新增一个项目，给实现任务的文件改名并将任务标记为完成。第二份新增一项依赖该实现的复核工作，此时复核仍受阻。
 
 测试将复核文件复制到第一份库，再导出合并后的完整快照。由应用在源文件层决定采纳哪些修改。投影消费者每次读取同一库的一份完整快照，缺少的旧记录会被视为删除。它不会自动合并两个库，也不会为同一 UUID 的两个冲突版本选择胜者。
 
@@ -88,7 +88,7 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 
 ### mcbtodo 0.7.0 与 0.7.1 的样例核对记录
 
-这两个版本各用独立临时 HOME，复制[投影样例](../tests/fixtures/projection-vault)到默认 Markdown 库。启动 `mcbtodo serve` 前，将两个工作单元的 `status` 都改为 `todo`。下表中 A 是 `Read Specification`，B 是 `Implement Projection`。命令中的 A、B 代表完整标题或 UUID。
+这两个版本各用独立临时 HOME，复制[投影样例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault)到默认 Markdown 库。启动 `mcbtodo serve` 前，将两个工作单元的 `status` 都改为 `todo`。下表中 A 是 `Read Specification`，B 是 `Implement Projection`。命令中的 A、B 代表完整标题或 UUID。
 
 | 操作 | 两个版本的观察结果 |
 | --- | --- |

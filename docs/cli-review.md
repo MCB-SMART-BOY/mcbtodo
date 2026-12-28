@@ -127,7 +127,7 @@ mcbtodo --scope "$project" workspace apply < "$scratch/request.json"
 
 第一批已实现 `next`、`why`、`show`、`today`、渐进帮助、UUID 与唯一精确标题、结构化输出。现已补齐 `done` 的提交后反馈和 `show`、`why` 的标准输入，以及[整批提交](done-batch.md)。`add --to`、`inbox`、`due`、`schedule`、`move` 已实现。编号持久化、插入和分组仍属后续工作。
 
-现有命令可从仓库根目录用以下只读示例核对[测试库](../tests/fixtures/vault/)的日历、归属和直接边。它们是验收基线。
+现有命令可从仓库根目录用以下只读示例核对[测试库](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/vault)的日历、归属和直接边。它们是验收基线。
 
 ```bash
 cargo run --locked -- --vault tests/fixtures/vault --timezone Asia/Shanghai outline

@@ -20,7 +20,7 @@ Linux 上用独立 HOME 从已发布 0.2.3 生成旧备份，并在原路径换�
 | 增量与并发 | 另以 release 构建运行 5 项 Vault 实验和 9 项应用实验，通过了恢复、捕获、并行分区与批次负载检查 | [测量入口](vault-stages.md)给出复测命令。历史性能数字保留原版本和测量口径 |
 | 安装、升级、重启 | 本地 AUR 构建的工作区冒烟测试通过。从 0.2.1 升至 0.2.3，换用 AUR 构建重启后撤回操作成功，已观察到前置工作恢复可执行，后继重新阻塞 | 限本次受控工作区及版本组合。升级其他旧库前仍需备份与演练 |
 
-以上本地计数来自同日发行验证日志。各组有交叉，不能相加为不同测试总数。[持续集成配置](../.github/workflows/ci.yml)和[发布准备配置](../.github/workflows/release-preparation.yml)记录自动运行的检查。下面的命令在仓库根目录复测当前检出版本。
+以上本地计数来自同日发行验证日志。各组有交叉，不能相加为不同测试总数。[持续集成配置](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/ci.yml)和[发布准备配置](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/release-preparation.yml)记录自动运行的检查。下面的命令在仓库根目录复测当前检出版本。
 
 ```sh
 cargo xtask verify

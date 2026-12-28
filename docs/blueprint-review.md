@@ -57,7 +57,7 @@
 
 ## 产品覆盖和实施顺序
 
-沿用原 [M0–M8 里程碑](design.md)表示产品责任，沿用 [P0–P5](../.agents/workflows/architecture-evolution.md)表示工程依赖。二者交叉，不能相加得到完成率。P0/P1 的 Rust 工具与可重复验收、P2 的共享观察、P3 的关系差分和 DAG 是已有基础。当前主要是 P4 同一工作区内的业务接通。按下面的用户结果排序。
+沿用原 [M0–M8 里程碑](design.md)表示产品责任，沿用 [P0–P5](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/workflows/architecture-evolution.md)表示工程依赖。二者交叉，不能相加得到完成率。P0/P1 的 Rust 工具与可重复验收、P2 的共享观察、P3 的关系差分和 DAG 是已有基础。当前主要是 P4 同一工作区内的业务接通。按下面的用户结果排序。
 
 | 顺序 | 对应目标 | 下一次可独立检验的交付 |
 |---|---|---|

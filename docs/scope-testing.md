@@ -10,7 +10,7 @@
 cargo xtask smoke cluster
 ```
 
-[启动器](../xtask/src/cluster.rs)同时运行 10 台 QEMU 虚拟机。VM 0 到 9 各运行一个非特权账号，UID 为 1000 到 1009。VM 0 另有 UID 2000。11 个账号各有私有 HOME、单根 SQLite 工作区和常驻服务。发布服务器 A 在 VM 0，质检服务器 B 在 VM 5。B 的管理者也以普通成员身份参与 A 的项目。[实测记录](../evidence/scope-cluster/report.md)列出了运行环境和核对结果。
+[启动器](../xtask/src/cluster.rs)同时运行 10 台 QEMU 虚拟机。VM 0 到 9 各运行一个非特权账号，UID 为 1000 到 1009。VM 0 另有 UID 2000。11 个账号各有私有 HOME、单根 SQLite 工作区和常驻服务。发布服务器 A 在 VM 0，质检服务器 B 在 VM 5。B 的管理者也以普通成员身份参与 A 的项目。[实测记录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/scope-cluster/report.md)列出了运行环境和核对结果。
 
 ### 会话与连接
 

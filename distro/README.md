@@ -70,7 +70,7 @@ mcbtodo help today
 
 **下载过 0.12.0 的构建源码包？** 该附件只选取部分文档。要看同版的完整说明，请从[对应 Git 标签的手册](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/README.md)进入。发布件中通知页指向包外的链接可从标签下的[原文](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/docs/third-party-notices.md)打开。源码、工作区测试夹具和发行验证请使用完整 Git 检出。
 
-以下是拆分后的流程。核心和桌面各自从干净的版本标签独立构建。确认 GitHub 上的提交与本地 HEAD 一致。在 Linux 的 x86_64 和 AArch64 主机上分别执行[发布准备](../.github/workflows/release-preparation.yml)和 [CI](../.github/workflows/ci.yml)。以下命令只验证并生成文件，不会上传。请为每次正式发行指定尚不存在的输出目录。
+以下是拆分后的流程。核心和桌面各自从干净的版本标签独立构建。确认 GitHub 上的提交与本地 HEAD 一致。在 Linux 的 x86_64 和 AArch64 主机上分别执行[发布准备](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/release-preparation.yml)和 [CI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/ci.yml)。以下命令只验证并生成文件，不会上传。请为每次正式发行指定尚不存在的输出目录。
 
 ```sh
 cargo xtask publish-plan
@@ -83,12 +83,12 @@ cargo xtask linux-dist --out-dir target/dist
 
 - `crate-check` 用锁定依赖打包、解包编译，检查实际归档的来源提交与许可文件。加 `--publish-dry-run` 预演发布，单独复查已有归档用 `verify-crate-packages`。
 - `source-archive` 从核心标签提交导出核心、SDK 示例、构建输入、锁文件、服务单元、许可与第三方声明。GitHub 自动生成的源码包还包含回归输入等材料，二者的校验值不能混用。
-- `linux-dist` 从源码构建核心，验证沙箱和解包后的 SDK 消费程序，生成核心归档、SDK 归档、来源清单与校验文件。安装依赖见[发行工作流](../.github/workflows/release-preparation.yml)。标签创建前可用 `cargo xtask linux-dist --check` 在干净提交上完成同样的演练，结束时丢弃临时包。开发中可运行 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 单独复测核心。用 `cargo xtask smoke --bin-dir DIR` 可以演练已有程序。核心正式打包不接收外部程序目录。
+- `linux-dist` 从源码构建核心，验证沙箱和解包后的 SDK 消费程序，生成核心归档、SDK 归档、来源清单与校验文件。安装依赖见[发行工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/release-preparation.yml)。标签创建前可用 `cargo xtask linux-dist --check` 在干净提交上完成同样的演练，结束时丢弃临时包。开发中可运行 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 单独复测核心。用 `cargo xtask smoke --bin-dir DIR` 可以演练已有程序。核心正式打包不接收外部程序目录。
 - [Nix 检查](nix/README.md)单独验证核心与隔离工作流。在 macOS 和 Windows 上分别用 `cargo xtask portable-dist --out-dir target/dist` 构建并验证配套核心。另在原生环境运行[SDK 工作区测试](../docs/client-sdk.md#验证与切换)。标签创建前可用 `cargo xtask portable-dist --check` 演练。归档名和真实二进制的架构必须一致。
 
 ### Linux 组合包
 
-在主分支运行 [Linux system packages](../.github/workflows/suite.yml)，`core_tag` 选含完整来源清单的正式核心标签。只填核心标签即可生成核心系统包。可选的 `desktop_tag` 指定已发布桌面。工作流读取两仓的正式资产，核对仓库、标签提交、架构、构建配置、归档和二进制摘要、IPC 与运行要求。核心内置 SDK 版本从该标签的锁文件读取。桌面 SDK 按独立桌面发行源码的 crates.io 锁文件、清单和程序自报信息核对。桌面和 SDK 保持相同的主版本与中版本，补丁版本各自推进。连接时只比较工作区契约，核心及其内置 SDK 允许与桌面所用构建不同。
+在主分支运行 [Linux system packages](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/suite.yml)，`core_tag` 选含完整来源清单的正式核心标签。只填核心标签即可生成核心系统包。可选的 `desktop_tag` 指定已发布桌面。工作流读取两仓的正式资产，核对仓库、标签提交、架构、构建配置、归档和二进制摘要、IPC 与运行要求。核心内置 SDK 版本从该标签的锁文件读取。桌面 SDK 按独立桌面发行源码的 crates.io 锁文件、清单和程序自报信息核对。桌面和 SDK 保持相同的主版本与中版本，补丁版本各自推进。连接时只比较工作区契约，核心及其内置 SDK 允许与桌面所用构建不同。
 
 配对验收使用 `core_tag=v0.12.0` 和 `desktop_tag=v0.13.0`。复验历史组合时使用当时的工具、标签和发行件，分别参见 [IPC 9](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.1/distro/README.md#linux-组合包) 和 [IPC 5](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#linux-组合包) 的打包记录。
 
@@ -104,7 +104,7 @@ cargo xtask core-packages --core-tag v0.12.0 --core-dir target/core --out-dir ta
 
 存在兼容桌面发行时，配对验收还需安装 desktop-file-utils，额外下载桌面系统包和源码，核对来源清单，运行该桌面版本自己的跨客户端窗口测试。用 `cargo xtask core-upgrade-fixture` 在隔离目录构建高一个补丁版本的核心，使用未更换的 SDK 和单独构建的新桌面在临时包数据库中检验双方独立升级、重装、拒绝不匹配的核心以及工作区数据保留。测试构建不发布。两架构的正式归档和独立核心系统包输出为 Actions 产物。完整图形回归和桌面系统包由[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)发布和维护。核心 [Arch 配方](aur/README.md)直接固定核心来源。
 
-[发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
+[发布流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/workflows/release.md)要求检查内容、授权和依赖顺序。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
 
 ## 如何看下方记录
 

@@ -29,9 +29,9 @@
 
 ## 新旧程序的操作对照
 
-在 Linux ARM64 的两个独立临时 HOME 中，用 [0.7.1 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.1) 和 0.7.2 分别初始化并载入同一份[任务示例](../tests/fixtures/vault)。重复[前置任务场景](release-0.7.1.md#完成一项工作后下一项能否开始)。`next`、`why`、`show`、冲突错误及退出码、完成后解锁的 ID 和重启后查询等 12 份输出逐字节一致。传入过期修订仍返回 4，完成「实现 Sv39 页表映射」只解锁「实现地址转换」。
+在 Linux ARM64 的两个独立临时 HOME 中，用 [0.7.1 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.1) 和 0.7.2 分别初始化并载入同一份[任务示例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/vault)。重复[前置任务场景](release-0.7.1.md#完成一项工作后下一项能否开始)。`next`、`why`、`show`、冲突错误及退出码、完成后解锁的 ID 和重启后查询等 12 份输出逐字节一致。传入过期修订仍返回 4，完成「实现 Sv39 页表映射」只解锁「实现地址转换」。
 
-在 UTC 的 `2026-11-20T00:00:00Z` 观察[同一份投影样例](../tests/fixtures/projection-vault)，8 条记录逐字节一致。导出器版本和包含它的快照标识会改变。另在[生命周期测试](../crates/meros-adapter/tests/lifecycle.rs)中将构建失败注入到零次和最后一次插入之后，均保留旧目录、代次与删除记录。取消注入后重试成功。这些故障由测试程序触发。
+在 UTC 的 `2026-11-20T00:00:00Z` 观察[同一份投影样例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault)，8 条记录逐字节一致。导出器版本和包含它的快照标识会改变。另在[生命周期测试](../crates/meros-adapter/tests/lifecycle.rs)中将构建失败注入到零次和最后一次插入之后，均保留旧目录、代次与删除记录。取消注入后重试成功。这些故障由测试程序触发。
 
 ```sh
 cargo test --locked -p mcbtodo-meros-adapter

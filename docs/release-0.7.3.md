@@ -10,7 +10,7 @@
 
 ## 日常操作对照
 
-在 Linux ARM64 上，将 [0.7.2 发行程序](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.2)和 0.7.3 分别放在隔离的临时 HOME 中，使用同一组[任务样例](../tests/fixtures/vault)。查询、过期修改的拒绝与退出码、完成任务后的解锁结果及重启复查共 12 份输出逐字节一致。在 UTC 的 `2026-11-20T00:00:00Z` 导出[同一份投影](../tests/fixtures/projection-vault)，8 条记录逐字节一致。清单只改变导出器版本和快照标识。
+在 Linux ARM64 上，将 [0.7.2 发行程序](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.2)和 0.7.3 分别放在隔离的临时 HOME 中，使用同一组[任务样例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/vault)。查询、过期修改的拒绝与退出码、完成任务后的解锁结果及重启复查共 12 份输出逐字节一致。在 UTC 的 `2026-11-20T00:00:00Z` 导出[同一份投影](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/projection-vault)，8 条记录逐字节一致。清单只改变导出器版本和快照标识。
 
 ## 版本配对
 

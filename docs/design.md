@@ -397,7 +397,7 @@ Space
 
 按[已确定的格式](vault-standard.md)，用户可以用一份普通 `README.md` 描述项目，给其中两项工作共用一份规范，再把测试脚本作为独立资源。Scope 可以没有目录。普通链接、复选框和代码块只承载文本。移动目录不会更改管理归属。首次纳入、缺失、覆盖和改名有歧义时，工作台应当展示候选和冲突。
 
-**现有 Markdown 文件与迁移输入。** 以下保留早期布局及第 7.2、7.3 节的设计示例，供理解旧数据。旧文件见 [Markdown 回归输入](../tests/fixtures/vault/)。[Markdown 布局与转换](vault-markdown.md)说明周期、历史和结构化引用的文件级演练。新的 [SQLite 工作区](workspace-root.md)从空目录生成。
+**现有 Markdown 文件与迁移输入。** 以下保留早期布局及第 7.2、7.3 节的设计示例，供理解旧数据。旧文件见 [Markdown 回归输入](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.0/tests/fixtures/vault)。[Markdown 布局与转换](vault-markdown.md)说明周期、历史和结构化引用的文件级演练。新的 [SQLite 工作区](workspace-root.md)从空目录生成。
 
 ```text
 ~/.mcbtodo/vault/

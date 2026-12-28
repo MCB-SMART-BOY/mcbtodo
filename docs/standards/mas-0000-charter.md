@@ -47,7 +47,7 @@
 
 **TCB 边界**：Kernel 不是唯一可信基。操作系统、权威存储、可信契约注册与必要检查器同样影响保证；高级优化器与 Planner 不进入 TCB，其静态变换正确性由独立规则与证据保证。Kernel 不能证明任意源程序等价。
 
-**当前仓库映射**（现状，不是要求一次性重命名；迁移动线遵循 [架构演进工作流](../../.agents/workflows/architecture-evolution.md)）：
+**当前仓库映射**（现状，不是要求一次性重命名；迁移动线遵循 [架构演进工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/workflows/architecture-evolution.md)）：
 
 | 现有组件 | 逻辑归属 |
 | --- | --- |

@@ -553,7 +553,7 @@ Daemon 作为单写者顺序调用运行仓储。仓储不提供 Watch 或同步
 | Daemon、Worker、IPC 与 systemd 用户服务 | Linux 实现 | 不支持 | 不支持 |
 | 工作流 Agent、Bubblewrap 与桌面通知 | Unix socket、Codex app-server、stdio Agent 插件、Bubblewrap 与 `notify-send`，可用性取决于本地配置及环境 | 不支持这些 Linux 后端 | 不支持这些 Linux 后端 |
 
-[CI 配置](../../.github/workflows/ci.yml)包含两种原生 Linux 发行架构、macOS 与
+[CI 配置](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/ci.yml)包含两种原生 Linux 发行架构、macOS 与
 Windows 原生前台测试，以及独立的交叉类型检查。各测试实际覆盖范围与运行记录见
 [架构验收评估](architecture-assessment.md#native-ci-verification-follow-up-2026-11-23)。
 `notify-send` 的 helper 测试覆盖提交行为。实际桌面通知显示需要桌面会话验收。

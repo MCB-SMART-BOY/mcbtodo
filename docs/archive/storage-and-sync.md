@@ -491,7 +491,7 @@ receipt, trace, artifact and advancement commit in one SQLite transaction.
 On restart a new attempt can reconcile only the still-pending logical effect.
 Any previous attempt is fenced out of state updates.
 
-The [historical Vault fixture](../../tests/fixtures/workflow-history/README.md)
+The [historical Vault fixture](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workflow-history/README.md)
 records an approval and conditional report run from `a429008`. The regression
 compares the ordered trace, waiting and terminal states, artifact, WorkUnit
 binding, completion evidence and pending proposal. Other valid v1 snapshots
@@ -725,4 +725,4 @@ published retry syncs the root and reports zero writes. Keep a private backup
 for recovery from storage failure and pause non-cooperating filesystem writers
 while applying. The Linux tests check process interruption and restart. See
 the recorded platform and failure-window coverage in the
-[Phase 8 acceptance](../../evidence/phase8-logical-sync/report.md).
+[Phase 8 acceptance](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase8-logical-sync/report.md).

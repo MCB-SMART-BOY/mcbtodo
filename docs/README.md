@@ -60,7 +60,7 @@
 | 直接关系、图服务和持久化分别归谁 | [Meros 接入](meros-integration.md) → [Runtime 分区与提交](meros-runtime.md) → [存储与同步](storage-and-sync.md) |
 | 写适配器或外部工具需要什么 | [Agent 适配器](agent-adapter.md) · [现有只读投影契约](contracts/mcbtodo-projection-v1.md) |
 | Android 工作台如何验收 | [GPUI 全新安装、离线写入、中文输入和同版备份恢复](android-device.md) |
-| 已经验证到哪一步 | [架构验收](architecture-assessment.md) · [按场景查实测报告](../evidence/README.md) · [原始长文与历史记录](archive/README.md) |
+| 已经验证到哪一步 | [架构验收](architecture-assessment.md) · [按场景查实测报告](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/README.md) · [原始长文与历史记录](archive/README.md) |
 
 ## Vault 与 Scope
 
@@ -79,15 +79,17 @@
 
 ## 参与开发
 
+离线阅读请从这份手册的相对链接进入。测试用例库、基准报告、历史验收数据、CI 和仓库协作规则链接到线上版本。运行完整检查时需要检出整个仓库，遵循所检出版本的 `.agents/` 规则与 `.github/` 配置。已下载 0.12.0 构建源码包的读者见[同版文档位置](../distro/README.md#release-source)。
+
 [贡献指南](../CONTRIBUTING.md) · [包名与程序](naming.md) · [依赖维护](dependency-maintenance.md) · [许可](licensing.md) · [第三方通知](third-party-notices.md) · [安全报告](../SECURITY.md)
 
-[CI](../.github/workflows/ci.yml)执行测试，[发布准备](../.github/workflows/release-preparation.yml)生成待核验材料。发行路径分为 [crates.io 和三平台归档](../distro/README.md)、[AUR](../distro/aur/README.md)与 [Nix 配方](../distro/nix/README.md)。
+[CI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/ci.yml)执行测试，[发布准备](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/release-preparation.yml)生成待核验材料。发行路径分为 [crates.io 和三平台归档](../distro/README.md)、[AUR](../distro/aur/README.md)与 [Nix 配方](../distro/nix/README.md)。
 
 ### 仓库协作流程
 
-开发助手的[共享规则](../.agents/instructions.md)、[说明](../.agents/README.md)与[注册表](../.agents/registry.toml)约束仓库工作。产品里的 Agent 使用上方的 MCP 与适配器指南。
+开发助手的[共享规则](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/instructions.md)、[说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/README.md)与[注册表](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/registry.toml)约束仓库工作。产品里的 Agent 使用上方的 MCP 与适配器指南。
 
-从[开发助手目录](../.agents/README.md)选择流程和技能，使用 `cargo xtask agent list` 查看当前路由。测试、基准与交付边界见[工程手册](engineering.md)。
+从[开发助手目录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/README.md)选择流程和技能，使用 `cargo xtask agent list` 查看当前路由。测试、基准与交付边界见[工程手册](engineering.md)。
 
 同一条命令的完整示例放在对应操作指南。架构页负责解释实现，验收记录保留输入、环境与局限。新增指南时在这里按用户要做的事登记，并在对应版本实跑。
 

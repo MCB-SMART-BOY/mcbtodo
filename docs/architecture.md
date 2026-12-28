@@ -97,11 +97,11 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 | 进程间消息和客户端 | [protocol](../crates/protocol/src/lib.rs)、[client](../crates/client/src/lib.rs)、[platform](../crates/platform/src/lib.rs) | [客户端测试](../crates/client/tests/views_ipc.rs)覆盖分帧和基线 |
 | 交互、显示、快捷键 | [CLI 和 MCP](../apps/mcbtodo/src/lib.rs)、[TUI](../crates/tui/src/lib.rs)、[GUI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/lib.rs) | 客户端保留焦点和未提交表单，提交时带上用户看过的版本 |
 | Workflow、扩展与隔离 | [workflow](../crates/workflow/src/lib.rs)、[ports](../crates/ports/src/lib.rs)、[execution](../crates/execution/src/lib.rs)、[plugin](../crates/plugin/src/lib.rs)、[agent-codex](../crates/agent-codex/src/lib.rs) | 测授权失败、已发送但无回执及重启 |
-| 检查、打包、冒烟测试 | [xtask](../xtask/src/main.rs) | [依赖维护](dependency-maintenance.md)与[发布流程](../.agents/workflows/release.md) |
+| 检查、打包、冒烟测试 | [xtask](../xtask/src/main.rs) | [依赖维护](dependency-maintenance.md)与[发布流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.agents/workflows/release.md) |
 
 ## 平台验证范围
 
-[持续集成](../.github/workflows/ci.yml)在 Linux AArch64 与 x86_64 检查核心与沙箱，在 macOS ARM64 与 Windows x86_64 运行[原生客户端检查](../xtask/src/engineering.rs)，包括 SQLite 写入与重开、丢失回执后的重试和配套 SDK 的多窗口数据刷新。三端均能用 `whoami`、`user list`、`grants`、`session list`、`audit` 核对副本。[恢复检查](../xtask/src/recovery.rs)用同一次构建创建临时工作区，验证备份恢复、原件保护和未知格式拒绝。[发行流程](../.github/workflows/release-preparation.yml)面向三平台的 x86_64 和 ARM64。桌面仓库[单独构建与验证](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/actions)。SDK 集成测试不覆盖窗口绘制、输入法或系统安装。实际执行结果见对应提交的工作流记录。
+[持续集成](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/ci.yml)在 Linux AArch64 与 x86_64 检查核心与沙箱，在 macOS ARM64 与 Windows x86_64 运行[原生客户端检查](../xtask/src/engineering.rs)，包括 SQLite 写入与重开、丢失回执后的重试和配套 SDK 的多窗口数据刷新。三端均能用 `whoami`、`user list`、`grants`、`session list`、`audit` 核对副本。[恢复检查](../xtask/src/recovery.rs)用同一次构建创建临时工作区，验证备份恢复、原件保护和未知格式拒绝。[发行流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/release-preparation.yml)面向三平台的 x86_64 和 ARM64。桌面仓库[单独构建与验证](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/actions)。SDK 集成测试不覆盖窗口绘制、输入法或系统安装。实际执行结果见对应提交的工作流记录。
 
 Daemon、Worker、systemd、桌面通知适配器和外部 Agent 的运行目标是 Linux。Linux、macOS 与 Windows 的桌面通过配套核心处理[单根 SQLite 离线升级、备份和恢复](migration.md)。操作前释放写锁，升级和恢复均写到新目录。Windows 只支持本机 NTFS 卷。Markdown 备份和私有提案仅适用于 Unix。其他移植项目见 [#27](https://github.com/MCB-SMART-BOY/mcbtodo/issues/27)。
 

@@ -166,7 +166,7 @@ recurrence exceptions, offset and midnight behavior, legacy Calendar and
 Focus compatibility, and all-or-nothing rejection after Busy or revision
 changes. The product and Runtime joint candidate still owns scheduling
 proposal durability, TUI/IPC/MCP parity, and the complete Case 2 and Case 3
-journeys. See the [fixed-SHA evidence and handoff](../../evidence/phase4-scheduling-product/report.md).
+journeys. See the [fixed-SHA evidence and handoff](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase4-scheduling-product/report.md).
 
 ## Phase 8 offline WorkItem exchange (2026-11-30)
 
@@ -176,7 +176,7 @@ The Vault fault harness exercised all-or-none visibility and retry before and
 after directory exchange. Backup and restore retained the active directory.
 Candidate artifact, transport, and durability follow-up for `task_d3216b17adf6`
 is recorded with commands, exits and byte digests.
-[Phase 8 acceptance](../../evidence/phase8-logical-sync/report.md)
+[Phase 8 acceptance](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase8-logical-sync/report.md)
 
 ## §18 Case 2 research-project baseline (2026-11-29)
 
@@ -186,7 +186,7 @@ three-level native outline, exercised a cross-project readiness change, and
 persisted a single native plan. Cycle and stale-revision attempts exited with
 unchanged Vault bytes. The public `--unit` routes rejected the native UUID for
 Focus and Evidence. The legacy WorkUnit recorded both and recovered them
-after restart. The [Case 2 report and raw logs](../../evidence/research-project-case2/report.md)
+after restart. The [Case 2 report and raw logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/research-project-case2/report.md)
 also record the remaining assertions for Phase 4 blocks and Focus and the
 Workflow Artifact association.
 
@@ -200,7 +200,7 @@ timer and workflow history remained readable. The archive extraction test
 overwrote a preexisting destination file. Cargo uninstall left the generated
 user unit in place, and the isolated systemd user-manager probe failed before
 service startup. Final service lifecycle and release acceptance remain open.
-See the [replay, report, and raw evidence](../../evidence/phase8-linux-install/report.md).
+See the [replay, report, and raw evidence](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase8-linux-install/report.md).
 
 ## Phase 2 joint acceptance (2026-11-28)
 
@@ -259,7 +259,7 @@ scoped to its dedicated follow-on task.
   unsealing/tombstones, inbox-linked v1 Task migration, native WorkItem
   calendar time-blocking / recurring rules / focus timer & workflow triggers,
   incremental single-file index updates, and non-Linux daemon parity.
-  [Phase 2 joint acceptance report and raw logs](../../evidence/phase2-joint-acceptance/report.md)
+  [Phase 2 joint acceptance report and raw logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase2-joint-acceptance/report.md)
 
 ## Native WorkItem performance fixture (2026-11-25)
 
@@ -268,7 +268,7 @@ Projects in two isolated Vaults with equal normalized tree digests. The rebuilt
 Linux AArch64 #34 release CLI exported the full native and mixed WorkItem UUID
 sets, and its MCP project tool exported all five Project UUIDs. A real PTY
 verified calendar, search and focused Outline output. The pinned fixture and
-replay instructions are in the [benchmark guide](../../benchmarks/native-workitems/README.md).
+replay instructions are in the [benchmark guide](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/benchmarks/native-workitems/README.md).
 Performance thresholds and post-write timings are evaluated against the joint
 Phase 2/3/8 candidates.
 
@@ -379,7 +379,7 @@ archives, retained Workflow history and proposal records, completion trigger
 delivery, and rollback. A fixture process exited between v1 removal and v2
 publication. Separate injected apply and rollback I/O failures exercised the
 reported transaction and recovery path. The fixed inputs, raw log locations
-and coverage boundaries are in the [acceptance report](../../evidence/workitem-migration-apply/report.md).
+and coverage boundaries are in the [acceptance report](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/workitem-migration-apply/report.md).
 
 ### Native WorkItem dependency editing (2026-11-25)
 
@@ -390,7 +390,7 @@ intervening CLI write. Vault byte hashes, inodes and modification times
 matched before and after the rejection. The mixed-schema and legacy workflow
 regressions passed, along with workspace smoke, example Vault validation and
 the 771-test workspace check. Commands, outcomes and local PTY evidence are
-indexed in the [acceptance report](../../evidence/native-workitem-dependencies/report.md).
+indexed in the [acceptance report](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/native-workitem-dependencies/report.md).
 
 ### WorkItem migration preview (2026-11-25)
 
@@ -400,7 +400,7 @@ previews and error paths. Mixed CLI and MCP reads matched the accepted
 unified reader. The fixture verified published workflow revisions,
 completion facts, Evidence, trigger progress and proposal revisions
 across preview and backup/restore. The workspace check passed. See the
-[acceptance report](../../evidence/workitem-migration-preview/report.md) for
+[acceptance report](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/workitem-migration-preview/report.md) for
 the fixed inputs, test commands and compatibility scope.
 
 ### Graph dependency commands (2026-11-23)
@@ -477,7 +477,7 @@ remain design targets.
 | CLI and TUI select different routes | `main.rs::run` uses local `VaultQueries` for CLI calendar, Outline and Graph by default. The CLI test `calendar_explicit_daemon_route_does_not_silently_read_the_local_vault` covers the explicit IPC route with the service absent. TUI startup still calls `Vault::load`. On Linux, `is_daemon_vault` selects `DaemonViews` by canonical default-Vault identity. [CLI entry](../../apps/mcbtodo/src/main.rs), [CLI tests](../../apps/mcbtodo/tests/cli.rs), [TUI entry](../../crates/tui/src/tui/mod.rs), [route selector](../../crates/tui/src/tui/creation.rs) |
 | Default-Vault Inbox and Graph use IPC | `Server::reply` handles Inbox triage and Graph preview and confirmation. Socket regressions cover stale revisions, lock conflicts and writes. TUI regressions exercise Inbox and Graph items absent from its startup snapshot. The local Graph cache regression applies to the local route. [Daemon dispatcher](../../apps/mcbtodo-daemon/src/server.rs), [socket tests](../../apps/mcbtodo-daemon/src/server_tests.rs), [Inbox tests](../../crates/tui/src/tui/inbox_tests.rs), [Graph tests](../../crates/tui/src/tui/calendar_tests.rs) |
 | Daemon runtime state and Vault data have separate owners | `Server::open` wires workflow and focus repositories. `VaultStore::import_work_unit_completion` publishes through the Vault completion-intent path with workflow delivery disabled for the imported fact. [Daemon startup](../../apps/mcbtodo-daemon/src/server.rs), [Vault persistence](../../crates/vault/src/persistence.rs), [completion journal](../../crates/storage-sqlite/src/completion_journal.rs) |
-| Platform gates | Daemon, Worker transport and Linux execution adapters are gated to Linux. The private proposal queue and backup implementation are gated to Unix. Windows tests check explicit rejection and the MCP read-only tool set. Native CI foreground jobs cover selected behavior independently of the cross-target jobs. [Daemon entry](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/apps/mcbtodo-daemon/src/main.rs), [Worker entry](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/apps/mcbtodo-worker/src/main.rs), [protocol client](../../crates/protocol/src/client.rs), [proposal queue](../../crates/local/src/proposal.rs), [MCP tests](../../apps/mcbtodo/src/mcp/tests.rs), [CI jobs](../../.github/workflows/ci.yml) |
+| Platform gates | Daemon, Worker transport and Linux execution adapters are gated to Linux. The private proposal queue and backup implementation are gated to Unix. Windows tests check explicit rejection and the MCP read-only tool set. Native CI foreground jobs cover selected behavior independently of the cross-target jobs. [Daemon entry](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/apps/mcbtodo-daemon/src/main.rs), [Worker entry](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/apps/mcbtodo-worker/src/main.rs), [protocol client](../../crates/protocol/src/client.rs), [proposal queue](../../crates/local/src/proposal.rs), [MCP tests](../../apps/mcbtodo/src/mcp/tests.rs), [CI jobs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/.github/workflows/ci.yml) |
 
 On Linux AArch64 with Rust 1.100.0, `cargo xtask check` passed with 697
 tests. The example Vault validation, sandbox smoke, systemd user service
@@ -658,7 +658,7 @@ capacity, deadlines, and budget recovery. Proposal review, `Applying`,
 and file persistence remain in Client. Its submission, reviewed apply, and
 file locking paths are the entry points for the follow-up slice. The run
 manifest records the pinned commits, executable hashes, commands, and
-native platform. [Acceptance record](../../evidence/workflow-application/REPORT.md)
+native platform. [Acceptance record](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/workflow-application/REPORT.md)
 
 ## Release preparation refresh (2026-11-23)
 
@@ -956,7 +956,7 @@ slice at the fixed Phase 3 base.
 
 The large-Vault acceptance compares Day, Week, and Month rows with the exact
 application projection and drives release binaries in a Linux PTY.
-[Item 25 report and reproduction commands](../../benchmarks/calendar-month/REPORT.md).
+[Item 25 report and reproduction commands](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/benchmarks/calendar-month/REPORT.md).
 
 ### Shared Outline query over local IPC
 
@@ -2623,7 +2623,7 @@ baseline and kept their bytes during reads and intake replay. It exercised TUI
 approval, CLI revision rejection and receipt replay, and backup and restore into
 a second home. Separate tests injected intent and receipt failures and verified
 ordinary `Applying` fencing and same-hash workflow recovery. See the
-[acceptance report and raw logs](../../evidence/proposal-application/REPORT.md).
+[acceptance report and raw logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/proposal-application/REPORT.md).
 
 ### Proposal commands, 2026-11-24
 
@@ -2826,14 +2826,14 @@ result, and a disconnected daemon. The daemon passed a 32,360-byte page and
 returned an explicit error with empty stdout above the page limit. The smoke
 compared the temporary Vault trees and file digests and verified the empty
 proposal queue. The systemd smoke and example Vault validation also passed.
-[Fixture](../../tests/fixtures/workitem-query/README.md) · [Executable smoke](../../xtask/src/smoke/work_query.rs)
+[Fixture](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workitem-query/README.md) · [Executable smoke](../../xtask/src/smoke/work_query.rs)
 
 The item 11 synthetic Vault yielded 32,500 WorkItems for timing. A release CLI
 process with the OS file cache warm measured P95 591.938 ms over 20 samples.
 Executing the same query in process against one installed snapshot measured
 P95 7.129 ms over 100 samples, including compact serialization. Item 11's
 launch-to-visible-Outline, input-response and cached-redraw measurements cover
-different portions of the system. [Timing recipe](../../benchmarks/workitem-query/README.md)
+different portions of the system. [Timing recipe](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/benchmarks/workitem-query/README.md)
 
 ## Persistent Saved Views (2026-11-27)
 
@@ -2850,7 +2850,7 @@ estimates, a stale Project filter, the Shanghai midnight boundary, the
 monochrome 28×6 picker, and configuration errors. In the conflict scenario,
 a CLI rename won over an open TUI snapshot. Reopening accepted a new TUI
 update, and both copies of the Vault retained their original file and
-directory digests. [Report and logs](../../evidence/workitem-saved-views/report.md)
+directory digests. [Report and logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/workitem-saved-views/report.md)
 
 ## WorkItem editing and text search (2026-11-27)
 
@@ -2864,7 +2864,7 @@ On Linux AArch64, `cargo xtask check` passed 788 tests. Local and
 Daemon-connected PTYs returned the same ordered UUIDs as the CLI and
 exercised native and v1 edits, refreshed values after reopening, retained
 drafts after a conflict at 28×6, and reported a disconnected Daemon.
-[Report and logs](../../evidence/workitem-edit-search/report.md)
+[Report and logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/workitem-edit-search/report.md)
 
 ### Versioned Action Registry in Application, 2026-11-27
 
@@ -2883,14 +2883,14 @@ commit. Real CLI and Daemon execution produced revision
 The lookup emitted `exists: true` and the text action emitted the report
 body. The smoke compared all five steps after restart and exercised a
 second revision with a missing project. The publication regression replays
-every prefix of the captured history. [Action execution fixture](../../tests/fixtures/workflow-action-registry/README.md)
+every prefix of the captured history. [Action execution fixture](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workflow-action-registry/README.md)
 
 The historical smoke resumed the same waiting run from both the
 ProposalService baseline and the original `a429008` binaries. It matched
 the historical revision, ordered trace, artifact, WorkUnit Evidence,
 completion event, and pending proposal. The current Daemon rejected an
 Action manifest with a mismatched contract and a valid outer digest.
-[Published v1 history fixture](../../tests/fixtures/workflow-history/README.md)
+[Published v1 history fixture](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workflow-history/README.md)
 
 Focused regressions covered typed input and output rejection, exact
 revision-scoped script authorization, human approval for Agent-descended
@@ -2929,7 +2929,7 @@ and occupying the destination while the stage still existed each yielded
 `outcome_unknown` and preserved the manual change. The focused SQLite tests
 also covered stale and duplicate attempts, rollback on receipt insert
 failure, cancellation of pending recovery, and malformed receipt rejection.
-[Crash fixture and commands](../../tests/fixtures/workflow-effect-receipts/README.md)
+[Crash fixture and commands](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workflow-effect-receipts/README.md)
 
 The default CLI, Daemon and Worker builds passed `cargo xtask agent validate`,
 `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (762 tests), example Vault
@@ -2976,7 +2976,7 @@ counts and clearing, preview, cancellation, concurrent stale rejection (both
 visible and hidden targets) with zero writes and fresh retry across mixed v1/v2
 records, cycle/wrong-Project/archived rejections, subtree moves with descendant
 inheritance, and recovery verified after reopening a fresh PTY.
-[Report and logs](../../evidence/workitem-batch-move-recovery/report.md)
+[Report and logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/workitem-batch-move-recovery/report.md)
 
 ## Phase 3 Proposal command registry (2026-11-28)
 
@@ -2988,7 +2988,7 @@ session continue to own confirmation, review conflicts and publication.
 The Linux AArch64 rerun covers standalone and Daemon-connected PTYs, compact
 and high-contrast layouts, Unicode, unchanged Vault bytes on rejection and
 exact workflow revision publication from Applying.
-[Candidate and acceptance logs](../../evidence/phase3-command-registry/report.md)
+[Candidate and acceptance logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase3-command-registry/report.md)
 
 ## Phase 3 Modal Keymap and Command Hints (2026-11-29)
 
@@ -3011,7 +3011,7 @@ covering local Vault and isolated Daemon stale-screen single-key rejection,
 command swaps, remapping, full-keyboard workflows, Help consistency,
 cancellation, proposal confirmation, Unicode text entry, `28×6` narrow layout,
 high-contrast colors, and `NO_COLOR`.
-[Candidate, PTY script, and acceptance logs](../../evidence/phase3-modal-keymap/report.md)
+[Candidate, PTY script, and acceptance logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase3-modal-keymap/report.md)
 
 ## Native WorkItem completion history (2026-11-28)
 
@@ -3048,7 +3048,7 @@ Tasks rows on first entry via Daemon. Complete Outline IPC took 54.410 ms P95.
 The longest sampled ordinary render was 6.209 ms against 16.7 ms. The candidate
 also passed default-parallel Vault and workspace tests, the example Vault,
 sandbox, and Linux systemd user-service smoke. See the
-[Phase 3 joint report](../../evidence/phase3-joint-acceptance/report.md) for the
+[Phase 3 joint report](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase3-joint-acceptance/report.md) for the
 fixed source, timing bounds, commands, and platform coverage.
 
 ## Workflow v2 typed system and `work.query@1` read adapter (2026-11-29)
@@ -3075,7 +3075,7 @@ confirming legacy v1 workflow, Action, approval, and Effect Intent/Receipt
 gates remain intact. v2 DSL/IR publication, `workflow-versioned.sqlite3`, and
 `ForEach`/`Join`/`Wait` runtime execution remain for the formal v2 publication
 and execution task.
-[Report, real outputs, and logs](../../evidence/phase5-workflow-typed-query/report.md)
+[Report, real outputs, and logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase5-workflow-typed-query/report.md)
 
 ## Phase 5 Workflow node acceptance baseline (2026-11-29)
 
@@ -3088,12 +3088,12 @@ typed results against a synthetic Vault. The CLI and Daemon rejected the v2
 graph schema, leaving product publication, execution and independent v2
 control behavior open for the joint candidate. The runner exited 0, with
 workspace tests and the loopback relay test run in separate offline
-environments. [Node matrix, runner and logs](../../evidence/phase5-node-acceptance/report.md)
-· [Joint-candidate checklist](../../evidence/phase5-node-acceptance/joint-candidate.md)
+environments. [Node matrix, runner and logs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase5-node-acceptance/report.md)
+· [Joint-candidate checklist](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/evidence/phase5-node-acceptance/joint-candidate.md)
 
 ## Case 4 offline research workflow (2026-11-29)
 
 The synthetic square-series fixture exercises the published Workflow through
 the CLI, Daemon, sandbox Worker and offline Unix Agent. The acceptance
 capture records the tested revision, raw traces, process exits and replay
-results. [Fixture and joint-candidate replay](../../tests/fixtures/workflow-case4/README.md).
+results. [Fixture and joint-candidate replay](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.0/tests/fixtures/workflow-case4/README.md).
