@@ -104,6 +104,18 @@ fn interactive_alone_never_selects_an_installed_adapter() -> Result<()> {
     assert_eq!(desk.agent_choices(), ["local"]);
     assert!(desk.send("/agent helper").is_err());
     assert!(desk.services("codex").is_err());
+    assert!(desk.service_options("pi").is_err());
+    let service = ModelService {
+        id: Id::new_v4(),
+        name: "loopback".into(),
+        endpoint: "http://127.0.0.1:11434".into(),
+        model: "local".into(),
+        default: false,
+    };
+    assert!(
+        desk.save_service_binding("pi", None, &service, &[])
+            .is_err()
+    );
     assert!(desk.native_program("opencode").is_err());
     assert_eq!(desk.agent_name(), "local");
     assert!(desk.send("/ask hello").is_err());

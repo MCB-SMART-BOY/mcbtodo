@@ -791,6 +791,18 @@ impl Desk {
     pub fn services(&self, _: &str) -> Result<Vec<ModelService>> {
         Self::unsupported_agent()
     }
+    pub fn service_options(&self, _: &str) -> Result<Vec<(ModelService, Vec<String>)>> {
+        Self::unsupported_agent()
+    }
+    pub fn save_service_binding(
+        &self,
+        _: &str,
+        _: Option<&ModelService>,
+        _: &ModelService,
+        _: &[String],
+    ) -> Result<ModelService> {
+        Self::unsupported_agent()
+    }
     pub fn save_service(
         &self,
         _: &str,
