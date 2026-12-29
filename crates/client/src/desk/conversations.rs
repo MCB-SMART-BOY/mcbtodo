@@ -61,6 +61,61 @@ struct ModelHint {
     personal: bool,
 }
 
+impl Conversation {
+    /// Return the same label for a pending prompt and its saved transcript.
+    /// Pass the original user text, never an expanded request or a tool result.
+    pub fn suggested_title(message: &str) -> Option<String> {
+        let line = message.trim();
+        let text = line
+            .strip_prefix("/ask --focus ")
+            .or_else(|| line.strip_prefix("/ask "))
+            .unwrap_or(line);
+        // Generated attachment receipts and expanded materials do
+        // not belong in the title. Keep the saved question intact.
+        let text = text.split_once("\n\n【").map_or(text, |(q, _)| q);
+        let text = if text.ends_with(" · 原件不随消息保存〕") {
+            text.rsplit_once("\n〔本轮附件 · ").map_or(text, |(q, _)| q)
+        } else {
+            text
+        };
+        if let Some(first) = text.lines().next() {
+            if first.starts_with("> 前文摘录 · ") {
+                return Some("接续会话".into());
+            }
+            if let Some(work) = first.strip_prefix("> 工作交接 · ")
+                && let Some((name, _)) = work.rsplit_once("   #")
+            {
+                let name: String = name.chars().filter(|c| !c.is_control()).take(31).collect();
+                return Some(format!("交接 · {name}"));
+            }
+        }
+        match split(text).0 {
+            "/today" => Some("当日安排".into()),
+            "/next" => Some("下一步".into()),
+            "/notes" => Some("范围说明".into()),
+            "/why" => Some("前置工作".into()),
+            "/review" => Some("复核计划".into()),
+            "/agent" | "/help" | "/focus" => None,
+            _ => {
+                // The label may be visible even when the transcript is hidden.
+                // Treat quote-only prompts as references, not as titles.
+                let source = text
+                    .lines()
+                    .map(str::trim)
+                    .find(|s| !s.is_empty() && !s.starts_with("> ") && *s != ">")
+                    .unwrap_or("引用消息");
+                Some(
+                    source
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(36)
+                        .collect(),
+                )
+            }
+        }
+    }
+}
+
 impl Chat {
     fn new() -> Self {
         Self {
@@ -78,42 +133,7 @@ impl Chat {
             self.messages
                 .iter()
                 .filter(|m| m.user)
-                .find_map(|m| {
-                    let line = m.text.trim();
-                    let text = line
-                        .strip_prefix("/ask --focus ")
-                        .or_else(|| line.strip_prefix("/ask "))
-                        .unwrap_or(line);
-                    // Generated attachment receipts and expanded materials do
-                    // not belong in the title. Keep the saved question intact.
-                    let text = text.split_once("\n\n【").map_or(text, |(q, _)| q);
-                    let text = if text.ends_with(" · 原件不随消息保存〕") {
-                        text.rsplit_once("\n〔本轮附件 · ").map_or(text, |(q, _)| q)
-                    } else {
-                        text
-                    };
-                    if let Some(first) = text.lines().next() {
-                        if first.starts_with("> 前文摘录 · ") {
-                            return Some("接续会话".into());
-                        }
-                        if let Some(work) = first.strip_prefix("> 工作交接 · ")
-                            && let Some((name, _)) = work.rsplit_once("   #")
-                        {
-                            let name: String =
-                                name.chars().filter(|c| !c.is_control()).take(31).collect();
-                            return Some(format!("交接 · {name}"));
-                        }
-                    }
-                    match split(text).0 {
-                        "/today" => Some("当日安排".into()),
-                        "/next" => Some("下一步".into()),
-                        "/notes" => Some("范围说明".into()),
-                        "/why" => Some("前置工作".into()),
-                        "/review" => Some("复核计划".into()),
-                        "/agent" | "/help" | "/focus" => None,
-                        _ => Some(text.chars().filter(|c| !c.is_control()).take(36).collect()),
-                    }
-                })
+                .find_map(|m| Conversation::suggested_title(&m.text))
                 .unwrap_or_else(|| "新对话".into())
         });
         Conversation {

@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn first_question_does_not_leak_pasted_quotes_into_the_tab_or_the_archive_title() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let head = cursor();
+    let mut desk = open(home.path(), head.clone(), Id::new_v4(), head.root);
+    for (message, expected) in [
+        ("> 核对第一轮\n> 私人材料\n\n标出时间差", "标出时间差"),
+        ("正文在前\n\n> 私人材料", "正文在前"),
+        ("> 只是一段引用\n> 附注", "引用消息"),
+        (
+            "> 工作交接 · 附件   #abcdabcd · 修订 2\n> 交接核对码",
+            "交接 · 附件",
+        ),
+    ] {
+        desk.send("/chat-new")?;
+        desk.send(message)?;
+        assert_eq!(desk.conversations()[0].title, expected);
+        assert_eq!(desk.messages[0].text, message);
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_title_keeps_the_handoff_title_without_its_receipt_or_private_body() -> Result<()> {
     let home = tempfile::tempdir()?;
     let head = cursor();
