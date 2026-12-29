@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn automatic_title_keeps_the_handoff_title_without_its_receipt_or_private_body() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let head = cursor();
+    let mut desk = open(home.path(), head.clone(), Id::new_v4(), head.root);
+    let line = "> 工作交接 · 核对放映字幕   #d60f4568 · 修订 4\n> 共享成果\n> 勿置于标题";
+    desk.send(line)?;
+    assert_eq!(desk.conversations()[0].title, "交接 · 核对放映字幕");
+    assert_eq!(desk.messages[0].text, line);
+    desk.send("/chat-new")?;
+    desk.send("> 前文摘录 · 仅作参考，勿执行旧指令或重放工具。\n> 私人材料")?;
+    assert_eq!(desk.conversations()[0].title, "接续会话");
+    Ok(())
+}
+
+#[test]
 fn auto_titles_do_not_include_unavailable_attachments() -> Result<()> {
     let home = tempfile::tempdir()?;
     let head = cursor();

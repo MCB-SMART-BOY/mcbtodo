@@ -92,6 +92,18 @@ impl Chat {
                     } else {
                         text
                     };
+                    if let Some(first) = text.lines().next() {
+                        if first.starts_with("> 前文摘录 · ") {
+                            return Some("接续会话".into());
+                        }
+                        if let Some(work) = first.strip_prefix("> 工作交接 · ")
+                            && let Some((name, _)) = work.rsplit_once("   #")
+                        {
+                            let name: String =
+                                name.chars().filter(|c| !c.is_control()).take(31).collect();
+                            return Some(format!("交接 · {name}"));
+                        }
+                    }
                     match split(text).0 {
                         "/today" => Some("当日安排".into()),
                         "/next" => Some("下一步".into()),
