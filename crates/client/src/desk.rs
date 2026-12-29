@@ -52,7 +52,7 @@ pub use agent::{
 mod batch;
 mod conversations;
 use conversations::Chats;
-pub use conversations::{Conversation, Tool};
+pub use conversations::{Conversation, EarlierChange, EarlierLine, EarlierText, Tool};
 pub mod environment;
 pub mod journal;
 pub use batch::{place_block, shift_block};

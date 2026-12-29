@@ -110,7 +110,7 @@ impl Desk {
             Ok(())
         };
         let entries = if let Some(storage) = self.storage()? {
-            let (entries, stamp) = storage.update(append)?;
+            let (entries, stamp, _) = storage.update(append)?;
             self.chats.stamp = Some(stamp);
             entries
         } else {

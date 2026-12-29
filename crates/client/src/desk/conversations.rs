@@ -5,6 +5,8 @@ use anyhow::{Context, Result, ensure};
 use mcbtodo_platform::private_file;
 use serde::{Deserialize, Serialize};
 mod continuity;
+mod past;
+pub use past::{EarlierChange, EarlierLine, EarlierText};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{
@@ -119,6 +121,7 @@ pub(super) struct Chats {
     adapters: BTreeMap<Id, Adapter>,
     stamp: Option<Stamp>,
     warning: Option<&'static str>,
+    earlier_gaps: BTreeSet<Id>,
 }
 
 impl Default for Chats {
@@ -128,11 +131,12 @@ impl Default for Chats {
             adapters: Default::default(),
             stamp: None,
             warning: None,
+            earlier_gaps: BTreeSet::new(),
         }
     }
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Key {
     root: Id,
@@ -208,18 +212,29 @@ impl Storage {
         Ok(data.entries)
     }
 
-    fn update(self, op: impl FnOnce(&mut Vec<Chat>) -> Result<()>) -> Result<(Vec<Chat>, Stamp)> {
+    fn lock(&self) -> Result<ChatLock> {
         let directory = self.file.parent().context("缺少状态目录")?;
         // Lock the stable sidecar: atomic replacement changes the data inode.
         #[cfg(windows)]
         let _directory = private_file::private_directory(directory)?;
         let lock = private_file::open_private_file(&directory.join("chats.lock"))?;
         lock.lock()?;
-        let _archive_lock = ChatLock(lock);
+        Ok(ChatLock(lock))
+    }
+
+    fn update(
+        &self,
+        op: impl FnOnce(&mut Vec<Chat>) -> Result<()>,
+    ) -> Result<(Vec<Chat>, Stamp, Option<Id>)> {
+        let directory = self.file.parent().context("缺少状态目录")?;
+        #[cfg(windows)]
+        let _directory = private_file::private_directory(directory)?;
+        let _archive_lock = self.lock()?;
         let mut entries = self.read()?;
         op(&mut entries)?;
+        let earlier = trim(&mut entries);
         let data = Archive {
-            key: self.key,
+            key: self.key.clone(),
             entries,
         };
         let bytes = serde_json::to_vec(&data)?;
@@ -241,8 +256,17 @@ impl Storage {
             private_file::persist(temp, &self.file)?;
             stamp
         };
-        Ok((data.entries, stamp))
+        // Publish recent history first. An optional history failure must
+        // never turn a completed request into a retryable submission.
+        let gap = earlier.and_then(|(id, older)| self.extend_earlier(id, older).err().map(|_| id));
+        Ok((data.entries, stamp, gap))
     }
+}
+
+fn trim(entries: &mut [Chat]) -> Option<(Id, Vec<Message>)> {
+    let active = entries.first_mut()?;
+    let count = active.messages.len().checked_sub(100)?;
+    (count != 0).then(|| (active.id, active.messages.drain(..count).collect()))
 }
 
 impl Desk {
@@ -440,9 +464,6 @@ impl Desk {
                 target.interrupted = interrupted;
             }
             target.messages.extend_from_slice(&additions);
-            target
-                .messages
-                .drain(..target.messages.len().saturating_sub(100));
             entries.insert(0, target);
             Ok(())
         };
@@ -451,7 +472,8 @@ impl Desk {
                 .storage()
                 .and_then(|s| s.map(|s| s.update(update.clone())).transpose())
             {
-                Ok(Some((entries, stamp))) => {
+                Ok(Some((entries, stamp, gap))) => {
+                    self.chats.earlier_gaps.extend(gap);
                     self.chats.stamp = Some(stamp);
                     return self.install(entries);
                 }
@@ -461,6 +483,7 @@ impl Desk {
         }
         let mut entries = self.chats.entries.as_ref().clone();
         update(&mut entries).expect("memory edit cannot fail");
+        trim(&mut entries);
         self.install(entries);
     }
 
@@ -843,6 +866,7 @@ impl Desk {
 mod tests {
     use super::*;
     mod continuity;
+    mod past;
     use mcbtodo_domain::workspace::{Cursor, access::UserView as User, service::View};
     use mcbtodo_platform::WorkspacePaths;
     use std::{fs, path::Path};
