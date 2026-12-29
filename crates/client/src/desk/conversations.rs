@@ -665,6 +665,27 @@ impl Desk {
         skills: &[super::VaultSkill],
         before: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
+        self.dispatch_checked(action, skills, false, before)
+    }
+
+    /// Like ask_checked, for clients that service incoming questions on another
+    /// thread. Command-line and background callers never wait on a missing UI.
+    pub fn ask_interactive(
+        &mut self,
+        action: DeskAction,
+        skills: &[super::VaultSkill],
+        before: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        self.dispatch_checked(action, skills, true, before)
+    }
+
+    fn dispatch_checked(
+        &mut self,
+        action: DeskAction,
+        skills: &[super::VaultSkill],
+        interactive: bool,
+        before: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         self.reset_turn_progress();
         let DeskAction::Ask { ref prompt, focus } = action else {
             anyhow::bail!("请提交提问");
@@ -723,7 +744,7 @@ impl Desk {
                     unreachable!()
                 };
                 desk.begin_action(label.clone());
-                desk.ask_question(prompt.trim(), focus, true)
+                desk.ask_question(prompt.trim(), focus, true, interactive)
             })
         })
     }

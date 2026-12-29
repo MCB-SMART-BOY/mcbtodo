@@ -588,6 +588,42 @@ impl Bridge<'_> {
         Ok(())
     }
     pub(super) fn recv(&mut self) -> Result<Value> {
+        self.recv_while(|_| Ok(()))
+    }
+
+    pub(super) fn control(&self) -> &super::Control {
+        &self.desk.turn
+    }
+
+    pub(super) fn foreground(&self) -> bool {
+        self.resource.is_none() && self.task.is_none() && !self.denied
+    }
+
+    /// Answers carry user text, but confer no tool authority. Revalidate both
+    /// the destination and the work observation immediately before releasing it.
+    pub(super) fn send_input(&mut self, value: Value) -> Result<()> {
+        self.check()?;
+        ensure!(self.foreground(), "这次会话不能追加输入");
+        self.desk.verify_dispatch()?;
+        self.desk.check_agent_rules(self.access)?;
+        let info = self.desk.identity()?;
+        ensure!(
+            !self.focus || &info.cursor == self.expected_cursor(),
+            "工作区已变化，未追加输入"
+        );
+        ensure!(
+            !self.access.tools || info.rights.contains(&Right::Tool),
+            "工具授权已撤销"
+        );
+        self.send(value)
+    }
+
+    /// Drain received events first (a result or cancellation may already be
+    /// available). Poll foreground actions while the pipe is idle.
+    pub(super) fn recv_while(
+        &mut self,
+        mut idle: impl FnMut(&mut Self) -> Result<()>,
+    ) -> Result<Value> {
         let mut chunk = [0; 16384];
         loop {
             self.check()?;
@@ -612,7 +648,10 @@ impl Bridge<'_> {
                         .context("本轮通信超过 16 MiB")?;
                     self.buf.extend_from_slice(&chunk[..n]);
                 }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => sleep(TICK),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    idle(self)?;
+                    sleep(TICK);
+                }
                 Err(e) => return Err(e.into()),
             }
         }

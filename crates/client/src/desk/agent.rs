@@ -8,7 +8,10 @@ mod resource;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 pub use resource::ResourceTurn;
 mod skills;
-pub use control::AgentApproval;
+pub use control::{
+    AgentApproval, AgentOption, AgentQuestion, AgentQuestions, AgentTurnInfo, Quota, Supplement,
+    TokenUsage,
+};
 pub(super) use control::{Control, QuestionReply};
 pub use skills::{AgentProgram, VaultSkill};
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
@@ -597,7 +600,13 @@ impl Desk {
         }
     }
 
-    pub(super) fn ask_question(&mut self, prompt: &str, focus: bool, checked: bool) -> Result<()> {
+    pub(super) fn ask_question(
+        &mut self,
+        prompt: &str,
+        focus: bool,
+        checked: bool,
+        interactive: bool,
+    ) -> Result<()> {
         self.reset_turn_progress();
         let adapter = self
             .agent
@@ -640,6 +649,9 @@ impl Desk {
         };
         self.validate_active_service()?;
         let _turn = self.start_turn()?;
+        if interactive {
+            self.turn.enable_input(self);
+        }
         let execute = || -> Result<(Response, Vec<Tool>)> {
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
             if adapter.profile.protocol.conversational() {

@@ -64,7 +64,7 @@ fn output_is_data_and_cannot_supply_authority_or_choose_targets() {
     assert!(Response::decode(b"{\"message\":\"\xff\"}", true).is_err());
 }
 
-fn configured_desk(home: &tempfile::TempDir) -> Result<(Desk, PathBuf)> {
+pub(super) fn configured_desk(home: &tempfile::TempDir) -> Result<(Desk, PathBuf)> {
     #[cfg(unix)]
     use std::os::unix::fs::DirBuilderExt;
     let paths = WorkspacePaths::from_home(home.path().to_owned());

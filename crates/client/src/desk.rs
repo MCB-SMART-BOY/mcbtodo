@@ -45,7 +45,8 @@ pub use agent::ResourceTurn;
 #[cfg(all(target_os = "linux", feature = "native-agent", feature = "host"))]
 pub use agent::background::{BackgroundJob, BackgroundState};
 pub use agent::{
-    AgentApproval, AgentProgram, AgentProject, ModelService, QuestionProgress, VaultSkill,
+    AgentApproval, AgentOption, AgentProgram, AgentProject, AgentQuestion, AgentQuestions,
+    AgentTurnInfo, ModelService, QuestionProgress, Quota, Supplement, TokenUsage, VaultSkill,
 };
 mod batch;
 mod conversations;

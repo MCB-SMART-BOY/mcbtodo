@@ -1,5 +1,8 @@
 //! A single Codex app-server turn. Resource questions require a fresh ephemeral
 //! thread. Never retry dispatch or implicitly replace a missing durable thread.
+mod dialogue;
+#[cfg(test)]
+mod dialogue_test;
 mod dynamic;
 mod mcp;
 use super::native::{APPROVAL_LIMIT, Bridge};
@@ -218,8 +221,14 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
     let mut approvals = Approvals::default();
     let mut outcomes = BTreeMap::new();
     let mut runs = mcp::Runs::default();
+    let mut dialogue = dialogue::Channel::open(io, thread, turn);
     loop {
-        let frame = early.next().map_or_else(|| io.recv(), Ok)?;
+        let frame = early
+            .next()
+            .map_or_else(|| io.recv_while(|io| dialogue.flush(io)), Ok)?;
+        if dialogue.observe(io, &frame, &mut approvals)? {
+            continue;
+        }
         let method = string(&frame["method"])?;
         let p = &frame["params"];
         if let Some(id) = frame.get("id") {

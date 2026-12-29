@@ -4,6 +4,14 @@ use anyhow::{Result, ensure};
 use mcbtodo_domain::Id;
 use std::sync::{Arc, Mutex};
 
+mod dialogue;
+pub use dialogue::{
+    AgentOption, AgentQuestion, AgentQuestions, AgentTurnInfo, Quota, Supplement, TokenUsage,
+};
+
+#[cfg(all(test, target_os = "linux", feature = "native-agent"))]
+mod proof;
+
 // A cloned foreground view can only answer the turn from the same chat.
 // Actual rights and the live workspace cursor are checked again before use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +83,7 @@ pub struct AgentApproval {
 
 #[derive(Default, Debug)]
 struct State {
+    dialogue: dialogue::Dialogue,
     origin: Option<Origin>,
     stopped: bool,
     sent: bool,
@@ -89,7 +98,13 @@ pub(super) struct Turn(Control);
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        *self.0.0.lock().expect("turn") = State::default();
+        let mut state = self.0.0.lock().expect("turn");
+        let mut dialogue = std::mem::take(&mut state.dialogue);
+        dialogue.finish();
+        *state = State {
+            dialogue,
+            ..State::default()
+        };
     }
 }
 
@@ -97,6 +112,7 @@ impl Control {
     fn start(&self, origin: Origin) -> Result<Turn> {
         let mut state = self.0.lock().expect("turn");
         ensure!(state.origin.is_none(), "当前对话正在回复");
+        state.dialogue = dialogue::Dialogue::default();
         state.origin = Some(origin);
         Ok(Turn(self.clone()))
     }
@@ -125,6 +141,7 @@ impl Control {
             state.origin.is_some()
                 && !state.stopped
                 && state.request.is_none()
+                && !state.dialogue.waiting()
                 && state.answer.is_none(),
             "工具请求已失效"
         );
@@ -178,6 +195,7 @@ impl Desk {
             return false;
         }
         state.stopped = true;
+        state.dialogue.finish();
         state.request = None;
         state.answer = None;
         true
