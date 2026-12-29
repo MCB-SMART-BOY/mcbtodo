@@ -12,6 +12,59 @@ fn props() -> serde_json::Value {
 }
 
 #[test]
+fn one_off_endpoints_with_the_same_model_do_not_share_turns() -> Result<()> {
+    use super::super::{Adapter, Model, Profile, Protocol};
+
+    let home = tempfile::tempdir()?;
+    let (mut desk, _) = configured_desk(&home)?;
+    // Route::Once has no saved service ID. Bind only in memory, without a
+    // catalogue, executable, network request or personal configuration.
+    let once = |port| Model::Local {
+        id: "same-model".into(),
+        endpoint: format!("http://127.0.0.1:{port}/v1"),
+        service: None,
+    };
+    let mut profile: Profile = serde_json::from_value(json!({"program":"unused"}))?;
+    profile.protocol = Protocol::Codex;
+    desk.agent = Some(Adapter {
+        name: "codex".into(),
+        profile: Arc::new(profile),
+        skills: vec![],
+        picked: Some(once(1234)),
+    });
+    let mut other = desk.clone();
+    other.agent.as_mut().unwrap().picked = Some(once(2345));
+    assert_eq!(desk.active_model(), other.active_model());
+    assert!(desk.active_service_id().is_none() && other.active_service_id().is_none());
+    assert!(desk.active_endpoint() != other.active_endpoint());
+
+    let turn = desk.start_turn()?;
+    desk.turn.enable_input(&desk);
+    let quota = Quota {
+        used_percent: 17,
+        minutes: Some(300),
+        resets_at: None,
+    };
+    desk.turn.report(|report| report.primary = Some(quota));
+    drop(turn);
+    assert_eq!(desk.agent_turn_info().unwrap().primary, Some(quota));
+    assert!(other.agent_turn_info().is_none());
+
+    let _turn = desk.start_turn()?;
+    desk.turn.enable_input(&desk);
+    desk.turn.allow_steer();
+    let id = desk.agent_turn_info().unwrap().id;
+    assert!(other.steer_agent(id, "wrong destination").is_none());
+    assert!(desk.turn.prompt_user(props())?);
+    let prompt = desk.agent_questions().unwrap();
+    assert!(other.agent_questions().is_none());
+    assert!(!other.answer_questions(prompt.id, None));
+    assert!(desk.answer_questions(prompt.id, None));
+    assert!(!format!("{:?}", desk.turn).contains("127.0.0.1"));
+    Ok(())
+}
+
+#[test]
 fn one_visible_questionnaire_and_only_its_original_window_can_answer_it() -> Result<()> {
     let home = tempfile::tempdir()?;
     let (desk, _) = configured_desk(&home)?;

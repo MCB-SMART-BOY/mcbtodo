@@ -169,6 +169,9 @@ struct Recipient {
     program: String,
     model: Option<(String, bool)>,
     service: Option<Id>,
+    // One-off connections have no service ID. Keep their binding private to
+    // the in-memory recipient, outside turn reports and debug output.
+    endpoint: Option<String>,
 }
 
 impl Recipient {
@@ -178,6 +181,7 @@ impl Recipient {
             program: d.agent_name().into(),
             model: d.active_model().map(|(v, p)| (v.into(), p)),
             service: d.active_service_id(),
+            endpoint: d.active_endpoint().map(str::to_owned),
         }
     }
 }
