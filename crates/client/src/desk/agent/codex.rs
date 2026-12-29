@@ -5,6 +5,7 @@ mod dialogue;
 mod dialogue_test;
 mod dynamic;
 mod mcp;
+mod metrics;
 use super::native::{APPROVAL_LIMIT, Bridge};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -324,6 +325,8 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
                     } else {
                         let started = tools.remove(id).context("Codex CLI 缺少启动记录")?;
                         dynamic::completed(&started, item, outcomes.remove(id))?;
+                        io.control()
+                            .report(|s| metrics::finished_tool(&mut s.metrics, item));
                     }
                     continue;
                 }
@@ -365,6 +368,10 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
                     }
                 };
                 io.tool(id, kind, status, detail)?;
+                if method == "item/completed" {
+                    io.control()
+                        .report(|s| metrics::finished_tool(&mut s.metrics, item));
+                }
             }
             "item/fileChange/patchUpdated" => {
                 let current = tools

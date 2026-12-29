@@ -138,6 +138,20 @@ pub struct Quota {
     pub resets_at: Option<i64>,
 }
 
+/// Numeric evidence for the current or last foreground turn. The provider can
+/// omit timings, and concurrent tools can overlap. These are not billable time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TurnMetrics {
+    pub duration_ms: Option<u64>,
+    pub tools: u32,
+    pub timed_tools: u32,
+    pub tool_ms: u64,
+    pub retries: u32,
+    pub retrying: bool,
+    pub compacted: bool,
+    pub rerouted: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct AgentTurnInfo {
     pub id: u64,
@@ -146,6 +160,7 @@ pub struct AgentTurnInfo {
     pub tokens: Option<TokenUsage>,
     pub primary: Option<Quota>,
     pub secondary: Option<Quota>,
+    pub metrics: TurnMetrics,
 }
 
 #[derive(PartialEq, Eq)]
@@ -200,6 +215,7 @@ impl Dialogue {
         self.answers = None;
         self.outgoing = None;
         self.info.can_steer = false;
+        self.info.metrics.retrying = false;
         if let Some((_, status)) = &mut self.info.supplement {
             *status = match *status {
                 Supplement::Queued => Supplement::NotSent,

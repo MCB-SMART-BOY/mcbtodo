@@ -2,6 +2,42 @@ use super::{dialogue::*, *};
 use crate::desk::{Quota, TokenUsage};
 
 #[test]
+fn telemetry_stays_on_the_turn_and_counts_only_reported_durations() {
+    use super::metrics::{event, finished_tool};
+    let mut m = crate::desk::TurnMetrics::default();
+    let retry = json!({"method":"error","params":{"threadId":"s","turnId":"t","willRetry":true,
+        "error":{"message":"untrusted private upstream text"}}});
+    assert!(event(&retry, "other", "t").is_none());
+    assert!(event(&retry, "s", "other").is_none());
+    let mut request = retry.clone();
+    request["id"] = json!(3);
+    assert!(event(&request, "s", "t").is_none());
+    for _ in 0..2 {
+        event(&retry, "s", "t").unwrap().apply(&mut m);
+    }
+    assert!(m.retrying && m.retries == 2);
+    assert!(!format!("{m:?}").contains("untrusted"));
+    let resume = json!({"method":"item/agentMessage/delta","params":{"threadId":"s","turnId":"t","delta":"好"}});
+    event(&resume, "s", "t").unwrap().apply(&mut m);
+    assert!(!m.retrying && m.retries == 2 && m.duration_ms.is_none());
+    for duration in [
+        json!(125),
+        json!(0),
+        json!(-7),
+        json!("42"),
+        Value::Null,
+        json!(u64::MAX),
+    ] {
+        finished_tool(&mut m, &json!({"durationMs":duration}));
+    }
+    assert_eq!((m.tools, m.timed_tools, m.tool_ms), (6, 2, 125));
+    let done = json!({"method":"turn/completed","params":{"threadId":"s","turn":{"id":"t","durationMs":501}}});
+    assert!(event(&done, "s", "other").is_none());
+    event(&done, "s", "t").unwrap().apply(&mut m);
+    assert_eq!(m.duration_ms, Some(501));
+}
+
+#[test]
 fn steer_acceptance_needs_its_exact_response_and_turn() {
     let request = steer("session", "active", 7, "改为两行");
     assert_eq!(request["method"], "turn/steer");

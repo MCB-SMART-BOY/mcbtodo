@@ -12,7 +12,7 @@ pub use resource::ResourceTurn;
 mod skills;
 pub use control::{
     AgentApproval, AgentOption, AgentQuestion, AgentQuestions, AgentTurnInfo, Quota, Supplement,
-    TokenUsage,
+    TokenUsage, TurnMetrics,
 };
 pub(super) use control::{Control, QuestionReply};
 pub use skills::{AgentProgram, VaultSkill};

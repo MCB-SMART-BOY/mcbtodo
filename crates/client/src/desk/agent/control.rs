@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 mod dialogue;
 pub use dialogue::{
     AgentOption, AgentQuestion, AgentQuestions, AgentTurnInfo, Quota, Supplement, TokenUsage,
+    TurnMetrics,
 };
 
 #[cfg(all(test, target_os = "linux", feature = "native-agent"))]

@@ -159,6 +159,11 @@ impl<'a> Channel<'a> {
         if p["threadId"] != self.thread {
             return Ok(false);
         }
+        if let Some(event) = super::metrics::event(frame, self.thread, self.turn) {
+            // Observe only. The regular decoder must still validate completion,
+            // approvals and actual content independently of these hints.
+            io.control().report(|s| event.apply(&mut s.metrics));
+        }
         if frame["method"] == "serverRequest/resolved"
             && self
                 .waiting
