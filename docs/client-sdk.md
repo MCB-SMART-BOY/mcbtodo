@@ -2,7 +2,7 @@
 
 「全片试放」依赖「核对字幕」。放映员的窗口上有两项工作，当前却只有一项能开始。用 `mcbtodo-client` 读取服务算出的就绪状态，让校对员核对后提交完成，再把服务回执中的解锁结果通知放映员。两个窗口都不需要打开 SQLite。
 
-[第一次运行](#运行独立示例) · [提交后断线](#五种日常写入结果) · [桌面接入](#独立桌面的写入和核对) · [本机提问](#由人在本机项目中发起提问) · [单项执行](#只开放一项工作的执行记录) · [可选特性](#按使用场景启用特性) · [版本与升级](compatibility.md#已有工作区)
+[第一次运行](#运行独立示例) · [提交后断线](#五种日常写入结果) · [桌面接入](#独立桌面的写入和核对) · [本机提问](#由人在本机项目中发起提问) · [会话接续（源码）](#本地联编的会话接续) · [单项执行](#只开放一项工作的执行记录) · [可选特性](#按使用场景启用特性) · [版本与升级](compatibility.md#已有工作区)
 
 ## 运行独立示例
 
@@ -189,6 +189,74 @@ Linux 桌面启用 `host,native-agent`。先读[由人安排工作](human-led-wo
 1. 库主先[指派一项工作](workspace-root.md#指派与实际执行)。当前桌面窗口选择该工作的归属 Scope。由可信宿主持有对应具名成员的会话，启动[单项通道](mcp-daily.md#allow-run)。只把这条连接配置给该项目。项目配置若要求信任，先检查程序、启动命令和工具清单，再由本人决定是否信任。保留原生的逐次审批。
 2. 每次写入都先让 Codex 在本轮调用同一服务的 `run_status`。紧接着只发起一个 `run_start`、`run_finish` 或 `run_stop`。SDK 核对在途调用、服务、实际参数、库与世代、工作及执行成员。收到「Codex · MCP 单项执行」时，展示完整详情，由人决定本次是否允许。SDK 不申请记住决定。缺少状态、调用并发无法区分、版本变化或出现登录表单时停止核对，不代填表单。
 3. 例如开始后用 `run_receipt` 查原请求，再重新读 `run_status`，核对同一运行后单独批准交付。保存运行号、操作和每次请求号。中断后先查回执，不重复提交。交付成功进入 `pending_review`，工作仍须由人验收。需要收回时，先停用项目连接，由宿主关闭通道并撤权。已执行的步骤仍需核对。
+
+## 本地联编的会话接续
+
+**以下接口只适用于包含这批改动的本地源码。** crates.io 的 `mcbtodo-client 0.15.0` 和核心 0.12.2 随附的便携 SDK 都不含这些新增接口。继续使用发行包时，沿用上面的 `ask_checked` 和[独立示例](#运行独立示例)。
+
+按[从源码验证](#从源码验证)指定本地 `crates/client`。核对 Cargo 实际解析到的[清单](../crates/client/Cargo.toml)中 `[package.metadata.mcbtodo]` 下的 `conversation-api = 1`。仅凭 `SDK_VERSION` 无法区分这两份代码。相邻的配套桌面源码可在桌面仓库根目录运行 `cargo xtask local-sdk ../mcbtodo/crates/client`，在临时副本联编。
+
+### 保留原讨论，另试一版字幕
+
+启用 `interactive`。用 `Desk::conversation_id()` 记下原会话，`archived_messages(chat)` 可以读取当前窗口已加载的其他会话。记录只供本机查看。切换用户、工作区、世代或范围，或失去读取权时，移除之前的显示和缓存。
+
+为待发送的会话显示标题时，把用户原始输入交给 `Conversation::suggested_title(message)`，避免把展开后的材料或工具结果带到侧栏。仅含引用的普通提问会显示为「引用消息」。标题也可能含用户写下的私人内容。
+
+假设当前会话有两次提问和两次回复，依次排成四条消息。调用 `fork_conversation(2, "试用短字幕")` 会保留头两条，切到新会话并返回新编号。原会话仍有四条。参数 `keep` 是保留的消息条数，可取下一条用户提问的从零开始的位置，或完整回复后的末尾。末轮待核对时只能选更早的提问。发送中、有待确认的决定或草稿、记录未保存或被其他窗口改动时，先处理原会话，再重新选择。
+
+分支复制所选消息的文字和显示用的发言者、模型名。工具记录、计划关联、审批、项目选择和原程序的会话均不随之转移。新提问前重新选择接收方。模型需要前文时，让本人核对并明确附上所需摘录。[分支测试](../crates/client/src/desk/conversations/tests/continuity.rs)涵盖并发修改和未结轮次。
+
+### 选择是否保留较早正文
+
+本机每个会话保留最近 100 条消息。需要继续翻阅时，在有本机记录目录的工作台调用 `earlier_text()` 取得快照，用 `enabled()` 查看是否已开启保留。默认关闭。向 `change_earlier(&snapshot, change)` 传入 `EarlierChange` 后，使用返回的新快照。遇到其他窗口修改时重新读取，请本人重新确认。
+
+| 选择 | 本机效果 |
+|---|---|
+| `Enable` | 从此保留移出最近 100 条的合格正文，无法补回之前丢弃的文字 |
+| `Pause` | 停止追加，保留已存正文 |
+| `Clear` | 清空这份较早正文和遗漏计数，同时关闭追加。最近消息和模型提供方的记录不受影响 |
+
+`EarlierText::lines()` 从旧到新排列，最多 2,048 条，单条不超过 64 KiB，整份编码后上限 4 MiB。`skipped()` 只统计因容量省略的正文。这里不保留工具详情、附件原件和已识别的展开材料，普通文字仍可能含隐私。较早正文不会自动进入模型输入。`earlier_warning()` 表示本机追加曾失败，可能缺页，不要据此重发提问。详见[容量与跨窗口核对](../crates/client/src/desk/conversations/tests/past.rs)。
+
+### 发送前核对接收方与附件
+
+Linux 启用 `native-agent`，使用 `Desk::calendar` 另加 `host`。原有[本机项目的限制](#由人在本机项目中发起提问)仍然适用。调用会阻塞，工作线程负责发送，同一窗口保留同一 `Desk` 的克隆处理输入。只在有人能处理追问时选择交互入口。
+
+| 用途 | 调用 |
+|---|---|
+| 普通提问，不等待交互追问 | `ask_checked(action, &skills, before)` |
+| 前台提问，允许程序追问 | `ask_interactive(action, &skills, before)` |
+| 同一轮附带已预览的文件 | `ask_with_attachments(action, &skills, &parts, before)` |
+
+使用 `DeskAction::Ask { prompt, focus }`。没有发送前操作时传 `|_| Ok(())`。SDK 在 `before` 前后核对原窗口、工作区、身份、范围、会话、所选工作、程序、模型、服务及项目，并重新检查权限和发送内容。即使模型同名，改用另一个临时地址或重选同一项目也要重新核对。切换接收方时丢弃旧的追问和用量显示。不要记录地址、票据或私人正文。
+
+- 先用 `check_attachments(&parts)` 预检。非空附件要求 `agent_access()` 的 `send` 和 `focus` 均允许，即使本次不附上所选工作也一样。项目选取器用 `project_picker_root()` 打开已核对的目录，调用方须把文件查找限制在这个目录内，选择变化后释放句柄。
+- 每轮最多四份。`TurnAttachment::text(name, body)` 接收无路径的文件名和非空 UTF-8 正文。正文合计最多 48 KiB，连同提问、技能和工作内容编码后仍须满足 64 KiB 上限。
+- `TurnAttachment::png(raw)` 只接收静态 PNG，每张原图最多 8 MiB，单边最多 8,192 像素且不超过 1,200 万像素。SDK 重编码像素并去除原图元数据，图片合计最多 5 MiB。用 `as_text()` 或 `as_png()` 预览实际发送内容。图片仅走 Codex 或 ACP，ACP 还须在启动时明确支持图片。遇到 `ImageUnsupported`，让本人决定移除图片或更换接收方，不能悄悄只发文字。
+
+本机消息只为这些附件记录数量，不能从中重建原件。模型提供方仍可能保留输入，回复也可能引用其中的文字。[附件检查](../crates/client/src/desk/agent/attachments/tests.rs)使用合成样本。
+
+### 回答追问或补充同一轮
+
+以下交互由前台 Codex 提供。其他程序缺少相应回报时，隐藏该操作。追问、补充和工具批准分别处理。
+
+1. 从 `agent_questions()` 取当前整组非秘密问题。按顺序展示，只有 `allow_text()` 为真时才接受自由输入，否则使用选项的 `label`。调用一次 `answer_questions(group.id, Some(answers))`，每个回答最多 4,096 字节，合计最多 16 KiB。传 `None` 拒绝整组。返回 `true` 只表示本机收下了决定。不要填写密码或密钥。工具仍需单独核对 `agent_approval()`。
+2. 从 `agent_turn_info()` 取得当前或最近一轮的 `AgentTurnInfo`。只有 `can_steer` 为真时，才把本人输入的非命令正文交给 `steer_agent(info.id, text)`，最多 4,096 字节。返回的编号用来核对 `info.supplement`，不会另开一轮。刷新时同时比对轮次和补充编号。
+3. `Supplement::Queued` 和 `Sending` 仍在处理。`Accepted` 表示程序已接受补充，工作是否完成要另查。`Rejected` 表示明确拒绝。`NotSent` 表示尚未发出就结束，`Unconfirmed` 表示已进入发送但没有确定回执。不要自动重发。下一轮启动前保留需要核对的结果。
+
+### 解释耗时、用量和失败
+
+把 `AgentTurnInfo.id` 和本次提问关联起来。新问题在启动前被拒绝时，`agent_turn_info()` 仍可能返回上轮数据。遇到 `QuestionProgress::NotSent` 时，不给新问题记用量。
+
+| 程序报告 | 怎么读 |
+|---|---|
+| `info.metrics` | `duration_ms` 是整轮耗时。`timed_tools` 表示 `tools` 中有耗时记录的数量，`tool_ms` 只合计这些工具，执行可能重叠。`retries` 只数程序报告的重试提示。`retrying` 为真时等待原轮次 |
+| `info.tokens` | `last_input` 已含 `last_cached`。有正数 `window` 时，可用最近输入除以上限估算上下文占比。`last_total` 是末次用量，`total` 是模型会话累计，不能跨轮相加 |
+| `info.primary`、`info.secondary` | 帐号限额的 `used_percent` 是已用百分比。按 `minutes` 显示周期，例如 300 分钟对应 5 小时，10,080 分钟对应 7 天。仅在有有效的 `resets_at` 时显示重置时间。缺失项标为未报告，保留明确的零值 |
+
+`metrics.compacted` 表示程序报告了上下文压缩。`metrics.rerouted` 表示程序改用了其他模型。保留用户原选择，实际模型未确认。原模型的窗口和输入读数已失效，等新的用量回报。按模型汇总时分开连接，并将改道的轮次单列。上述数字不能用于推算费用。
+
+若遇到 `AgentProcessExit::Project` 或 `Restricted`，只说明相应程序提前关闭了通信。用发起提问的工作线程上的 `question_progress()` 区分未发出、结果未知和已收到回复。结果未知时先查原程序历史、工具影响和工作区回执。`Received` 后即使发布草案失败，仍要单独检查 `question_reply()`。中断记录 `interrupted_prompt()` 可能含私人材料，只供核对，不自动填回输入框。参见[轮次隔离测试](../crates/client/src/desk/agent/control/proof.rs)和[回报测试](../crates/client/src/desk/agent/codex/dialogue_test.rs)。
 
 ## 终端、工具和桌面的操作入口
 

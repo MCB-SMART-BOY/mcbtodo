@@ -5,6 +5,7 @@ checking what the service actually saved.
 
 [API](https://docs.rs/mcbtodo-client/0.15.0/mcbtodo_client/) ·
 [First read](#install) · [Lost reply](#dispatch-and-recovery) ·
+[Local conversation build](#conversation-apis-in-a-local-build) ·
 [SDK guide in Chinese](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.2/docs/client-sdk.md) ·
 [Downloads](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.2)
 
@@ -246,6 +247,102 @@ Show each `agent_approval()` and call `answer_agent(id, allow)` once.
 and `question_reply()` for this attempt. Never automatically relay inbox
 content or replay an uncertain question. For a one-shot resource question,
 explicitly choose a restricted connection instead.
+
+## Conversation APIs in a local build
+
+**These additions require the local source tree.** The published
+`mcbtodo-client 0.15.0` and the portable SDK from core 0.12.2 lack these
+additions. The installation example and `ask_checked` above still apply
+to the release. For development, point the dependency at the local
+`crates/client` and check the resolved package's `[package.metadata.mcbtodo]`
+for `conversation-api = 1`. Both builds report the same package version.
+
+### Keep a different version of the conversation
+
+Enable `interactive`. Save `Desk::conversation_id()` and use
+`archived_messages(chat)` to read the current window's snapshot. For two
+question and answer pairs, `fork_conversation(2, "Shorter subtitles")`
+keeps the first pair in a new active chat and leaves the original intact.
+Choose the number of messages before a user question or after the last
+complete reply. Branch before any unresolved turn. On a concurrent change,
+refresh and choose again.
+
+Pass only the original user input to `Conversation::suggested_title(message)`.
+Keep expanded material and tool output out of sidebar titles.
+
+The branch copies display text and attribution. Select the recipient again.
+No native session, tool records, plan links or approvals transfer. Review
+any excerpt before explicitly sharing it. Drop stale views on a change of
+identity, scope, workspace generation or access.
+
+The recent history holds 100 messages per chat. With local storage,
+read `earlier_text()` and pass that snapshot to
+`change_earlier(&snapshot, EarlierChange::Enable)` to retain eligible
+prose as it leaves recent history. This is off by default. `Pause` keeps
+existing text. `Clear` erases the earlier text and count and stops retention.
+A stale snapshot requires another read and review. `lines()` returns up to
+2,048 entries oldest first, limited to 64 KiB each and 4 MiB encoded in
+total. `skipped()` counts capacity omissions. This private reading history
+never feeds model input automatically. An `earlier_warning()` can mean a gap
+in that history. Never resend a question to repair one.
+
+### Send a reviewed question
+
+Use Linux with `native-agent`, adding `host` for `Desk::calendar`. Run
+`ask_interactive(action, &skills, before)` or
+`ask_with_attachments(action, &skills, &parts, before)` on a worker.
+Use `DeskAction::Ask { prompt, focus }` and `|_| Ok(())` if there is no
+pre-send step. Handle incoming requests on a clone of the same window's
+`Desk`. The SDK rechecks the recipient, permission and content before
+sending. A different temporary endpoint or a reselected project requires
+fresh review even if the model name matches.
+
+* Preview immutable `TurnAttachment::text(name, body)` or
+  `TurnAttachment::png(raw)` content with `as_text()` or `as_png()`.
+  Run `check_attachments(&parts)`. Both `send` and `focus` permissions are
+  required. For a local project, keep lookups beneath the directory handle
+  from `project_picker_root()` and discard it when the selection changes.
+* Send at most four parts. Use plain filenames and up to 48 KiB of UTF-8
+  text combined. The encoded question including text, work and skills must
+  fit in 64 KiB. Static PNGs accept up to 8 MiB each before re-encoding
+  and 5 MiB total afterwards. Codex accepts image blocks. ACP must also
+  advertise image input at startup. On `ImageUnsupported`, ask the user
+  how to proceed. Chat history records attachment counts. The recipient
+  may retain the content.
+
+### Handle a foreground Codex turn
+
+* Read `agent_questions()` and show the non-secret questions in order.
+  Use the literal option label unless `allow_text()` permits free text.
+  Call `answer_questions(group.id, Some(answers))` once, or pass `None`
+  to decline the group. A local acceptance grants no tool permission.
+* Read `agent_turn_info()` for the current or most recent turn. If a
+  question fails before the turn starts, you may still see the previous
+  report. Check the turn ID and skip usage for `QuestionProgress::NotSent`.
+  Only when `info.can_steer` is true, call
+  `steer_agent(info.id, text)` with up to 4,096 bytes of non-command text.
+  Match the returned local ID against `info.supplement` on the same turn.
+  `Queued` and `Sending` are pending. `Accepted` and `Rejected` describe
+  the program's response to that supplement. `NotSent` and `Unconfirmed`
+  distinguish unsent input from missing confirmation. Never replay it
+  automatically.
+* Show only reported measurements. `info.metrics.duration_ms` covers the
+  turn. `tool_ms` sums the `timed_tools` durations, which may overlap.
+  `retries` counts retry notices. For `info.tokens`, `last_input` already
+  includes `last_cached`. Use a positive `window` for context share.
+  `last_total` covers the latest report. Never sum the cumulative `total`.
+  Keep rerouted turns separate by original selection and connection.
+  After `metrics.rerouted`, wait for fresh usage and leave the actual
+  model unconfirmed. Account limits in `primary` and `secondary` report
+  percent used. Keep missing periods, reset times and usage distinct from
+  zero. None of these figures establish charges.
+
+An `AgentProcessExit` identifies an early disconnect in `Project` or
+`Restricted` mode. Inspect the worker's `question_progress()` for delivery.
+On `Unknown`, check the original program, tools and receipts before
+acting. On `Received`, inspect `question_reply()` even if publishing a
+draft failed. Keep `interrupted_prompt()` read-only. It can include
+private material.
 
 ## A delegated member run
 
