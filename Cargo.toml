@@ -6,7 +6,7 @@ default-members = ["apps/mcbtodo"]
 exclude = ["apps/android/native", "apps/android-owner", "examples/sdk-daily"]
 
 [workspace.package]
-version = "0.12.2"
+version = "0.12.3"
 edition = "2024"
 publish = true
 license = "Apache-2.0"
@@ -24,25 +24,25 @@ hex = "0.4"
 icalendar = { version = "0.17.17", default-features = false }
 meros = { version = "0.5.0", features = ["runtime"] }
 meros-dag = "0.2.0"
-mcbtodo-agent-codex = { path = "crates/agent-codex", version = "=0.12.2" }
-mcbtodo-daemon = { path = "apps/mcbtodo-daemon", version = "=0.12.2", default-features = false }
-mcbtodo-worker = { path = "apps/mcbtodo-worker", version = "=0.12.2" }
-mcbtodo-client = { path = "crates/client", version = "=0.15.0" }
-mcbtodo-local = { path = "crates/local", version = "=0.12.2" }
+mcbtodo-agent-codex = { path = "crates/agent-codex", version = "=0.12.3" }
+mcbtodo-daemon = { path = "apps/mcbtodo-daemon", version = "=0.12.3", default-features = false }
+mcbtodo-worker = { path = "apps/mcbtodo-worker", version = "=0.12.3" }
+mcbtodo-client = { path = "crates/client", version = "=0.16.0" }
+mcbtodo-local = { path = "crates/local", version = "=0.12.3" }
 mcbtodo-domain = { path = "crates/domain", version = "=0.12.0" }
-mcbtodo-execution = { path = "crates/execution", version = "=0.12.2" }
-mcbtodo-meros-adapter = { path = "crates/meros-adapter", version = "=0.12.2" }
-mcbtodo-application = { path = "crates/application", version = "=0.12.2" }
+mcbtodo-execution = { path = "crates/execution", version = "=0.12.3" }
+mcbtodo-meros-adapter = { path = "crates/meros-adapter", version = "=0.12.3" }
+mcbtodo-application = { path = "crates/application", version = "=0.12.3" }
 mcbtodo-platform = { path = "crates/platform", version = "=0.12.0" }
-mcbtodo-plugin = { path = "crates/plugin", version = "=0.12.2" }
+mcbtodo-plugin = { path = "crates/plugin", version = "=0.12.3" }
 mcbtodo-ports = { path = "crates/ports", version = "=0.12.0" }
 mcbtodo-protocol = { path = "crates/protocol", version = "=0.12.0" }
-mcbtodo-storage-sqlite = { path = "crates/storage-sqlite", version = "=0.12.2" }
+mcbtodo-storage-sqlite = { path = "crates/storage-sqlite", version = "=0.12.3" }
 mcbtodo-workflow = { path = "crates/workflow", version = "=0.12.0" }
-mcbtodo-vault = { path = "crates/vault", version = "=0.12.2" }
+mcbtodo-vault = { path = "crates/vault", version = "=0.12.3" }
 png = "0.18"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
-mcbtodo-tui = { path = "crates/tui", version = "=0.12.2" }
+mcbtodo-tui = { path = "crates/tui", version = "=0.12.3" }
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustix = "1"
 nix = { version = "0.32.0", default-features = false, features = ["socket"] }
