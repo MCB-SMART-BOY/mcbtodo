@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn auto_titles_do_not_include_unavailable_attachments() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let head = cursor();
+    let mut desk = open(home.path(), head.clone(), Id::new_v4(), head.root);
+    desk.send("核对片尾\n〔本轮附件 · 文本 1 份 · 原件不随消息保存〕")?;
+    assert_eq!(desk.conversations()[0].title, "核对片尾");
+    assert!(desk.messages[0].text.contains("本轮附件"));
+    Ok(())
+}
+
+#[test]
 fn fork_preserves_the_chosen_prefix_but_never_a_plan_agent_or_ownership() -> Result<()> {
     let home = tempfile::tempdir()?;
     let head = cursor();

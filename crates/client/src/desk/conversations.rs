@@ -82,6 +82,14 @@ impl Chat {
                         .strip_prefix("/ask --focus ")
                         .or_else(|| line.strip_prefix("/ask "))
                         .unwrap_or(line);
+                    // Generated attachment receipts and expanded materials do
+                    // not belong in the title. Keep the saved question intact.
+                    let text = text.split_once("\n\n【").map_or(text, |(q, _)| q);
+                    let text = if text.ends_with(" · 原件不随消息保存〕") {
+                        text.rsplit_once("\n〔本轮附件 · ").map_or(text, |(q, _)| q)
+                    } else {
+                        text
+                    };
                     match split(text).0 {
                         "/today" => Some("当日安排".into()),
                         "/next" => Some("下一步".into()),
