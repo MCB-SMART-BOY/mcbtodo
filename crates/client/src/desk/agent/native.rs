@@ -178,7 +178,7 @@ fn work_namespace(namespace: Id, trust: Option<Id>) -> Id {
 }
 
 pub(super) enum Dispatch<'a> {
-    Conversation,
+    Conversation(&'a [super::TurnAttachment]),
     #[cfg(feature = "host")]
     Background(&'a super::background::BackgroundJob),
     Resource(&'a super::ResourceTurn<'a>),
@@ -192,11 +192,15 @@ pub(super) fn run(
     access: AgentAccess,
     dispatch: Dispatch<'_>,
 ) -> Result<(Response, Vec<Tool>)> {
-    let (task, resource): (Option<&super::background::BackgroundJob>, _) = match dispatch {
-        Dispatch::Conversation => (None, None),
+    let (task, resource, attachments): (
+        Option<&super::background::BackgroundJob>,
+        _,
+        &[super::TurnAttachment],
+    ) = match dispatch {
+        Dispatch::Conversation(parts) => (None, None, parts),
         #[cfg(feature = "host")]
-        Dispatch::Background(job) => (Some(job), None),
-        Dispatch::Resource(turn) => (None, Some(turn)),
+        Dispatch::Background(job) => (Some(job), None, &[]),
+        Dispatch::Resource(turn) => (None, Some(turn), &[]),
     };
     let profile = &adapter.profile;
     let name = &adapter.name;
@@ -369,6 +373,7 @@ pub(super) fn run(
     fcntl_setfl(&input, OFlags::NONBLOCK)?;
     fcntl_setfl(&output, OFlags::NONBLOCK)?;
     let mut io = Bridge {
+        attachments,
         run_base: None,
         cli,
         name,
@@ -431,6 +436,7 @@ pub(super) fn run(
 }
 
 pub(super) struct Bridge<'a> {
+    pub(super) attachments: &'a [super::TurnAttachment],
     run_base: Option<mcbtodo_domain::workspace::Cursor>,
     cli: Option<cli::Channel>,
     name: &'a str,

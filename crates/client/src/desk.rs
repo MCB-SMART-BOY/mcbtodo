@@ -46,7 +46,8 @@ pub use agent::ResourceTurn;
 pub use agent::background::{BackgroundJob, BackgroundState};
 pub use agent::{
     AgentApproval, AgentOption, AgentProgram, AgentProject, AgentQuestion, AgentQuestions,
-    AgentTurnInfo, ModelService, QuestionProgress, Quota, Supplement, TokenUsage, VaultSkill,
+    AgentTurnInfo, ModelService, QuestionProgress, Quota, Supplement, TokenUsage, TurnAttachment,
+    VaultSkill,
 };
 mod batch;
 mod conversations;

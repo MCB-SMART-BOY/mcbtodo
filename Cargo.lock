@@ -1023,12 +1023,14 @@ name = "mcbtodo-client"
 version = "0.15.0"
 dependencies = [
  "anyhow",
+ "base64",
  "chrono",
  "chrono-tz",
  "mcbtodo-domain",
  "mcbtodo-platform",
  "mcbtodo-protocol",
  "mcbtodo-workflow",
+ "png",
  "rusqlite",
  "rustix",
  "serde",

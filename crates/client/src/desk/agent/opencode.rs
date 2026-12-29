@@ -57,6 +57,13 @@ fn turn(
         }),
     )?;
     ensure!(hello["protocolVersion"] == 1, "需要 ACP 1 协议");
+    let blocks = super::attachments::blocks(
+        prompt,
+        io.attachments,
+        super::attachments::Wire::Acp {
+            image: hello["agentCapabilities"]["promptCapabilities"]["image"] == true,
+        },
+    )?;
     let mut params = json!({"cwd":io.cwd(),"mcpServers":[]});
     if matches!(driver, Driver::OpenCode(_)) {
         // Only this driver installs OpenCode 2's "permissions" dialect.
@@ -107,7 +114,7 @@ fn turn(
     }
     io.send(
         json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{
-            "sessionId":id,"prompt":[{"type":"text","text":prompt}]
+            "sessionId":id,"prompt":blocks
         }}),
     )?;
     let result = stream(io, id, driver);

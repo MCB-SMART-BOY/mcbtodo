@@ -665,7 +665,7 @@ impl Desk {
         skills: &[super::VaultSkill],
         before: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
-        self.dispatch_checked(action, skills, false, before)
+        self.dispatch_checked(action, skills, &[], false, before)
     }
 
     /// Like ask_checked, for clients that service incoming questions on another
@@ -676,13 +676,26 @@ impl Desk {
         skills: &[super::VaultSkill],
         before: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
-        self.dispatch_checked(action, skills, true, before)
+        self.ask_with_attachments(action, skills, &[], before)
+    }
+
+    /// Like ask_interactive. Files are immutable, visible, foreground-only
+    /// snapshots. The transcript records counts, not a resendable payload.
+    pub fn ask_with_attachments(
+        &mut self,
+        action: DeskAction,
+        skills: &[super::VaultSkill],
+        parts: &[super::TurnAttachment],
+        before: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        self.dispatch_checked(action, skills, parts, true, before)
     }
 
     fn dispatch_checked(
         &mut self,
         action: DeskAction,
         skills: &[super::VaultSkill],
+        parts: &[super::TurnAttachment],
         interactive: bool,
         before: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
@@ -690,9 +703,13 @@ impl Desk {
         let DeskAction::Ask { ref prompt, focus } = action else {
             anyhow::bail!("请提交提问");
         };
-        let label = action.checked_label()?;
+        let label = action.checked_label()? + &super::agent::attachments::summary(parts);
         let _lock = self.chat_lock()?;
-        let payload = self.prepare_question(prompt, focus, skills)?;
+        let prepare = |desk: &Desk, prompt: &str| {
+            desk.check_attachments(parts)?;
+            super::agent::attachments::augment(desk.prepare_question(prompt, focus, skills)?, parts)
+        };
+        let payload = prepare(self, prompt)?;
         let origin = |d: &Desk| {
             (
                 d.view.cursor.root,
@@ -729,13 +746,12 @@ impl Desk {
             result?;
             ensure!(
                 binding(desk) == target
-                    && desk.prepare_question(
+                    && prepare(
+                        desk,
                         match &action {
                             DeskAction::Ask { prompt, .. } => prompt,
                             _ => unreachable!(),
                         },
-                        focus,
-                        skills,
                     )? == payload,
                 "提问接收方、权限或附件已变化，未发送"
             );
@@ -744,7 +760,7 @@ impl Desk {
                     unreachable!()
                 };
                 desk.begin_action(label.clone());
-                desk.ask_question(prompt.trim(), focus, true, interactive)
+                desk.ask_question(prompt.trim(), focus, true, interactive, parts)
             })
         })
     }

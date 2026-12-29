@@ -1,6 +1,8 @@
 //! Scope Shell inputs. Native programs own their threads. Only Desk can bind
 //! suggestions to the observed work and ask the resident to publish a draft.
+pub(super) mod attachments;
 mod control;
+pub use attachments::TurnAttachment;
 mod project;
 pub use project::AgentProject;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
@@ -606,6 +608,7 @@ impl Desk {
         focus: bool,
         checked: bool,
         interactive: bool,
+        parts: &[TurnAttachment],
     ) -> Result<()> {
         self.reset_turn_progress();
         let adapter = self
@@ -623,7 +626,12 @@ impl Desk {
             "Agent 配置已变化，请重新选择"
         );
         let policy = self.authorize_agent(focus)?;
-        let payload = self.skill_payload(self.payload(prompt, focus)?, &adapter.skills)?;
+        self.check_attachments(parts)?;
+        ensure!(parts.is_empty() || policy.focus, "当前范围不允许发送附件");
+        let payload = attachments::augment(
+            self.skill_payload(self.payload(prompt, focus)?, &adapter.skills)?,
+            parts,
+        )?;
         let check = || -> Result<()> {
             if matches!(adapter.profile.protocol, Protocol::Cli | Protocol::Acp) {
                 ensure!(
@@ -661,7 +669,7 @@ impl Desk {
                     &payload,
                     focus,
                     policy,
-                    native::Dispatch::Conversation,
+                    native::Dispatch::Conversation(parts),
                 );
             }
             #[cfg(all(target_os = "linux", feature = "native-agent"))]

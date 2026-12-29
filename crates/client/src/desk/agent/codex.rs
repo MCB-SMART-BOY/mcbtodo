@@ -45,8 +45,10 @@ pub(super) fn run(
         io.confirmed_model(confirmed)?;
     }
     io.session(thread)?;
+    let input =
+        super::attachments::blocks(prompt, io.attachments, super::attachments::Wire::Codex)?;
     io.send(json!({"id":3,"method":"turn/start","params":{
-        "threadId":thread,"input":[{"type":"text","text":prompt}]
+        "threadId":thread,"input":input
     }}))?;
     let started = reply(io, 3, &mut pending)?;
     let turn = string(&started["turn"]["id"])?;

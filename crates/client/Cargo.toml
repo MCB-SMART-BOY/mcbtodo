@@ -25,7 +25,7 @@ interactive = [
 terminal = ["interactive"]
 msgvault = ["interactive", "dep:ureq"]
 vault-service = ["interactive"]
-native-agent = ["interactive", "dep:rusqlite", "dep:ureq"]
+native-agent = ["interactive", "dep:base64", "dep:png", "dep:rusqlite", "dep:ureq"]
 # IPC access to a Markdown daemon is sufficient for the desktop.
 markdown = ["dep:anyhow", "dep:mcbtodo-platform", "dep:mcbtodo-workflow", "dep:serde_json"]
 
@@ -47,6 +47,8 @@ toml = { workspace = true, optional = true }
 rustix = { workspace = true, features = ["fs", "process", "event"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+base64 = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
 
