@@ -65,7 +65,11 @@ fn no_image_downgrade_and_both_transports_send_only_the_reencoded_data() {
     let data = STANDARD.encode(picture.as_png().unwrap());
     let media = [picture];
     assert!(validate_parts(&media, false).is_err());
-    assert!(blocks("请校对", &media, Wire::Acp { image: false }).is_err());
+    assert!(
+        blocks("请校对", &media, Wire::Acp { image: false })
+            .unwrap_err()
+            .is::<ImageUnsupported>()
+    );
     let acp = blocks("请校对", &media, Wire::Acp { image: true }).unwrap();
     assert_eq!(acp[0]["text"], "请校对");
     assert_eq!(

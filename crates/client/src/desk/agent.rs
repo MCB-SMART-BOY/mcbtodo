@@ -2,7 +2,7 @@
 //! suggestions to the observed work and ask the resident to publish a draft.
 pub(super) mod attachments;
 mod control;
-pub use attachments::TurnAttachment;
+pub use attachments::{ImageUnsupported, TurnAttachment};
 mod project;
 pub use project::AgentProject;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]

@@ -169,12 +169,24 @@ impl TurnAttachment {
     }
 }
 
+/// The selected adapter declined image input before the prompt was dispatched.
+#[derive(Debug)]
+pub struct ImageUnsupported;
+
+impl fmt::Display for ImageUnsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("当前程序不支持图片，请更换接收方或移除图片。")
+    }
+}
+
+impl std::error::Error for ImageUnsupported {}
+
 fn validate_parts(parts: &[TurnAttachment], images: bool) -> Result<()> {
     ensure!(parts.len() <= 4, "每轮最多四份附件");
     let (mut binary, mut text) = (0, 0);
     for part in parts {
         if let Some(image) = part.as_png() {
-            ensure!(images, "当前程序不支持图片，请选择其他程序或移除图片");
+            ensure!(images, ImageUnsupported);
             binary += image.len();
         } else {
             text += part.bytes();
