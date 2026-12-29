@@ -117,6 +117,12 @@ fn home<'a>(desk: &'a Desk, name: &str) -> Result<&'a Path> {
         profile.program == expected && profile.args.is_empty(),
         "已有登录仅可用于 /usr/bin/{name}"
     );
+    // The same ownership condition is checked again immediately before
+    // launch. Do not offer personal connections that dispatch would reject.
+    ensure!(
+        fs::metadata(profile.executable()?)?.uid() == 0,
+        "已有登录只支持系统安装的原生程序，请改用本机服务"
+    );
     Ok(desk.paths.as_ref().context("请先打开工作区")?.home_dir())
 }
 
