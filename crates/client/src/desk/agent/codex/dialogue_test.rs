@@ -2,6 +2,36 @@ use super::{dialogue::*, *};
 use crate::desk::{Quota, TokenUsage};
 
 #[test]
+fn rerouting_invalidates_only_the_matching_turn_model_and_context() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let (desk, _) = super::super::tests::configured_desk(&home)?;
+    let _turn = desk.start_turn()?;
+    desk.turn.enable_input(&desk);
+    desk.turn.report(|s| {
+        s.primary = quota(&json!({"windowDurationMins":300,"usedPercent":17}));
+        s.tokens = tokens(&json!({
+            "total":{"totalTokens":12},"modelContextWindow":1024,
+            "last":{"inputTokens":9,"cachedInputTokens":0,"outputTokens":3,"totalTokens":12}
+        }));
+    });
+    let before = desk.agent_turn_info().unwrap();
+    assert!(before.primary.is_some() && before.tokens.is_some());
+    let frame = json!({"method":"model/rerouted","params":{"threadId":"s","turnId":"t"}});
+    assert!(!observe_metrics(&frame, "other", "t", &desk.turn));
+    assert!(!observe_metrics(&frame, "s", "other", &desk.turn));
+    let mut request = frame.clone();
+    request["id"] = json!(3);
+    assert!(!observe_metrics(&request, "s", "t", &desk.turn));
+    assert_eq!(desk.agent_turn_info(), Some(before));
+    assert!(observe_metrics(&frame, "s", "t", &desk.turn));
+    let after = desk.agent_turn_info().unwrap();
+    assert!(after.metrics.rerouted && after.tokens.is_none());
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.primary, before.primary);
+    Ok(())
+}
+
+#[test]
 fn telemetry_stays_on_the_turn_and_counts_only_reported_durations() {
     use super::metrics::{event, finished_tool};
     let mut m = crate::desk::TurnMetrics::default();

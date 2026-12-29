@@ -74,6 +74,29 @@ pub(super) struct Channel<'a> {
     questions: u8,
 }
 
+// Return whether the model confirmed at thread start no longer applies to
+// this reply. Only the matching turn's notifications can invalidate it.
+pub(super) fn observe_metrics(
+    frame: &Value,
+    thread: &str,
+    turn: &str,
+    control: &super::super::Control,
+) -> bool {
+    let Some(event) = super::metrics::event(frame, thread, turn) else {
+        return false;
+    };
+    let rerouted = matches!(event, super::metrics::Event::Rerouted);
+    control.report(|s| {
+        if rerouted {
+            // The last input and window describe the previous model. Keep
+            // account limits, but wait for a new report for this context.
+            s.tokens = None;
+        }
+        event.apply(&mut s.metrics);
+    });
+    rerouted
+}
+
 impl<'a> Channel<'a> {
     pub(super) fn open(io: &Bridge<'_>, thread: &'a str, turn: &'a str) -> Self {
         if io.foreground() {
@@ -159,10 +182,9 @@ impl<'a> Channel<'a> {
         if p["threadId"] != self.thread {
             return Ok(false);
         }
-        if let Some(event) = super::metrics::event(frame, self.thread, self.turn) {
-            // Observe only. The regular decoder must still validate completion,
-            // approvals and actual content independently of these hints.
-            io.control().report(|s| event.apply(&mut s.metrics));
+        // The regular decoder still validates completion and actual content.
+        if observe_metrics(frame, self.thread, self.turn, io.control()) {
+            io.model_rerouted();
         }
         if frame["method"] == "serverRequest/resolved"
             && self
@@ -175,9 +197,8 @@ impl<'a> Channel<'a> {
             return Ok(true);
         }
         if p["turnId"] == self.turn && frame["method"] == "thread/tokenUsage/updated" {
-            if let Some(amount) = tokens(&p["tokenUsage"]) {
-                io.control().report(|s| s.tokens = Some(amount));
-            }
+            let amount = tokens(&p["tokenUsage"]);
+            io.control().report(|s| s.tokens = amount);
             return Ok(true);
         }
         Ok(false)

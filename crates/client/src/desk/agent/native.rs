@@ -672,6 +672,13 @@ impl Bridge<'_> {
         self.publish();
         Ok(())
     }
+    pub(super) fn model_rerouted(&mut self) {
+        // Invalidate the reply label only. The user's selection stays bound
+        // to this conversation, and a route notice confirms no new model.
+        if self.model.take().is_some() {
+            self.publish();
+        }
+    }
     fn publish(&self) {
         if self.resource.is_some() {
             return;
