@@ -642,11 +642,8 @@ impl Bridge<'_> {
             }
             ensure!(self.buf.len() < 2 * 1024 * 1024, "Agent 单条消息过大");
             match self.output.read(&mut chunk) {
-                Ok(0) if self.direct() => bail!(
-                    "{} 提前退出。请在同一项目目录打开本机程序，检查原生配置、登录和权限。",
-                    self.name
-                ),
-                Ok(0) => bail!("{} 提前退出，请检查程序、模型服务和 bubblewrap", self.name),
+                Ok(0) if self.direct() => bail!(super::AgentProcessExit::Project),
+                Ok(0) => bail!(super::AgentProcessExit::Restricted),
                 Ok(n) => {
                     self.remaining = self
                         .remaining

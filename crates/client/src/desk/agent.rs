@@ -59,6 +59,18 @@ pub enum QuestionProgress {
     Received,
 }
 
+/// The native protocol stream closed before its expected reply. The cause is
+/// deliberately unknown. Only QuestionProgress can say whether a prompt left.
+/// These hints contain no stderr, paths, models or third-party messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum AgentProcessExit {
+    #[error("Agent 提前退出。请检查受限环境（bubblewrap）、程序和模型连接。")]
+    Restricted,
+    #[error("Agent 提前退出。请在同一项目目录检查本机程序的配置、登录和权限。")]
+    Project,
+}
+
 /// Shared settings model. On hosts without the native sandbox, local
 /// conversation and workspace commands remain available but services do not.
 #[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]

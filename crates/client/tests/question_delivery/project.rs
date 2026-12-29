@@ -294,6 +294,10 @@ fn exercise(name: &str) -> Result<()> {
     fs::write(home.join("early"), "")?;
     let error = desk.ask_checked(question(), &[], |_| Ok(())).unwrap_err();
     assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
+    assert_eq!(
+        error.downcast_ref::<mcbtodo_client::desk::AgentProcessExit>(),
+        Some(&mcbtodo_client::desk::AgentProcessExit::Project)
+    );
     let diagnostic = format!("{error:#}");
     assert!(!diagnostic.contains("private-diagnostic"));
     assert!(!diagnostic.contains("bubblewrap"), "{diagnostic}");
