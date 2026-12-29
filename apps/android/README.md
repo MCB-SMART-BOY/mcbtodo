@@ -2,22 +2,22 @@
 
 在手机上安排工作、核对结果，离线也能继续。比如筹备影展时，你可以对着片源检查字幕，亲自标记完成，换机时把工作和回执一起带走。工作区保存在应用内，不会自动同步到电脑。
 
-[在 Desktop 发行页下载 Android 0.15.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.15.0) · [手机操作指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.15.0/android/README.md) · [本次更新](../../docs/release-0.12.2.md#android)
+[在 Desktop 发行页下载 Android 0.16.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.16.0) · [手机操作指南](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.16.0/android/README.md) · [本次更新](../../docs/release-0.12.3.md#android)
 
 **已有数据请先保留原安装。** 卸载或清空存储会删除应用内的工作区和待查记录。安装前，先按自己的情况选择。
 
 | 现在的情况 | 下一步 |
 | --- | --- |
 | 第一次使用，没有旧数据 | [核对安装包](#核对安装包)后选「新建本地工作区」，[试记两项工作](#试记两项工作)。 |
-| 原手机已有正式版 0.12.0、0.13.0 或 0.14.0 | [原地更新](#从正式版-0120-更新)。正常应回到原工作区。若突然要求新建，先停止。 |
+| 原手机已有正式版 0.12.0、0.13.0、0.14.0 或 0.15.0 | [原地更新](#从正式版-0120-更新)。正常应回到原工作区。若突然要求新建，先停止。 |
 | 换机，手里有正式版备份 | [先导入再使用](#备份与恢复)。导入不能覆盖已有工作区，也不能合并两边的修改。 |
 | 原来用的是旧原生版、预览版或 Desktop Lab | [先辨认原应用](#从其他旧应用迁入)，不同包名的数据分开保存。 |
 
 ## 核对安装包
 
-支持 Android 8.0 及以上的 ARM64 和 x86_64 设备。安装同一个 `mcbtodo-android-0.15.0.apk`，包名 `io.github.mcbsmartboy.mcbtodo`，版本码 8。应用内置核心 0.12.2，无需另装服务。
+支持 Android 8.0 及以上的 ARM64 和 x86_64 设备。安装同一个 `mcbtodo-android-0.16.0.apk`，包名 `io.github.mcbsmartboy.mcbtodo`，版本码 9。应用内置核心 0.12.3，无需另装服务。
 
-把 [APK](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.15.0/mcbtodo-android-0.15.0.apk)、[SHA256SUMS-android](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.15.0/SHA256SUMS-android) 和 [provenance-android.json](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.15.0/provenance-android.json) 下载到同一目录。本次 APK 只在 Desktop 仓库公开。核对来源时，请分别查看[核心](https://github.com/MCB-SMART-BOY/mcbtodo/tree/android-v0.15.0)和[桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/android-v0.15.0)的同版标签。历史 0.13.0 的[核心仓原件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0)仅供核对旧安装。
+把 [APK](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.16.0/mcbtodo-android-0.16.0.apk)、[SHA256SUMS-android](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.16.0/SHA256SUMS-android) 和 [provenance-android.json](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.16.0/provenance-android.json) 下载到同一目录。本次 APK 只在 Desktop 仓库公开。核对来源时，请分别查看[核心](https://github.com/MCB-SMART-BOY/mcbtodo/tree/android-v0.16.0)和[桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/android-v0.16.0)的同版标签。历史 0.13.0 的[核心仓原件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0)仅供核对旧安装。
 
 在 Linux 电脑上进入该目录，运行以下命令。
 
@@ -25,7 +25,7 @@
 sha256sum -c SHA256SUMS-android
 ```
 
-APK 和来源记录都应显示校验成功。再按[签名核对步骤](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.15.0/android/BUILD.md#签名后核对)检查证书。摘要或签名不符、系统要求先卸载或降级时，停止安装。
+APK 和来源记录都应显示校验成功。再按[签名核对步骤](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.16.0/android/BUILD.md#签名后核对)检查证书。摘要或签名不符、系统要求先卸载或降级时，停止安装。
 
 ## 试记两项工作
 
@@ -38,11 +38,11 @@ APK 和来源记录都应显示校验成功。再按[签名核对步骤](https:/
 <a name="从正式版-0120-更新"></a>
 <a name="从正式版-0120-或-0130-更新"></a>
 
-## 从正式版 0.12.0、0.13.0 或 0.14.0 更新
+## 从正式版 0.12.0、0.13.0、0.14.0 或 0.15.0 更新
 
 1. 在原工作区核对待查请求和实际工作。结果不明时不要重交。核对完毕后先[导出独立备份](#备份与恢复)。
-2. 退出旧应用，用已核对的同包名、同签名 APK 直接覆盖安装，版本码从 5、6 或 7 升到 8。
-3. 重新打开，核对原有工作、完成记录和日程。旧计划先重新审阅，再决定是否确认。0.12.0 从 IPC 12 升到 13，0.13.0 和 0.14.0 仍用 IPC 13。原有 SQLite 工作区可以直接使用，无需转换、导入或新建。
+2. 退出旧应用，用已核对的同包名、同签名 APK 直接覆盖安装，版本码从 5、6、7 或 8 升到 9。
+3. 重新打开，核对原有工作、完成记录和日程。旧计划先重新审阅，再决定是否确认。0.12.0 从 IPC 12 升到 13，0.13.0、0.14.0 和 0.15.0 仍用 IPC 13。原有 SQLite 工作区可以直接使用，无需转换、导入或新建。
 
 如果更新后出现首次创建提示或提示工作区已变化，保留原应用和数据，核对包名、Android 用户及安装来源。**不要创建空库或用备份覆盖原目录。**
 
@@ -78,13 +78,13 @@ APK 和来源记录都应显示校验成功。再按[签名核对步骤](https:/
 
 ## 开发与验证
 
-[本机工作区与故障处理](../android-owner/README.md) · [构建 GPUI 宿主](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.15.0/android/BUILD.md) · [隔离设备验收](../../docs/android-device.md)
+[本机工作区与故障处理](../android-owner/README.md) · [构建 GPUI 宿主](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.16.0/android/BUILD.md) · [隔离设备验收](../../docs/android-device.md)
 
 ### 构建旧预览版迁出工具
 
-以下命令只构建独立预览版 `io.github.mcbsmartboy.mcbtodo.preview` 的迁出工具。正式 GPUI 工作台和 Desktop Lab 的构建入口见 [Desktop 的 Android 构建说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.15.0/android/BUILD.md)。
+以下命令只构建独立预览版 `io.github.mcbsmartboy.mcbtodo.preview` 的迁出工具。正式 GPUI 工作台和 Desktop Lab 的构建入口见 [Desktop 的 Android 构建说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.16.0/android/BUILD.md)。
 
-日常使用请[下载正式版 0.15.0](#核对安装包)。要迁出旧数据，请先[辨认原应用](#从其他旧应用迁入)，从 [android-v0.12.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0)选择对应的迁出工具。更新要求包名和签名与原安装一致。若系统要求卸载，请停止并保留原数据。
+日常使用请[下载正式版 0.16.0](#核对安装包)。要迁出旧数据，请先[辨认原应用](#从其他旧应用迁入)，从 [android-v0.12.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.12.0)选择对应的迁出工具。更新要求包名和签名与原安装一致。若系统要求卸载，请停止并保留原数据。
 
 从 mcbtodo 仓库根目录运行。进入 `apps/android/native` 后，`cargo xtask` 调用这个独立工作区的 [`mcbtodo-mobile-xtask`](native/xtask/src/main.rs)。使用最新 Rust stable、rustfmt 和 Clippy。主机测试无需 Android SDK 或设备。
 

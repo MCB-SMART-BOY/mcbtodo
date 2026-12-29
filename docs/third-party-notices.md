@@ -3,7 +3,7 @@
 This file records third-party material used by the workspace where attribution
 or license handling needs to be visible outside Cargo metadata. The project's
 own code and documentation remain under Apache-2.0 as stated in the root
-[`LICENSE`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.2/LICENSE).
+[`LICENSE`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.3/LICENSE).
 
 ## Local model discovery
 
@@ -75,7 +75,7 @@ The Meros and libmeros repositories both include `LICENSE-APACHE` and
 review date. The Linux binary archive carries the Apache-2.0 text at
 `usr/share/licenses/mcbtodo/LICENSE`.
 Review the exact Meros revision and any updated notices when preparing a
-release. See [Meros release inputs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.2/docs/licensing.md#meros-release-inputs).
+release. See [Meros release inputs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.3/docs/licensing.md#meros-release-inputs).
 
 ## Windows workspace access
 
@@ -191,7 +191,7 @@ SOFTWARE.
 
 The workspace client and daemon use [rustls](https://github.com/rustls/rustls)
 0.23.49 with the AWS-LC provider. The registry packages and versions below
-come from [Cargo.lock](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.2/Cargo.lock). The [Apache-2.0 text](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.2/LICENSE)
+come from [Cargo.lock](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.3/Cargo.lock). The [Apache-2.0 text](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.3/LICENSE)
 accompanies the distribution. We select Apache-2.0 wherever the following
 packages offer that choice and retain the additional notices below.
 
@@ -528,7 +528,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 The terminal interface imports PNG and JPEG avatars with
 [`image` 0.25.10](https://crates.io/crates/image/0.25.10) and uses
 [`base64` 0.23.1](https://crates.io/crates/base64/0.23.1) for clipboard
-transfers. This distribution uses the Apache-2.0 option for both crates
+transfers. The Linux client SDK with `native-agent` also uses `base64`
+0.23.1 and `png` 0.18.1 to validate, re-encode and send image attachments.
+This distribution uses the Apache-2.0 option for these crates
 and the following crates in the image dependency tree. The accompanying
 `LICENSE` contains the Apache License, Version 2.0.
 

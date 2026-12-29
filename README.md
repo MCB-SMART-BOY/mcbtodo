@@ -25,7 +25,7 @@
 
 ## 安装当前版本
 
-首次试用准备一个核心程序就够了。Linux 用户可从 [0.12.2 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.2) 下载预编译包，按[下载与校验](distro/README.md#按平台安装)核对摘要并把解压出的 `usr/bin` 绝对路径放到当前终端 `PATH` 开头。已有 Rust stable 的用户也可运行 `cargo install --locked --version '=0.12.2' mcbtodo`。
+首次试用准备一个核心程序就够了。Linux 用户可从 [0.12.3 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.3) 下载预编译包，按[下载与校验](distro/README.md#按平台安装)核对摘要并把解压出的 `usr/bin` 绝对路径放到当前终端 `PATH` 开头。已有 Rust stable 的用户也可运行 `cargo install --locked --version '=0.12.3' mcbtodo`。
 
 **已有数据请先看[配对和备份](docs/compatibility.md)。** 正在运行的服务、桌面和脚本都要考虑。Linux、Windows 和 Android 的安装方式见[平台表](distro/README.md#按平台安装)。
 
@@ -33,7 +33,7 @@
 
 ## 试一次完成和撤回
 
-在 Linux Bash 中运行，需要 `mcbtodo --version` 显示 `mcbtodo 0.12.2`，并已安装 `jq`。整段在临时 HOME 新建 SQLite 工作区，无需启动服务、登录或接入模型。示例把人工决定写成了两条命令，运行后保留演练目录。
+在 Linux Bash 中运行，需要 `mcbtodo --version` 显示 `mcbtodo 0.12.3`，并已安装 `jq`。整段在临时 HOME 新建 SQLite 工作区，无需启动服务、登录或接入模型。示例把人工决定写成了两条命令，运行后保留演练目录。
 
 ```bash
 (
@@ -96,7 +96,7 @@ cargo +stable xtask quick
 
 ## English quick start
 
-mcbtodo tracks prerequisites, assignments and evidence in a local workspace. You decide when a result is good enough to unblock the next task. On Linux, install [core 0.12.2](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.2) and jq, then run the Bash example above. The screening goes from blocked to ready and back when you undo the subtitle check. It runs in a temporary home directory, without an account or model.
+mcbtodo tracks prerequisites, assignments and evidence in a local workspace. You decide when a result is good enough to unblock the next task. On Linux, install [core 0.12.3](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.3) and jq, then run the Bash example above. The screening goes from blocked to ready and back when you undo the subtitle check. It runs in a temporary home directory, without an account or model.
 
 [Check the matching client and back up first](docs/compatibility.md) before upgrading an existing workspace. For a lost reply, keep the original request ID and look up its receipt before deciding what to do next.
 

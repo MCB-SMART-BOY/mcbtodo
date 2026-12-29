@@ -2,11 +2,11 @@
 
 放映员等待校对员完成「核对字幕」。先让 SDK 读取这两项工作，取消一次预览，再由人确认提交。撤回完成后，用同一个请求编号查回执，看看**当时保存了什么**和**现在能做什么**为何不同。
 
-这份练习使用 Linux、Bash、jq、最新稳定版 Rust 和 [mcbtodo 0.12.2](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.2)。两个终端的 PATH 都要能找到同一份核心程序。若使用 Linux 解压包，先把其中 `usr/bin` 的绝对路径放进 PATH。无需桌面、模型或真实账号。只想用命令行做一次练习，可直接读[第一次安排影展](../../docs/first-project.md#看见依赖的影响)。
+这份练习使用 Linux、Bash、jq、最新稳定版 Rust 和 [mcbtodo 0.12.3](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.3)。两个终端的 PATH 都要能找到同一份核心程序。若使用 Linux 解压包，先把其中 `usr/bin` 的绝对路径放进 PATH。无需桌面、模型或真实账号。只想用命令行做一次练习，可直接读[第一次安排影展](../../docs/first-project.md#看见依赖的影响)。
 
 ## 终端 A · 启动空库
 
-在任意空目录运行 `mcbtodo --build-info`。核对 `version` 为 `0.12.2`、`workspace_ipc` 为 `13` 后执行下列命令。记下第一行的临时目录，保持服务在前台运行。
+在任意空目录运行 `mcbtodo --build-info`。核对 `version` 为 `0.12.3`、`workspace_ipc` 为 `13` 后执行下列命令。记下第一行的临时目录，保持服务在前台运行。
 
 ```bash
 demo=$(mktemp -d /tmp/film.XXXXXXXX) &&
@@ -23,7 +23,7 @@ demo=$(mktemp -d /tmp/film.XXXXXXXX) &&
 
 | 手头的文件 | 从哪里运行 | Cargo 将使用什么 |
 |---|---|---|
-| GitHub Release 的 `mcbtodo-client-0.15.0.tar.gz` | 解压后进入 `mcbtodo-client-0.15.0/` | 随包的六个 mcbtodo 包。其他依赖需联网下载或提前缓存 |
+| GitHub Release 的 `mcbtodo-client-0.16.0.tar.gz` | 解压后进入 `mcbtodo-client-0.16.0/` | 随包的六个 mcbtodo 包。其他依赖需联网下载或提前缓存 |
 | mcbtodo 源码 | 从仓库根目录进入 `examples/sdk-daily/` | [独立工作区](Cargo.toml)和仓内 SDK |
 
 先单独执行下一行，粘贴终端 A 打印的 `/tmp/film.…` 绝对路径，按回车。

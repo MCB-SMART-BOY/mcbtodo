@@ -2,11 +2,11 @@
 
 「全片试放」依赖「核对字幕」。放映员的窗口上有两项工作，当前却只有一项能开始。用 `mcbtodo-client` 读取服务算出的就绪状态，让校对员核对后提交完成，再把服务回执中的解锁结果通知放映员。两个窗口都不需要打开 SQLite。
 
-[第一次运行](#运行独立示例) · [提交后断线](#五种日常写入结果) · [桌面接入](#独立桌面的写入和核对) · [本机提问](#由人在本机项目中发起提问) · [会话接续（源码）](#本地联编的会话接续) · [单项执行](#只开放一项工作的执行记录) · [可选特性](#按使用场景启用特性) · [版本与升级](compatibility.md#已有工作区)
+[第一次运行](#运行独立示例) · [提交后断线](#五种日常写入结果) · [桌面接入](#独立桌面的写入和核对) · [本机提问](#由人在本机项目中发起提问) · [会话接续](#会话接续) · [单项执行](#只开放一项工作的执行记录) · [可选特性](#按使用场景启用特性) · [版本与升级](compatibility.md#已有工作区)
 
 ## 运行独立示例
 
-**想先看到结果**，在 Linux 上按[两个终端的影展练习](../examples/sdk-daily/README.md)从临时空库开始。使用 [0.12.2 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.2)中的核心程序和 `mcbtodo-client-0.15.0.tar.gz`，也可以使用源码中的 `examples/sdk-daily`。练习包含一次取消、一次确认和一次撤回。
+**想先看到结果**，在 Linux 上按[两个终端的影展练习](../examples/sdk-daily/README.md)从临时空库开始。使用 [0.12.3 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.3)中的核心程序和 `mcbtodo-client-0.16.0.tar.gz`，也可以使用源码中的 `examples/sdk-daily`。练习包含一次取消、一次确认和一次撤回。
 
 | 演练进度 | `sdk-daily` 看到的看板 | 从服务核对 |
 |---|---|---|
@@ -22,10 +22,10 @@
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.15.0"
+mcbtodo-client = "=0.16.0"
 ```
 
-SDK 0.15.0、Desktop 0.15.0 配套核心 0.12.2。先比对 `mcbtodo --build-info` 与 SDK 的 `WORKSPACE_IPC`、`WORKSPACE_CONTRACT`，应为 `13` 与 `segments-v2.plan-set-v2.vault-v1.errors-v1`。`SDK_VERSION` 标识实际链接的包版本。服务端构建号可供排查，握手还会验证能力、票据、库类型和身份。遇到旧进程先查看[配套关系](compatibility.md#当前组合)，不要直接转换数据库。
+SDK 0.16.0、Desktop 0.16.0 配套核心 0.12.3。先比对 `mcbtodo --build-info` 与 SDK 的 `WORKSPACE_IPC`、`WORKSPACE_CONTRACT`，应为 `13` 与 `segments-v2.plan-set-v2.vault-v1.errors-v1`。`SDK_VERSION` 标识实际链接的包版本。服务端构建号可供排查，握手还会验证能力、票据、库类型和身份。遇到旧进程先查看[配套关系](compatibility.md#当前组合)，不要直接转换数据库。
 
 ### 创建会话
 
@@ -190,11 +190,9 @@ Linux 桌面启用 `host,native-agent`。先读[由人安排工作](human-led-wo
 2. 每次写入都先让 Codex 在本轮调用同一服务的 `run_status`。紧接着只发起一个 `run_start`、`run_finish` 或 `run_stop`。SDK 核对在途调用、服务、实际参数、库与世代、工作及执行成员。收到「Codex · MCP 单项执行」时，展示完整详情，由人决定本次是否允许。SDK 不申请记住决定。缺少状态、调用并发无法区分、版本变化或出现登录表单时停止核对，不代填表单。
 3. 例如开始后用 `run_receipt` 查原请求，再重新读 `run_status`，核对同一运行后单独批准交付。保存运行号、操作和每次请求号。中断后先查回执，不重复提交。交付成功进入 `pending_review`，工作仍须由人验收。需要收回时，先停用项目连接，由宿主关闭通道并撤权。已执行的步骤仍需核对。
 
-## 本地联编的会话接续
+## 会话接续
 
-**以下接口只适用于包含这批改动的本地源码。** crates.io 的 `mcbtodo-client 0.15.0` 和核心 0.12.2 随附的便携 SDK 都不含这些新增接口。继续使用发行包时，沿用上面的 `ask_checked` 和[独立示例](#运行独立示例)。
-
-按[从源码验证](#从源码验证)指定本地 `crates/client`。核对 Cargo 实际解析到的[清单](../crates/client/Cargo.toml)中 `[package.metadata.mcbtodo]` 下的 `conversation-api = 1`。仅凭 `SDK_VERSION` 无法区分这两份代码。相邻的配套桌面源码可在桌面仓库根目录运行 `cargo xtask local-sdk ../mcbtodo/crates/client`，在临时副本联编。
+SDK 0.16.0 提供以下接口。使用注册表包时锁定 `mcbtodo-client = "=0.16.0"`，使用便携 SDK 时选择核心 0.12.3 随附的归档。两者的[清单](../crates/client/Cargo.toml)都在 `[package.metadata.mcbtodo]` 下声明 `conversation-api = 1`。已有应用从 0.15.0 升级后须重新编译，原有 `ask_checked` 可继续使用。
 
 ### 保留原讨论，另试一版字幕
 
@@ -296,7 +294,7 @@ Linux 启用 `native-agent`，使用 `Desk::calendar` 另加 `host`。原有[本
 
 ### 从源码验证
 
-如果在相邻应用中联调，按[本地开发布局](../CONTRIBUTING.md#在本地运行)改用 `mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.15.0" }`。正式应用使用发布版本及对应注册表锁。跨仓检查见[依赖维护](dependency-maintenance.md#desktop-gui-dependencies)。
+如果在相邻应用中联调，按[本地开发布局](../CONTRIBUTING.md#在本地运行)改用 `mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.16.0" }`。正式应用使用发布版本及对应注册表锁。跨仓检查见[依赖维护](dependency-maintenance.md#desktop-gui-dependencies)。
 
 在 mcbtodo 仓库根目录使用 stable Rust。先检查文档示例与默认依赖，再运行 Linux 真实服务演练。
 

@@ -11,6 +11,7 @@
 | `services-*.json` | 旧版按程序保存的本机服务。首次编辑共享服务时读取，保留原件 |
 | `agent-access-*.json` | 当前用户在当前工作区世代和范围下的本机限制。工作区授权由工作区另行保存 |
 | `chats-*.json` | 对话记录、模型提示和原生上下文标识 |
+| `earlier-v1-*.json` | 选用[较早正文](client-sdk.md#选择是否保留较早正文)后，按会话保存的阅读记录、启用状态和容量遗漏计数。可能包含私人文字 |
 
 Linux 上，Codex、OpenCode 和 Pi 的[共享服务](scope-shell.md#连接-opencode-和-codex)保存在配置目录中的 `model-services-*.json`。同一工作区世代、同一用户可以在多个范围复用地址，每个程序分别选择模型和默认项。登录信息留在原程序。
 
