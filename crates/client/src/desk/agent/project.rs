@@ -82,6 +82,20 @@ impl Desk {
         cfg!(all(target_os = "linux", feature = "native-agent"))
     }
 
+    /// Open the exact directory confirmed for this local desktop conversation.
+    /// The caller must keep lookups beneath the returned descriptor. Do not
+    /// persist this handle or reuse it when the picker or conversation changes.
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    pub fn project_picker_root(&self) -> Result<std::fs::File> {
+        use anyhow::{Context, ensure};
+        let selected = self.agent_project().context("请先选择本机项目")?;
+        let access = self.agent_access();
+        ensure!(access.send && access.focus, "当前接收方无权接收附件");
+        self.check_agent_rules(access)?;
+        selected.verify(self)?;
+        selected.open_directory()
+    }
+
     /// Resolve a local program on PATH and a directory chosen by the user.
     /// Show both resolved paths before calling select_project_agent.
     pub fn review_agent_project(&self, agent: &str, project: &Path) -> Result<AgentProject> {

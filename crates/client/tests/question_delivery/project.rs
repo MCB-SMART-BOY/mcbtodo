@@ -205,6 +205,8 @@ fn exercise(name: &str) -> Result<()> {
     );
     let mut desk = Desk::calendar(&paths, paths.vault_root(), chrono_tz::UTC, None, None)?;
     assert!(desk.can_select_project_agent());
+    assert!(desk.project_picker_root().is_err());
+    assert!(shell.project_picker_root().is_err());
     if std::env::var_os("SAMPLE_REPLAY").is_some() {
         let mut manual = desk.clone();
         manual_entry(&mut manual, name, &dir, &home)?;
@@ -218,6 +220,11 @@ fn exercise(name: &str) -> Result<()> {
     assert!(!format!("{reviewed:?}").contains("Project A"));
     desk.select_project_agent(reviewed.clone())?;
     assert!(desk.active_model().is_none());
+    use std::os::unix::fs::MetadataExt as _;
+    assert_eq!(
+        desk.project_picker_root()?.metadata()?.ino(),
+        dir.metadata()?.ino()
+    );
     assert!(desk.independent_view().agent_project().is_none());
     assert!(desk.send("/ask indirect").is_err());
     assert!(desk.execute(question()).is_err());
@@ -294,12 +301,14 @@ fn exercise(name: &str) -> Result<()> {
     let first = desk.conversation_id();
     desk.execute(DeskAction::NewChat("other".into()))?;
     assert!(desk.agent_project().is_none());
+    assert!(desk.project_picker_root().is_err());
     assert!(desk.select_project_agent(reviewed.clone()).is_err());
     desk.execute(DeskAction::Switch(first))?;
     assert!(desk.agent_project().is_none());
     desk.select_project_agent(reviewed)?;
     fs::rename(&dir, home.join("before"))?;
     fs::create_dir(&dir)?;
+    assert!(desk.project_picker_root().is_err());
     assert!(
         desk.ask_checked(question(), &[], |_| panic!("changed project"))
             .is_err()
