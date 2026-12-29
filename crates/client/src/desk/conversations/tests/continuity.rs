@@ -1,0 +1,79 @@
+use super::*;
+
+#[test]
+fn fork_preserves_the_chosen_prefix_but_never_a_plan_agent_or_ownership() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let head = cursor();
+    let who = Id::new_v4();
+    let mut desk = open(home.path(), head.clone(), who, head.root);
+    desk.send("第一版")?;
+    let source = desk.conversation_id();
+    let first = desk.messages.clone();
+    desk.send("第二版")?;
+    let original = desk.messages.clone();
+    assert!(desk.fork_conversation(1, "拆开一轮").is_err());
+    assert!(desk.fork_conversation(6, "超过结尾").is_err());
+    assert!(desk.fork_conversation(2, "错误\n标题").is_err());
+    let id = desk.fork_conversation(2, "重做第二版")?;
+    assert_ne!(id, source);
+    assert_eq!(desk.messages, first);
+    assert!(desk.last_model().is_none() && desk.agent.is_none() && !desk.confirm);
+    assert_eq!(desk.archived_messages(source), Some(original.as_slice()));
+    desk.send("改用第三版")?;
+    let mut restored = open(home.path(), head.clone(), who, head.root);
+    assert_eq!(restored.conversation_id(), id);
+    assert_eq!(restored.messages[2].text, "改用第三版");
+    restored.send(&format!("/switch {source}"))?;
+    assert_eq!(restored.messages, original);
+    let fork = restored.fork_conversation(original.len(), "从末尾接续")?;
+    assert_eq!(restored.messages, original);
+    for (user, scope) in [(Id::new_v4(), head.root), (who, Id::new_v4())] {
+        let hidden = open(home.path(), head.clone(), user, scope);
+        assert!(hidden.archived_messages(fork).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn fork_refuses_replaced_history_busy_state_and_unresolved_turns() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let head = cursor();
+    let who = Id::new_v4();
+    let mut desk = open(home.path(), head.clone(), who, head.root);
+    desk.send("第一问")?;
+    let id = desk.conversation_id();
+    let mut other = open(home.path(), head.clone(), who, head.root);
+    let guard = other.chat_lock()?;
+    assert!(desk.fork_conversation(2, "占用").is_err());
+    drop(guard);
+    other.send("更新")?;
+    assert!(desk.fork_conversation(2, "来自旧窗口").is_err());
+    assert_eq!(desk.conversation_id(), id);
+    assert_eq!(
+        open(home.path(), head.clone(), who, head.root)
+            .conversations()
+            .len(),
+        1
+    );
+    let mut old = other.chats.entries[0].clone();
+    old.interrupted = true;
+    old.messages[1].plan = Some(Id::new_v4());
+    old.messages[1].tools.push(Tool {
+        id: "a".into(),
+        name: "file".into(),
+        status: "denied".into(),
+        detail: "opaque".into(),
+    });
+    other.storage()?.unwrap().update(|rows| {
+        rows[0] = old;
+        Ok(())
+    })?;
+    let mut next = open(home.path(), head.clone(), who, head.root);
+    assert!(next.fork_conversation(4, "不确定").is_err());
+    next.fork_conversation(2, "已知部分")?;
+    assert_eq!(next.messages.len(), 2);
+    assert!(next.messages[1].plan.is_none() && next.messages[1].tools.is_empty());
+    assert!(!next.chats.entries[0].interrupted);
+    assert_eq!(next.chats.entries[1].messages[1].tools[0].detail, "opaque");
+    Ok(())
+}

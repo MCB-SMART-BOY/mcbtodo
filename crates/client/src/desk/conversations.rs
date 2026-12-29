@@ -4,6 +4,7 @@ use super::{AgentSelection, Desk, DeskAction, Id, Message, agent::Adapter, numbe
 use anyhow::{Context, Result, ensure};
 use mcbtodo_platform::private_file;
 use serde::{Deserialize, Serialize};
+mod continuity;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{
@@ -584,6 +585,23 @@ impl Desk {
         ensure!(input.trim().len() <= 4096, "请输入 1 至 4096 字节的内容");
         let (cmd, arg) = split(input.trim());
         match cmd {
+            "/fork" => {
+                let (point, title) = split(arg);
+                let keep = if point == "end" {
+                    self.messages.len()
+                } else {
+                    number(point)?
+                };
+                self.fork_conversation(
+                    keep,
+                    if title.is_empty() {
+                        "会话分支"
+                    } else {
+                        title
+                    },
+                )?;
+                return Ok(());
+            }
             "/chat-new" => return self.manage_chat(DeskAction::NewChat(arg.to_owned())),
             "/chat-title" => return self.manage_chat(DeskAction::ChatTitle(arg.to_owned())),
             "/sessions" => return self.manage_chat(DeskAction::Sessions),
@@ -779,6 +797,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod continuity;
     use mcbtodo_domain::workspace::{Cursor, access::UserView as User, service::View};
     use mcbtodo_platform::WorkspacePaths;
     use std::{fs, path::Path};

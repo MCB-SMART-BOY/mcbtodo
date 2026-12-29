@@ -8,6 +8,9 @@ license.workspace = true
 description = "Typed SDK for a running mcbtodo workspace with optional host and interactive adapters."
 documentation = "https://docs.rs/mcbtodo-client"
 
+[package.metadata.mcbtodo]
+conversation-api = 1
+
 [lints]
 workspace = true
 
