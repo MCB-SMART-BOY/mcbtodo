@@ -4,7 +4,7 @@
 
 **已有工作区先核对路径。** 显式指定 `--vault` 优先。省略时沿用已保存的本机选择，选中的目录缺失或根身份变化时请重新选择。尚无选择时先检查 `~/.mcbtodo/vault`。若该处没有单根工作区，还会查找原桌面入口建立的 `~/.mcbtodo/desktop-workspace`。用 `mcbtodo --vault 路径 workspace head` 核对目标根，用 `mcbtodo --vault 路径 workspace use` 保存选择。
 
-**从旧版升级。** 核心 0.12.1 和 Desktop 0.14.0 使用 IPC 13。先停写并核验备份。0.11.0 的正常 SQLite 工作区可直接打开，待审计划要重新查看。更早的库按[升级指南](release-0.12.md#可转换的-sqlite-工作区)决定是否离线转换。
+**从旧版升级。** 核心 0.12.2 和 Desktop 0.15.0 使用 IPC 13。先停写并核验备份。0.11.0 的正常 SQLite 工作区可直接打开，待审计划要重新查看。更早的库按[升级指南](release-0.12.md#可转换的-sqlite-工作区)决定是否离线转换。
 
 **从空目录试用。** 以下演练隔离 HOME 和配置，保留原库。建库前停用同一 HOME 下的 Daemon。TUI 和 MCP 共用[范围会话和计划](workspace-desk.md)。现已支持[离线备份与换机恢复](migration.md#单根-sqlite-换机演练)。跨设备成员可通过 [TLS 会话](scope-authorization.md#同机跨账号与跨设备)直接访问共享 Scope。工作区仍由服务端独占，客户端不复制数据库。
 

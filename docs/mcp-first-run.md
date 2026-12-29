@@ -12,7 +12,7 @@
 
 ## 开一场独立的练习
 
-准备 Linux、Bash、jq 和 [mcbtodo 0.12.1](compatibility.md#当前组合)。后半段的可选练习还需要 `uuidgen`。全程用真实的 SQLite 服务和 MCP 标准输入输出，由你扮演两方。无需模型、网络、API 密钥或先前的工作区。
+准备 Linux、Bash、jq 和 [mcbtodo 0.12.2](compatibility.md#当前组合)。后半段的可选练习还需要 `uuidgen`。全程用真实的 SQLite 服务和 MCP 标准输入输出，由你扮演两方。无需模型、网络、API 密钥或先前的工作区。
 
 在 Bash 里运行第一段。如果你刚解压了 Linux 归档，在解压目录把第一行换成 `program=$(realpath ./usr/bin/mcbtodo) &&`。成功后会进入一个临时 Bash。记下打印的练习目录。练习另建空库，使用 `/tmp` 下的短路径，以免后台服务的套接字路径过长。
 
@@ -32,7 +32,7 @@ set -euo pipefail
 umask 077
 cd "$FILM_HOME"
 test "$HOME" = "$PWD"
-"$MCB" --build-info | jq -e 'select(.version=="0.12.1" and .workspace_ipc==13)'
+"$MCB" --build-info | jq -e 'select(.version=="0.12.2" and .workspace_ipc==13)'
 book="$HOME/book"
 core() { "$MCB" --vault "$book" "$@"; }
 core workspace init 影展练习

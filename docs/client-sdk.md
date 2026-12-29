@@ -6,7 +6,7 @@
 
 ## 运行独立示例
 
-**想先看到结果**，在 Linux 上按[两个终端的影展练习](../examples/sdk-daily/README.md)从临时空库开始。使用 [0.12.1 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.1)中的核心程序和 `mcbtodo-client-0.14.0.tar.gz`，也可以使用源码中的 `examples/sdk-daily`。练习包含一次取消、一次确认和一次撤回。
+**想先看到结果**，在 Linux 上按[两个终端的影展练习](../examples/sdk-daily/README.md)从临时空库开始。使用 [0.12.2 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.2)中的核心程序和 `mcbtodo-client-0.15.0.tar.gz`，也可以使用源码中的 `examples/sdk-daily`。练习包含一次取消、一次确认和一次撤回。
 
 | 演练进度 | `sdk-daily` 看到的看板 | 从服务核对 |
 |---|---|---|
@@ -22,10 +22,10 @@
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.14.0"
+mcbtodo-client = "=0.15.0"
 ```
 
-SDK 0.14.0、Desktop 0.14.0 配套核心 0.12.1。先比对 `mcbtodo --build-info` 与 SDK 的 `WORKSPACE_IPC`、`WORKSPACE_CONTRACT`，应为 `13` 与 `segments-v2.plan-set-v2.vault-v1.errors-v1`。`SDK_VERSION` 标识实际链接的包版本。服务端构建号可供排查，握手还会验证能力、票据、库类型和身份。遇到旧进程先查看[配套关系](compatibility.md#当前组合)，不要直接转换数据库。
+SDK 0.15.0、Desktop 0.15.0 配套核心 0.12.2。先比对 `mcbtodo --build-info` 与 SDK 的 `WORKSPACE_IPC`、`WORKSPACE_CONTRACT`，应为 `13` 与 `segments-v2.plan-set-v2.vault-v1.errors-v1`。`SDK_VERSION` 标识实际链接的包版本。服务端构建号可供排查，握手还会验证能力、票据、库类型和身份。遇到旧进程先查看[配套关系](compatibility.md#当前组合)，不要直接转换数据库。
 
 ### 创建会话
 
@@ -174,6 +174,12 @@ Linux 桌面启用 `host,native-agent`。先读[由人安排工作](human-led-wo
 
 资料页 Q 和私人收件的「预览一次性提问」使用 `review_for_agent`。这两个入口在发送前后复核正文和用途授权，禁止工具、草案及线程续用，不写入会话。编码后的正文与问题合计最多 64 KiB。项目程序可以使用工具和原生历史，因此要走一次性问答，须明确选择「改用受限连接」，对应 SDK 的 `AgentSelection`。接受前展示正文与目的地，放弃审阅对象即可取消，只有显式 `ask` 才会发送。模型提供方仍可能保留输入。界面不得自动切换或转发原文。后台任务沿用独立授权和受限连接。
 
+### 绑定本机模型服务
+
+在 Linux 启用 `native-agent` 后，用 `Desk::service_options(agent)` 列出本机服务和其他绑定程序。新程序可选已有服务，模型为空表示尚未绑定。显示服务名、回环地址和其他程序，由用户为当前程序选择模型和默认项。把原选项、编辑后的服务和用户核对过的程序列表传给 `Desk::save_service_binding(agent, previous, draft, peers)`。新增服务时使用 `None`，绑定已有服务时传原条目。其他程序同步修改后若保存失败，重新读取并核对，避免把旧决定套到新地址。
+
+三个程序共享地址，模型和默认项分别保存。Pi 只用于受限的单轮文字提问。Windows、Android 和未启用此特性的构建均返回不支持原生 Agent。客户端应保留本机记录能力，隐藏不可用的连接动作。详见[本机连接与旧设置](scope-shell.md#连接-opencode-和-codex)。
+
 ### 原生程序看得到项目却读不到工作时
 
 项目规则或技能能被发现，不能证明程序已经访问看板。以实际返回的工作身份和原请求回执为准。原生客户端可能禁止工具连接本机服务。先在同一项目用同一程序和原生设置复核。若只需要报告某项工作的进度，由人先指派并开启[单项执行](#只开放一项工作的执行记录)，把可信宿主提供的 stdio 通道接到项目的原生 MCP 配置。核对项目来源和工具权限，仅在同意后启用。不要把票据、配置密钥或数据库路径作为提问内容，也无须放宽数据库目录的写权限。结束后停用该连接并撤销专用会话。
@@ -222,7 +228,7 @@ Linux 桌面启用 `host,native-agent`。先读[由人安排工作](human-led-wo
 
 ### 从源码验证
 
-如果在相邻应用中联调，按[本地开发布局](../CONTRIBUTING.md#在本地运行)改用 `mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.14.0" }`。正式应用使用发布版本及对应注册表锁。跨仓检查见[依赖维护](dependency-maintenance.md#desktop-gui-dependencies)。
+如果在相邻应用中联调，按[本地开发布局](../CONTRIBUTING.md#在本地运行)改用 `mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.15.0" }`。正式应用使用发布版本及对应注册表锁。跨仓检查见[依赖维护](dependency-maintenance.md#desktop-gui-dependencies)。
 
 在 mcbtodo 仓库根目录使用 stable Rust。先检查文档示例与默认依赖，再运行 Linux 真实服务演练。
 

@@ -4,10 +4,10 @@
 
 独立 Markdown Vault 另有读取、迁移与只读投影路径。先确认源格式，再用对应的备份与恢复流程。在新的空目录试恢复，保留原目录。下例验证未发布的正文不会形成部分提交。
 
-在 Linux 完整检出的 [mcbtodo v0.12.1](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.1) 仓库根目录验证，应看到此用例通过。
+在 Linux 完整检出的 [mcbtodo v0.12.2](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.2) 仓库根目录验证，应看到此用例通过。
 
 ```sh
 cargo +stable test --locked -p mcbtodo-vault --lib unpublished_content_does_not_create_a_partial_decision
 ```
 
-[识别已有数据和试恢复](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.1/docs/migration.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.1/crates/vault/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.14.0)
+[识别已有数据和试恢复](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.2/docs/migration.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.2/crates/vault/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.15.0)

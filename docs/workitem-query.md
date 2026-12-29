@@ -6,7 +6,7 @@
 
 ## 先用内建清单
 
-下面从空库走一遍搜索、单项编辑、批量预览和确认。需要 Linux、Bash、jq 和 0.12.1 核心。先按[准备默认工作区](daily-loop.md#准备默认工作区)另建练习文件库，运行 `notes_cli init`，让 `notes_cli serve` 在第一个窗口保持运行。第二个窗口按同页恢复 `notes_home` 和两个函数，跳过建库，核对 `notes_cli doctor --json` 里的库路径。**各段都用 `notes_cli`**。直接改用 `mcbtodo` 可能会访问日常库。
+下面从空库走一遍搜索、单项编辑、批量预览和确认。需要 Linux、Bash、jq 和 0.12.2 核心。先按[准备默认工作区](daily-loop.md#准备默认工作区)另建练习文件库，运行 `notes_cli init`，让 `notes_cli serve` 在第一个窗口保持运行。第二个窗口按同页恢复 `notes_home` 和两个函数，跳过建库，核对 `notes_cli doctor --json` 里的库路径。**各段都用 `notes_cli`**。直接改用 `mcbtodo` 可能会访问日常库。
 
 以下两个命令在空库中还查不到工作。第二个命令的 JSON 中没有过期的工作行。
 
