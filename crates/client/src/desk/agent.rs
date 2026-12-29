@@ -159,7 +159,7 @@ impl Protocol {
     }
 }
 
-#[derive(Deserialize, serde::Serialize, PartialEq)]
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Profile {
     program: PathBuf,
@@ -452,12 +452,25 @@ impl Desk {
                 "未找到程序。请安装到 /usr/bin 或在 shell-agents.toml 配置，再重新选择。",
             )?;
             ensure!(
-                matches!(choice, Choice::Default) || profile.protocol.managed(),
+                matches!(choice, Choice::Default)
+                    || profile.protocol.managed()
+                    || (name == "pi"
+                        && profile.protocol == Protocol::Pi
+                        && matches!(choice, Choice::Model { .. })),
                 "该接入方式请在程序或 shell-agents.toml 中选择模型"
             );
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
-            let picked = if profile.protocol.managed() {
-                self.choose_model(name, choice, &profile)?
+            let picked = if profile.protocol.managed()
+                || (name == "pi" && profile.protocol == Protocol::Pi)
+            {
+                let picked = self.choose_model(name, choice, &profile)?;
+                if profile.protocol == Protocol::Pi {
+                    profile.check_pi_program()?;
+                    if picked.is_none() {
+                        profile.pi_settings()?;
+                    }
+                }
+                picked
             } else {
                 if profile.protocol == Protocol::Pi {
                     profile.pi_settings()?;
@@ -563,7 +576,7 @@ impl Desk {
             }
             adapter.profile.executable()?;
             if adapter.profile.protocol == Protocol::Pi {
-                adapter.profile.pi_settings()?;
+                adapter.execution_profile().pi_settings()?;
             }
             if !skills.is_empty() || adapter.profile.protocol != Protocol::Json {
                 ensure!(

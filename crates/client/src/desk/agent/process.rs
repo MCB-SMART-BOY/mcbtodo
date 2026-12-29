@@ -37,6 +37,19 @@ impl Protocol {
 }
 
 impl Adapter {
+    // Keep the configured profile unchanged for dispatch-time comparison.
+    pub(super) fn execution_profile(&self) -> std::borrow::Cow<'_, Profile> {
+        if self.profile.protocol == Protocol::Pi
+            && let Some(super::Model::Local { endpoint, id, .. }) = &self.picked
+        {
+            let mut p = (*self.profile).clone();
+            p.endpoint = Some(endpoint.clone());
+            p.model = Some(id.clone());
+            return std::borrow::Cow::Owned(p);
+        }
+        std::borrow::Cow::Borrowed(&self.profile)
+    }
+
     pub(super) fn binding(&self) -> Result<mcbtodo_domain::Id> {
         use mcbtodo_domain::Id;
         let path = self.profile.executable()?;
@@ -46,7 +59,7 @@ impl Adapter {
             _ => None,
         };
         let data = serde_json::to_vec(&(
-            &*self.profile,
+            &*self.execution_profile(),
             path,
             meta.dev(),
             meta.ino(),
@@ -87,7 +100,8 @@ impl Adapter {
         } else {
             payload
         };
-        self.profile.run(
+        desk.check_service(self)?;
+        self.execution_profile().run(
             payload,
             |bytes| {
                 let changed = if plain {
@@ -106,7 +120,10 @@ impl Adapter {
             },
             &desk.turn,
             background || !self.skills.is_empty() || plain,
-            &check,
+            || {
+                desk.check_service(self)?;
+                check()
+            },
         )?;
         if mode == Protocol::Cli {
             let (reply, _) = decoder.finish_text()?;
@@ -386,11 +403,16 @@ impl Profile {
         Ok(command)
     }
 
-    pub(super) fn pi_settings(&self) -> Result<(&str, &str)> {
+    pub(super) fn check_pi_program(&self) -> Result<()> {
         ensure!(
             self.program == std::path::Path::new("/usr/bin/pi") && self.args.is_empty(),
             "Pi 请使用 /usr/bin/pi，启动参数由 mcbtodo 管理"
         );
+        Ok(())
+    }
+
+    pub(super) fn pi_settings(&self) -> Result<(&str, &str)> {
+        self.check_pi_program()?;
         let endpoint = self
             .endpoint
             .as_deref()

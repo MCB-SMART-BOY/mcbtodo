@@ -1,6 +1,6 @@
-//! One private catalogue per device, Vault generation, User and native client.
-//! The catalogue selects a default for an explicit connection. Open conversations
-//! retain the reviewed address and never look up a replacement by name.
+//! One device-local pool per Vault generation and User. Each adapter
+//! retains its reviewed model and binding identity until explicitly switched.
+mod pool;
 use super::{Adapter, Desk, Id, Profile, validate};
 use crate::desk::agent::{
     Model, ModelService,
@@ -21,8 +21,6 @@ struct Catalogue {
 
 impl Catalogue {
     fn validate(&self) -> Result<()> {
-        // Keep a full catalogue (including Unicode names and provider label)
-        // within the 4 KiB device-local state file limit.
         ensure!(self.services.len() <= 8, "每个程序最多保存 8 个本机服务");
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
@@ -67,123 +65,14 @@ impl Catalogue {
         }
     }
 
-    fn position(&self, reviewed: &ModelService) -> Result<usize> {
-        self.services
-            .iter()
-            .position(|s| s == reviewed)
-            .context("服务已在另一窗口变更，请重新检测后再编辑")
-    }
-
-    fn save(
-        &mut self,
-        previous: Option<&ModelService>,
-        service: ModelService,
-    ) -> Result<ModelService> {
-        let row = previous.map(|prior| self.position(prior)).transpose()?;
-        if service.default {
-            self.choose(None);
-        }
-        if let Some(index) = row {
-            self.services[index] = service.clone();
-        } else {
-            self.services.push(service.clone());
-        }
-        Ok(service)
-    }
-
     fn default_local(&self) -> Option<&ModelService> {
         self.services.iter().find(|s| s.default)
     }
 }
 
 impl Desk {
-    fn catalogue_path(&self, agent: &str) -> Result<PathBuf> {
-        ensure!(
-            matches!(agent, "opencode" | "codex"),
-            "请选择 Codex 或 OpenCode"
-        );
-        let paths = self.paths.as_ref().context("请先打开工作区")?;
-        let cursor = &self.view.cursor;
-        let key = Id::new_v5(
-            &cursor.root,
-            &serde_json::to_vec(&(cursor.epoch, self.user_id()))?,
-        );
-        Ok(paths
-            .state_dir()
-            .join(format!("services-{key}-{agent}.json")))
-    }
-
-    fn catalogue_snapshot(&self, agent: &str) -> Result<(Catalogue, Option<String>)> {
-        let path = self.catalogue_path(agent)?;
-        if !path.try_exists()? {
-            return Ok((Catalogue::default(), None));
-        }
-        let paths = self.paths.as_ref().context("请先打开工作区")?;
-        let data = paths.read_state_file(&path)?;
-        let list: Catalogue =
-            serde_json::from_str(&data).context("无法读取本机服务配置，请检查配置文件")?;
-        list.validate()?;
-        Ok((list, Some(data)))
-    }
-
-    fn catalogue(&self, agent: &str) -> Result<Catalogue> {
-        Ok(self.catalogue_snapshot(agent)?.0)
-    }
-
-    fn edit_catalogue<T>(
-        &self,
-        agent: &str,
-        edit: impl FnOnce(&mut Catalogue) -> Result<T>,
-    ) -> Result<T> {
-        ensure!(!self.user_id().is_nil(), "请先确认当前工作区身份");
-        let paths = self.paths.as_ref().context("请先打开工作区")?;
-        let (mut list, expected) = self.catalogue_snapshot(agent)?;
-        let result = edit(&mut list)?;
-        list.validate()?;
-        paths.compare_write_state(
-            &self.catalogue_path(agent)?,
-            expected.as_deref(),
-            &serde_json::to_vec(&list)?,
-        )?;
-        Ok(result)
-    }
     pub fn services(&self, agent: &str) -> Result<Vec<ModelService>> {
         Ok(self.catalogue(agent)?.services)
-    }
-
-    pub fn save_service(
-        &self,
-        agent: &str,
-        previous: Option<&ModelService>,
-        name: &str,
-        endpoint: &str,
-        model: &str,
-        default: bool,
-    ) -> Result<ModelService> {
-        self.edit_catalogue(agent, |list| {
-            list.save(
-                previous,
-                ModelService {
-                    // Moving the address starts a new trust boundary. Even
-                    // changing it back later must not revive old sessions.
-                    id: previous
-                        .filter(|s| s.endpoint == endpoint.trim().trim_end_matches('/'))
-                        .map_or_else(Id::new_v4, |s| s.id),
-                    name: name.trim().into(),
-                    endpoint: endpoint.trim().trim_end_matches('/').into(),
-                    model: model.trim().into(),
-                    default,
-                },
-            )
-        })
-    }
-
-    pub fn delete_service(&self, agent: &str, previous: &ModelService) -> Result<()> {
-        self.edit_catalogue(agent, |list| {
-            let position = list.position(previous)?;
-            list.services.remove(position);
-            Ok(())
-        })
     }
 
     pub fn clear_model_default(&self, agent: &str) -> Result<()> {
@@ -362,14 +251,20 @@ impl Desk {
                 route,
             } => {
                 let endpoint = endpoint.trim_end_matches('/');
-                self.native_program(agent)?;
+                if agent == "pi" {
+                    profile.check_pi_program()?;
+                    profile.executable()?;
+                } else {
+                    self.native_program(agent)?;
+                }
                 validate(endpoint, model)?;
                 let service = match route {
                     Route::Once => None,
                     Route::Save => {
                         let prior = self
-                            .services(agent)?
+                            .service_options(agent)?
                             .into_iter()
+                            .map(|(service, _)| service)
                             .find(|s| s.endpoint == endpoint);
                         let title = endpoint.strip_prefix("http://").context("本机地址无效")?;
                         let name = prior.as_ref().map_or(title, |s| &s.name);
@@ -622,6 +517,133 @@ mod tests {
         );
         assert_eq!(desk.services(CLIENT)?.len(), 8);
         assert_eq!(desk.default_existing(CLIENT), Some("a".repeat(700)));
+        Ok(())
+    }
+
+    #[test]
+    fn shared_address_independent_models_restart_unlink_and_review() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut desk = fixture(home.path())?;
+        let a = desk.save_service("opencode", None, "推理", A, "chat", true)?;
+        let vacant = desk.service_options("codex")?.remove(0);
+        assert!(vacant.0.model.is_empty() && vacant.1 == ["opencode"]);
+        assert!(desk.services("codex")?.is_empty());
+        let b = desk.save_service("codex", Some(&vacant.0), "推理", A, "responses", true)?;
+        assert_ne!(b.id, a.id);
+        assert_eq!(
+            fs::read_to_string(desk.catalogue_path(CLIENT)?)?
+                .matches(A)
+                .count(),
+            1
+        );
+        assert_eq!(desk.local_model("codex").unwrap().1, "responses");
+        assert_eq!(desk.local_model(CLIENT).unwrap().1, "chat");
+        desk.select_agent(CLIENT)?;
+        assert!(
+            desk.save_service("codex", Some(&b), "移动", B, "responses", true)
+                .is_err()
+        );
+        let mut draft = b.clone();
+        draft.endpoint = B.into();
+        let moved = desk.save_service_binding("codex", Some(&b), &draft, &["opencode".into()])?;
+        assert!(desk.validate_active_service().is_err());
+        assert!(desk.local_model(CLIENT).is_none());
+        let new = desk.services(CLIENT)?.remove(0);
+        assert_eq!((new.endpoint.as_str(), new.model.as_str()), (B, "chat"));
+        desk.delete_service("codex", &moved)?;
+        assert!(desk.services("codex")?.is_empty());
+        assert_eq!(desk.services(CLIENT)?, vec![new]);
+        let fresh = desk.service_options("codex")?.remove(0).0;
+        let linked = desk.save_service("codex", Some(&fresh), "推理", B, "another", false)?;
+        assert_ne!(linked.id, moved.id);
+        assert!(desk.delete_service("codex", &moved).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pi_shares_an_address_without_inheriting_other_models() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut desk = fixture(home.path())?;
+        desk.save_service(CLIENT, None, "本机", A, "chat", true)?;
+        for (name, model) in [("codex", "code"), ("pi", "notes")] {
+            let (row, peers) = desk.service_options(name)?.remove(0);
+            assert!(row.model.is_empty());
+            desk.save_service_binding(
+                name,
+                Some(&row),
+                &ModelService {
+                    model: model.into(),
+                    default: true,
+                    ..row.clone()
+                },
+                &peers,
+            )?;
+        }
+        for (name, model) in [(CLIENT, "chat"), ("codex", "code"), ("pi", "notes")] {
+            assert_eq!(desk.local_model(name), Some((A.into(), model.into())));
+        }
+        let file = desk
+            .paths
+            .as_ref()
+            .unwrap()
+            .config_path()
+            .with_file_name("shell-agents.toml");
+        writeln!(
+            fs::OpenOptions::new().append(true).open(file)?,
+            "[agents.pi]\nprogram='/usr/bin/pi'\nprotocol='pi'"
+        )?;
+        desk.select_agent("pi")?;
+        let pi = desk.agent.as_ref().unwrap();
+        assert_eq!(pi.execution_profile().pi_settings()?, (A, "notes"));
+        desk.verify_dispatch()?;
+        assert!(desk.select_agent("pi --existing").is_err());
+        let row = desk.services("pi")?.remove(0);
+        desk.delete_service("pi", &row)?;
+        assert!(desk.verify_dispatch().is_err());
+        assert_eq!(desk.service_options("pi")?[0].1, ["codex", CLIENT]);
+        if Path::new("/usr/bin/pi").is_file() {
+            desk.select_agent(&format!("pi --save-model {A} again"))?;
+            assert_eq!(desk.local_model("pi"), Some((A.into(), "again".into())));
+            assert_eq!(desk.local_model(CLIENT), Some((A.into(), "chat".into())));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn prior_catalogues_import_on_edit_without_writing_originals() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let desk = fixture(home.path())?;
+        let paths = desk.paths.as_ref().unwrap();
+        paths.prepare_state()?;
+        let key = desk.catalogue_key()?;
+        for agent in [CLIENT, "codex"] {
+            let path = paths
+                .state_dir()
+                .join(format!("services-{key}-{agent}.json"));
+            let record = ModelService {
+                id: Id::new_v4(),
+                name: agent.into(),
+                endpoint: A.into(),
+                model: agent.into(),
+                default: true,
+            };
+            let old = Catalogue {
+                services: vec![record],
+                existing: None,
+            };
+            paths.write_state_file(&path, &serde_json::to_vec(&old)?)?;
+        }
+        assert_eq!(desk.local_model("codex").unwrap().1, "codex");
+        assert!(!desk.catalogue_path(CLIENT)?.exists());
+        desk.clear_model_default(CLIENT)?;
+        assert_eq!(desk.local_model("codex").unwrap().1, "codex");
+        assert!(desk.local_model(CLIENT).is_none());
+        assert_eq!(
+            fs::read_to_string(desk.catalogue_path(CLIENT)?)?
+                .matches(A)
+                .count(),
+            1
+        );
         Ok(())
     }
 

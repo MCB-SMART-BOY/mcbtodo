@@ -177,7 +177,11 @@ pub(super) fn discover(
     paths: &WorkspacePaths,
     mut profiles: BTreeMap<String, Profile>,
 ) -> BTreeMap<String, Profile> {
-    for (name, mode) in [("codex", Protocol::Codex), ("opencode", Protocol::OpenCode)] {
+    for (name, mode) in [
+        ("codex", Protocol::Codex),
+        ("opencode", Protocol::OpenCode),
+        ("pi", Protocol::Pi),
+    ] {
         let program = PathBuf::from("/usr/bin").join(name);
         if program.is_file() {
             profiles
@@ -219,7 +223,12 @@ impl AgentProgram {
         let mut programs = vec![];
         for (name, p) in Profiles::read(paths)? {
             let Ok(image) = p.executable() else { continue };
-            if (p.protocol == Protocol::Pi && p.pi_settings().is_err())
+            if (p.protocol == Protocol::Pi
+                && p.pi_settings().is_err()
+                && !(name == "pi"
+                    && p.model.is_none()
+                    && p.endpoint.is_none()
+                    && p.check_pi_program().is_ok()))
                 || (p.protocol.managed() && (!image.starts_with("/usr") || !p.args.is_empty()))
                 || (!matches!(p.protocol, Protocol::Json | Protocol::Tui)
                     && !std::path::Path::new("/usr/bin/bwrap").is_file())

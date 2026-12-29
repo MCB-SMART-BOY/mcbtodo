@@ -242,7 +242,8 @@ impl BackgroundJob {
         if !adapter.profile.protocol.managed() {
             let profile = &adapter.profile;
             let label = if profile.protocol == super::Protocol::Pi {
-                let (endpoint, model) = profile.pi_settings()?;
+                let effective = adapter.execution_profile();
+                let (endpoint, model) = effective.pi_settings()?;
                 format!("{model} · {endpoint} · Pi")
             } else if profile.protocol == super::Protocol::Acp {
                 format!(
