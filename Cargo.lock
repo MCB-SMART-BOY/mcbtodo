@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -988,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-agent-codex"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "mcbtodo-ports",
@@ -998,7 +998,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-application"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1020,7 +1020,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-daemon"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-execution"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "mcbtodo-agent-codex",
@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-local"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-meros-adapter"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "chrono-tz",
  "hex",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-plugin"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "mcbtodo-ports",
  "serde",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-storage-sqlite"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-tui"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -1246,7 +1246,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-vault"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-worker"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "mcbtodo-execution",
@@ -1298,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-xtask"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "base64",
