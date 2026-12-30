@@ -96,6 +96,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 | 用例、日常查询、物化边 | [application](../crates/application/src/lib.rs) 与 [meros-adapter](../crates/meros-adapter/src/lib.rs) | [Meros 集成](meros-integration.md)和[分阶段测量](vault-stages.md) |
 | 进程间消息和客户端 | [protocol](../crates/protocol/src/lib.rs)、[client](../crates/client/src/lib.rs)、[platform](../crates/platform/src/lib.rs) | [客户端测试](../crates/client/tests/views_ipc.rs)覆盖分帧和基线 |
 | 交互、显示、快捷键 | [CLI 和 MCP](../apps/mcbtodo/src/lib.rs)、[TUI](../crates/tui/src/lib.rs)、[GUI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/lib.rs) | 客户端保留焦点和未提交表单，提交时带上用户看过的版本 |
+| 桌面会话 | [SDK 工作台](../crates/client/src/desk/agent.rs)、[Codex](../crates/agent-codex/src/app_server.rs)、[OpenCode](../crates/agent-opencode/src/lib.rs)、[Pi](../crates/agent-pi/src/lib.rs)、[OMP](../crates/agent-omp/src/lib.rs) | 各程序独立解释命令、事件顺序与回执。工作台核对工作区、权限、身份和前台对话 |
 | Workflow、扩展与隔离 | [workflow](../crates/workflow/src/lib.rs)、[ports](../crates/ports/src/lib.rs)、[execution](../crates/execution/src/lib.rs)、[plugin](../crates/plugin/src/lib.rs)、[agent-codex](../crates/agent-codex/src/lib.rs) | 测授权失败、已发送但无回执及重启 |
 | 检查、打包、冒烟测试 | [xtask](../xtask/src/main.rs) | [依赖维护](dependency-maintenance.md)与[发布流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.agents/workflows/release.md) |
 

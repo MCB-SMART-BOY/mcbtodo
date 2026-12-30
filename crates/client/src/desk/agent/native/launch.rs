@@ -232,22 +232,7 @@ stream_max_retries=0"#
             .arg(program)
             .arg("app-server");
     } else {
-        let mut permissions = vec![json!({"action":"*","resource":"*","effect":"deny"})];
-        if tools {
-            permissions.push(json!({"action":"shell","resource":"*","effect":"ask"}));
-            if trusted_root.is_some() {
-                permissions.push(json!({"action":"skill","resource":"*","effect":"ask"}));
-            }
-        }
-        let mut config = json!({
-            "model":format!("local/{model}"),
-            "providers":{"local":{"package":"@opencode/ai/providers/openai-compatible",
-                "settings":{"baseURL":endpoint},"models":{(model):{"modelID":model}}}},
-            "default_agent":"mcbtodo","agents":{"mcbtodo":{"mode":"primary",
-                "system":"You are a concise planning assistant. Only use a tool when explicitly requested. Keep user decisions separate from suggestions.",
-                "permissions":permissions
-            }}
-        });
+        let mut config = opencode_config(endpoint, model, tools, trusted_root.is_some());
         if let Some(key) = &selection.auth {
             config["providers"]["local"]["settings"]["apiKey"] = json!(key);
             ephemeral(&mut command, "/tmp/opencode.json", &config.to_string())?;
@@ -269,6 +254,33 @@ stream_max_retries=0"#
             .args(["acp", "--log-level", "error"]);
     }
     spawn(command, projection, before_spawn)
+}
+
+// The workbench supplies its own titles. With OpenCode 2.7, leaving
+// the built-in title agent enabled issues another model request containing
+// the original prompt, even on session/load. Only change our private config.
+fn opencode_config(
+    endpoint: &str,
+    model: &str,
+    tools: bool,
+    allow_skills: bool,
+) -> serde_json::Value {
+    let mut permissions = vec![json!({"action":"*","resource":"*","effect":"deny"})];
+    if tools {
+        permissions.push(json!({"action":"shell","resource":"*","effect":"ask"}));
+        if allow_skills {
+            permissions.push(json!({"action":"skill","resource":"*","effect":"ask"}));
+        }
+    }
+    json!({
+        "model":format!("local/{model}"),
+        "providers":{"local":{"package":"@opencode/ai/providers/openai-compatible",
+            "settings":{"baseURL":endpoint},"models":{(model):{"modelID":model}}}},
+        "default_agent":"mcbtodo","agents":{"title":{"disabled":true},"mcbtodo":{"mode":"primary",
+            "system":"You are a concise planning assistant. Only use a tool when explicitly requested. Keep user decisions separate from suggestions.",
+            "permissions":permissions
+        }}
+    })
 }
 
 fn spawn(

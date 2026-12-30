@@ -20,6 +20,7 @@ const TERMINALS: &[(&str, &[&str])] = &[
     ("qwen", &[]),
     ("kimi", &[]),
     ("pi", &[]),
+    ("omp", &[]),
     ("crush", &[]),
     ("kiro-cli", &["chat"]),
     ("goose", &["session"]),
@@ -181,6 +182,7 @@ pub(super) fn discover(
         ("codex", Protocol::Codex),
         ("opencode", Protocol::OpenCode),
         ("pi", Protocol::Pi),
+        ("omp", Protocol::Omp),
     ] {
         let program = PathBuf::from("/usr/bin").join(name);
         if program.is_file() {
@@ -223,12 +225,12 @@ impl AgentProgram {
         let mut programs = vec![];
         for (name, p) in Profiles::read(paths)? {
             let Ok(image) = p.executable() else { continue };
-            if (p.protocol == Protocol::Pi
-                && p.pi_settings().is_err()
-                && !(name == "pi"
+            if (p.protocol.local_rpc().is_some()
+                && p.rpc_settings().is_err()
+                && !(p.protocol.local_rpc() == Some(name.as_str())
                     && p.model.is_none()
                     && p.endpoint.is_none()
-                    && p.check_pi_program().is_ok()))
+                    && p.check_rpc_program().is_ok()))
                 || (p.protocol.managed() && (!image.starts_with("/usr") || !p.args.is_empty()))
                 || (!matches!(p.protocol, Protocol::Json | Protocol::Tui)
                     && !std::path::Path::new("/usr/bin/bwrap").is_file())

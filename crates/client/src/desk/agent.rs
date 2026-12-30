@@ -2,6 +2,7 @@
 //! suggestions to the observed work and ask the resident to publish a draft.
 pub(super) mod attachments;
 mod control;
+mod failure;
 pub use attachments::{ImageUnsupported, TurnAttachment};
 mod project;
 pub use project::AgentProject;
@@ -93,6 +94,8 @@ pub(super) struct Adapter {
     // in another window must never redirect a question already being typed.
     #[cfg(all(target_os = "linux", feature = "native-agent"))]
     picked: Option<Model>,
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    continuity: process::Continuity,
 }
 
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
@@ -152,6 +155,7 @@ enum Protocol {
     Json,
     Text,
     Pi,
+    Omp,
     Cli,
     Acp,
     Tui,
@@ -171,8 +175,18 @@ impl Protocol {
         self.managed() || self == Self::Acp
     }
 
+    // Local RPC agents have fixed executables and a fresh, tool-free home.
+    // They can share a device endpoint, never the other program's account.
+    fn local_rpc(self) -> Option<&'static str> {
+        match self {
+            Self::Pi => Some("pi"),
+            Self::Omp => Some("omp"),
+            _ => None,
+        }
+    }
+
     fn plain(self) -> bool {
-        matches!(self, Self::Text | Self::Pi)
+        self == Self::Text || self.local_rpc().is_some()
     }
 }
 
@@ -371,7 +385,8 @@ impl Desk {
         let adapter = self.agent.as_ref()?;
         let (_, personal) = adapter.model()?;
         if personal
-            || (!adapter.profile.protocol.managed() && adapter.profile.protocol != Protocol::Pi)
+            || (!adapter.profile.protocol.managed()
+                && adapter.profile.protocol.local_rpc().is_none())
         {
             return None;
         }
@@ -471,26 +486,24 @@ impl Desk {
             ensure!(
                 matches!(choice, Choice::Default)
                     || profile.protocol.managed()
-                    || (name == "pi"
-                        && profile.protocol == Protocol::Pi
+                    || (profile.protocol.local_rpc() == Some(name)
                         && matches!(choice, Choice::Model { .. })),
                 "该接入方式请在程序或 shell-agents.toml 中选择模型"
             );
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
-            let picked = if profile.protocol.managed()
-                || (name == "pi" && profile.protocol == Protocol::Pi)
+            let picked = if profile.protocol.managed() || profile.protocol.local_rpc() == Some(name)
             {
                 let picked = self.choose_model(name, choice, &profile)?;
-                if profile.protocol == Protocol::Pi {
-                    profile.check_pi_program()?;
+                if profile.protocol.local_rpc().is_some() {
+                    profile.check_rpc_program()?;
                     if picked.is_none() {
-                        profile.pi_settings()?;
+                        profile.rpc_settings()?;
                     }
                 }
                 picked
             } else {
-                if profile.protocol == Protocol::Pi {
-                    profile.pi_settings()?;
+                if profile.protocol.local_rpc().is_some() {
+                    profile.rpc_settings()?;
                 }
                 None
             };
@@ -511,11 +524,16 @@ impl Desk {
                 skills: vec![],
                 #[cfg(all(target_os = "linux", feature = "native-agent"))]
                 picked,
+                #[cfg(all(target_os = "linux", feature = "native-agent"))]
+                continuity: Default::default(),
             });
             let memory = match self.active_model() {
                 Some((label, true)) => format!("已有设置 {label}，可能联网计费，仅对话与草稿。"),
                 Some((id, false)) if mode.managed() => {
                     format!("本机模型 {id}。切回原模型可继续之前的对话。")
+                }
+                Some((id, false)) if mode.local_rpc().is_some() => {
+                    format!("本机模型 {id}。默认仅发送本轮内容，可在会话里保留纯文字对话。")
                 }
                 Some((id, false)) if plain => format!("本机模型 {id}。仅发送本轮内容。"),
                 _ if mode.managed() => "该程序会保留本对话的前文。".into(),
@@ -592,8 +610,8 @@ impl Desk {
                 return self.skill_payload(self.payload(prompt.trim(), focus)?, skills);
             }
             adapter.profile.executable()?;
-            if adapter.profile.protocol == Protocol::Pi {
-                adapter.execution_profile().pi_settings()?;
+            if adapter.profile.protocol.local_rpc().is_some() {
+                adapter.execution_profile().rpc_settings()?;
             }
             if !skills.is_empty() || adapter.profile.protocol != Protocol::Json {
                 ensure!(
@@ -645,7 +663,9 @@ impl Desk {
             parts,
         )?;
         let check = || -> Result<()> {
-            if matches!(adapter.profile.protocol, Protocol::Cli | Protocol::Acp) {
+            if matches!(adapter.profile.protocol, Protocol::Cli | Protocol::Acp)
+                || adapter.profile.protocol.local_rpc().is_some()
+            {
                 ensure!(
                     self.profiles()?.get(&name) == Some(&*adapter.profile),
                     "Agent 配置已变化，请重新选择"
@@ -672,7 +692,10 @@ impl Desk {
         if interactive {
             self.turn.enable_input(self);
         }
-        let execute = || -> Result<(Response, Vec<Tool>)> {
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
+        let mut pending_connection = None;
+        #[allow(unused_mut)]
+        let mut execute = || -> Result<(Response, Vec<Tool>)> {
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
             if adapter.profile.protocol.conversational() {
                 return native::run(
@@ -686,6 +709,19 @@ impl Desk {
             }
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
             {
+                // Only direct text can enter an opted-in local program's memory.
+                // Never retain a selected task, material, skill or background job.
+                if interactive
+                    && !focus
+                    && parts.is_empty()
+                    && adapter.skills.is_empty()
+                    && let Some(result) = adapter.continued_text(self, prompt, &check)
+                {
+                    return result.map(|(reply, connection)| {
+                        pending_connection = Some(connection);
+                        reply
+                    });
+                }
                 adapter.custom(self, &payload, focus, false, policy.draft, check)
             }
             #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
@@ -734,6 +770,10 @@ impl Desk {
                 return Err(error);
             }
         };
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
+        if let Some(connection) = pending_connection {
+            connection.accept();
+        }
         drop(_turn);
         self.question = QuestionProgress::Received;
         let text = if message.trim().is_empty() {

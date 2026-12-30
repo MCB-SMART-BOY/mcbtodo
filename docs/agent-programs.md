@@ -24,7 +24,7 @@ Linux 的 CLI、TUI 和 Desktop 可共享本机程序配置。上述项目选择
 | 连接支持非交互输入的模型命令 | `cli` | 每轮独立，接收 UTF-8 提问，附上工作后可按约定返回草稿。没有会话恢复和工具审批 |
 | 写一个能读 stdin、写 stdout 的小程序 | `text` | 纯文字。回答中的 JSON 和命令都只展示为文字 |
 | 自己实现工作摘要、进度和结构化编辑 | `json` | [逐行 JSON 契约](scope-shell.md#自定义逐行接入程序)，可起草修改。省略协议时自定义程序走此模式 |
-| 复用已有设置 | `codex`、`opencode`、`pi` | 保留 [Codex、OpenCode 的原生连接](scope-shell.md#连接-opencode-和-codex)和 [Pi 本机服务](scope-shell.md#pi纯文本和逐行-json-程序) |
+| 复用已有设置 | `codex`、`opencode`、`pi`、`omp` | 保留 [Codex、OpenCode 的原生连接](scope-shell.md#连接-opencode-和-codex)和 [Pi、OMP 本机服务](scope-shell.md#pi纯文本和逐行-json-程序) |
 
 上表除 `tui` 外都可用作会话接收方和桌面后台执行程序。程序名是本机配置名。要让外部 Agent 以独立 User 操作任务，请给它单独的范围权限，使用 [MCP 或 CLI](mcp-daily.md)。Markdown 工作流使用 [Worker 插件](agent-workflow-bridge.md)，单独授权和审批。
 
@@ -122,7 +122,7 @@ tools = true
 
 ## 权限与兼容性
 
-- `acp`、`cli`、`text`、Pi 和后台执行需要 Linux 用户命名空间及 `/usr/bin/bwrap`。它们可联网，只读挂载 `/usr`，从空的 `/work` 启动。位于 `/usr` 之外的程序只额外挂入该文件。依赖同目录脚本、用户目录中的运行时或浏览器登录的程序可能无法启动。优先使用系统安装、独立可执行文件或个人终端。旧版无技能的前台 JSON 程序按[原有信任约定](scope-shell.md#pi纯文本和逐行-json-程序)运行。
+- `acp`、`cli`、`text`、Pi、OMP 和后台执行需要 Linux 用户命名空间及 `/usr/bin/bwrap`。它们可联网，只读挂载 `/usr`，从空的 `/work` 启动。位于 `/usr` 之外的程序只额外挂入该文件。依赖同目录脚本、用户目录中的运行时或浏览器登录的程序可能无法启动。优先使用系统安装、独立可执行文件或个人终端。旧版无技能的前台 JSON 程序按[原有信任约定](scope-shell.md#pi纯文本和逐行-json-程序)运行。
 - 通用 ACP 使用与工作区、身份、范围、对话、程序和访问设置关联的独立 HOME。不会自动借用终端登录、挂载 Vault 或打开原生 CLI。每轮启动一次进程，按声明使用 `session/resume` 或 `session/load`。不支持恢复时按单轮使用。恢复失败不会自动重发原问题。可选的 `model` 需要当前模型匹配或程序能通过 `configOptions` 切换并确认。
 - `tools = true` 只开放 ACP 的[单次审批请求](https://agentclientprotocol.com/protocol/v1/tool-calls)，还要有 `tool` 权限并允许本机工具。只接受可核对的实际参数和单次允许、拒绝选项。工作台无法替代外部程序自己的执行策略，请关闭程序自身的自动批准。TUI 按 y 或 n，桌面点「仅允许这次」或「拒绝」。脚本用 `mcbtodo shell --events` 核对编号并发 `/allow 编号` 或 `/deny 编号`。普通管道不自动批准。
 - 发送前用 `/agent-access` 核对范围。发送、附加工作、起草、工具分别受限。可用 `/stop`、Esc 或停止按钮中断。停止不会撤销已发生的操作。修改配置需重新选择。更多细节见[会话与撤权](scope-shell.md#限制本机-agent)。

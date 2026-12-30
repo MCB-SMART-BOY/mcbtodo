@@ -1,5 +1,5 @@
 //! One foreground turn. No question, answer or supplementary instruction is
-//! stored in the control after its transport takes it. Only numeric receipts
+//! stored in the control after its transport takes it. Numeric receipts and inert command metadata
 //! survive until the next turn. The provider owns its own transcript.
 // The native question shape and bounds below adapt e-agent, revision
 // b5b6c93f9e875ae1fcac82ddbde653b226368c60, crates/adapters/
@@ -26,6 +26,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+mod completions;
 use super::{Control, Desk, Id, Origin, State};
 use serde::Deserialize;
 use std::{
@@ -191,6 +192,7 @@ type Answers = Vec<(String, String)>;
 #[derive(Default)]
 pub(super) struct Dialogue {
     recipient: Option<Recipient>,
+    catalog: completions::Catalog,
     info: AgentTurnInfo,
     prompt: Option<Arc<AgentQuestions>>,
     answers: Option<Option<Answers>>,
@@ -212,6 +214,12 @@ impl Dialogue {
 
     pub(super) fn waiting(&self) -> bool {
         self.prompt.is_some() || self.answers.is_some()
+    }
+
+    pub(super) fn cancel(&mut self) {
+        // Turn::drop clears the stopped flag but keeps numeric receipts.
+        self.catalog = Default::default();
+        self.finish();
     }
 
     pub(super) fn finish(&mut self) {
@@ -321,6 +329,7 @@ impl Control {
     pub(in crate::desk::agent) fn enable_input(&self, desk: &Desk) {
         let mut s = self.0.lock().expect("turn");
         if !s.stopped && s.origin == Some(Origin::capture(desk)) {
+            s.dialogue.catalog = completions::Catalog::new(desk);
             s.dialogue.recipient = Some(Recipient::of(desk));
             s.dialogue.info.id = next_id();
         }

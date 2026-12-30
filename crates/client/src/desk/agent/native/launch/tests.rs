@@ -8,6 +8,21 @@ use std::{
 use tempfile::tempdir;
 
 #[test]
+fn restricted_opencode_sends_no_extra_title_prompts_or_grants() {
+    for (tools, skills, count) in [(false, true, 1), (true, false, 2), (true, true, 3)] {
+        let config = super::opencode_config("http://127.0.0.1:1234/v1", "demo", tools, skills);
+        assert_eq!(config["agents"]["title"]["disabled"], true);
+        assert_eq!(config["default_agent"], "mcbtodo");
+        let rules = config["agents"]["mcbtodo"]["permissions"]
+            .as_array()
+            .unwrap();
+        assert_eq!(rules.len(), count);
+        assert_eq!(rules[0]["effect"], "deny");
+        assert!(rules[1..].iter().all(|p| p["effect"] == "ask"));
+    }
+}
+
+#[test]
 fn root_view_is_pinned_and_fresh_and_excludes_private_or_executable_config() -> Result<()> {
     let base = tempdir()?;
     let vault = tempdir()?;

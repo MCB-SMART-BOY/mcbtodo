@@ -338,6 +338,7 @@ mod local {
             name,
             profile: Arc::new(profile),
             skills: vec![],
+            continuity: Default::default(),
             picked: Some(Model::Project(Box::new(project))),
         });
         Ok(())

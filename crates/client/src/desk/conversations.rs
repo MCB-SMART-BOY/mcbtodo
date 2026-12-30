@@ -145,12 +145,27 @@ impl Chat {
     }
 }
 
+// The worker owns the live state. Switching moves the view onto another
+// control, never a copy of the first chat's approvals or output.
+#[derive(Clone)]
+struct LiveCodex {
+    control: super::agent::Control,
+    stream: Arc<std::sync::Mutex<Option<Message>>>,
+    project: Option<Adapter>,
+}
+impl std::fmt::Debug for LiveCodex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LiveCodex")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Chats {
     // The first entry is active in this window. Inactive transcripts are
     // shared across cheap clones for the GUI and the background executor.
     entries: Arc<Vec<Chat>>,
     adapters: BTreeMap<Id, Adapter>,
+    live: BTreeMap<Id, LiveCodex>,
     stamp: Option<Stamp>,
     warning: Option<&'static str>,
     earlier_gaps: BTreeSet<Id>,
@@ -161,6 +176,7 @@ impl Default for Chats {
         Self {
             entries: Arc::new(vec![Chat::new()]),
             adapters: Default::default(),
+            live: Default::default(),
             stamp: None,
             warning: None,
             earlier_gaps: BTreeSet::new(),
@@ -485,9 +501,13 @@ impl Desk {
                         target.last_model = Some(hint);
                     }
                     target.pending = None;
-                    target
-                        .messages
-                        .truncate(target.messages.len().saturating_sub(2));
+                    // A failed identity check can suppress every reply. In that
+                    // case retain only the pre-dispatch question and placeholder.
+                    if !interrupted || !additions.is_empty() {
+                        target
+                            .messages
+                            .truncate(target.messages.len().saturating_sub(2));
+                    }
                 }
             } else if !additions.is_empty() {
                 target.pending = None;
@@ -519,6 +539,22 @@ impl Desk {
         self.install(entries);
     }
 
+    /// Only the current chat can answer questions or approve operations.
+    pub fn conversation_running(&self, id: Id) -> bool {
+        if id == self.conversation_id() {
+            self.agent_running()
+        } else {
+            self.chats
+                .live
+                .get(&id)
+                .is_some_and(|lane| lane.control.owns_chat(self, id, lane.project.as_ref()))
+        }
+    }
+
+    pub(super) fn other_chat_running(&self) -> bool {
+        self.chats.live.values().any(|lane| lane.control.running())
+    }
+
     pub(super) fn manage_chat(&mut self, action: DeskAction) -> Result<()> {
         if self.user.as_ref().is_some_and(|user| !user.owner) {
             self.identity()?;
@@ -542,9 +578,17 @@ impl Desk {
             self.say(list);
             return Ok(());
         }
-        // Keep the active chat reachable for approval and cancellation until
-        // its worker has exited, including the period after a stop request.
-        ensure!(!self.agent_running(), "请先停止当前回复再修改或切换对话");
+        let detach = self.agent_running();
+        ensure!(
+            !detach
+                || (self.can_switch_live_codex()
+                    && matches!(action, DeskAction::Switch(_) | DeskAction::NewChat(_))
+                    && !self.confirm
+                    && !self.drafting()
+                    && self.chats.warning.is_none()),
+            "请先停止当前回复再修改或切换对话"
+        );
+        self.chats.live.retain(|_, lane| lane.control.running());
         let mut title = None;
         let target = match action {
             DeskAction::Switch(id) => self
@@ -571,15 +615,53 @@ impl Desk {
             }
             _ => unreachable!("only chat controls reach this path"),
         };
+        if let Some(lane) = self.chats.live.get(&target.id) {
+            ensure!(
+                !lane.control.running()
+                    || lane
+                        .control
+                        .owns_chat(self, target.id, lane.project.as_ref()),
+                "后台会话身份已变化"
+            );
+        } else if detach && target.id != self.conversation_id() {
+            ensure!(
+                self.chats.live.len() < 32,
+                "请先等待后台回复完成或返回正在生成的会话"
+            );
+        }
         self.cancel();
         let old = self.conversation_id();
         if old != target.id {
             self.drafting = false;
+            let incoming = self.chats.live.remove(&target.id);
+            if detach {
+                let project = if self.agent_project().is_some() {
+                    self.agent.take()
+                } else {
+                    None
+                };
+                self.chats.live.insert(
+                    old,
+                    LiveCodex {
+                        control: std::mem::take(&mut self.turn),
+                        stream: std::mem::take(&mut self.stream),
+                        project,
+                    },
+                );
+            }
             self.forget_project_agent();
             if let Some(adapter) = self.agent.take() {
                 self.chats.adapters.insert(old, adapter);
             }
             self.agent = self.chats.adapters.remove(&target.id);
+            if let Some(lane) = incoming {
+                self.turn = lane.control;
+                self.stream = lane.stream;
+                if lane.project.is_some() && self.agent_running() {
+                    self.agent = lane.project;
+                }
+            }
+            self.reset_turn_progress();
         }
         self.record(target, title, vec![], None, false);
         Ok(())
@@ -865,8 +947,18 @@ impl Desk {
                 false,
             );
             ensure!(self.chats.warning.is_none(), "无法保存对话，尚未发送");
-            pending = Some((id, false));
+            pending = Some(id);
         }
+        self.capture_turn(ask.is_some(), pending, dispatch)
+    }
+
+    fn capture_turn(
+        &mut self,
+        question: bool,
+        pending_id: Option<Id>,
+        dispatch: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let pending = pending_id.map(|id| (id, false));
         let prior = std::mem::take(&mut self.messages);
         // Explicitly recorded actions own their replies even inside a control
         // turn. Restore the caller's feedback destination on either outcome.
@@ -875,7 +967,7 @@ impl Desk {
         self.capture_feedback = capture;
         let additions = std::mem::replace(&mut self.messages, prior);
         if result.is_ok()
-            || (ask.is_some()
+            || (question
                 && additions
                     .last()
                     .is_some_and(|m| !m.user && m.actor.is_some()))
@@ -885,10 +977,16 @@ impl Desk {
                 None,
                 additions,
                 pending,
-                ask.is_some() && self.question == super::QuestionProgress::Unknown,
+                question && self.question == super::QuestionProgress::Unknown,
             );
         } else if pending.is_some() {
-            self.record(self.chats.entries[0].clone(), None, vec![], pending, false);
+            self.record(
+                self.chats.entries[0].clone(),
+                None,
+                vec![],
+                pending,
+                self.question != super::QuestionProgress::NotSent,
+            );
         }
         result
     }

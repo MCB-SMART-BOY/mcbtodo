@@ -445,14 +445,42 @@ fn no_sdk_feature_can_link_a_workspace_store_or_offline_owner() -> Result<()> {
         .iter()
         .find(|p| p["name"] == "mcbtodo-client")
         .context("SDK missing")?;
+    let adapters = [
+        "mcbtodo-agent-codex",
+        "mcbtodo-agent-omp",
+        "mcbtodo-agent-opencode",
+        "mcbtodo-agent-pi",
+    ];
+    let mut native = BTreeSet::new();
     for dep in client["dependencies"].as_array().context("dependencies")? {
         let name = dep["name"].as_str().context("dependency name")?;
         if name.starts_with("mcbtodo") {
+            if adapters.contains(&name) {
+                assert!(native.insert(name));
+                assert_eq!(dep["optional"], true);
+                assert_eq!(dep["target"], r#"cfg(target_os = "linux")"#);
+                let gate = format!("dep:{name}");
+                let owners: Vec<_> = client["features"]
+                    .as_object()
+                    .context("SDK features")?
+                    .iter()
+                    .filter(|(_, list)| {
+                        list.as_array()
+                            .is_some_and(|v| v.iter().any(|f| f == &gate))
+                    })
+                    .map(|(feature, _)| feature.as_str())
+                    .collect();
+                assert_eq!(owners, ["native-agent"]);
+            }
             assert!(
-                matches!(
-                    name,
-                    "mcbtodo-domain" | "mcbtodo-platform" | "mcbtodo-protocol" | "mcbtodo-workflow"
-                ),
+                adapters.contains(&name)
+                    || matches!(
+                        name,
+                        "mcbtodo-domain"
+                            | "mcbtodo-platform"
+                            | "mcbtodo-protocol"
+                            | "mcbtodo-workflow"
+                    ),
                 "unexpected SDK dependency {name}"
             );
             let library = packages
@@ -461,6 +489,40 @@ fn no_sdk_feature_can_link_a_workspace_store_or_offline_owner() -> Result<()> {
                 .context("SDK library missing")?;
             let version = library["version"].as_str().context("library version")?;
             assert_eq!(dep["req"], format!("={version}"));
+        }
+    }
+    assert_eq!(native, adapters.into_iter().collect());
+    // Also inspect the edges behind the SDK. A new adapter must not link
+    // a store, a local execution owner or another program's transport.
+    for package in &packages {
+        let owner = package["name"].as_str().context("library name")?;
+        if !(native.contains(owner)
+            || matches!(
+                owner,
+                "mcbtodo-domain"
+                    | "mcbtodo-ports"
+                    | "mcbtodo-platform"
+                    | "mcbtodo-protocol"
+                    | "mcbtodo-workflow"
+            ))
+        {
+            continue;
+        }
+        for edge in package["dependencies"].as_array().context("dependencies")? {
+            let name = edge["name"].as_str().context("dependency name")?;
+            if name.starts_with("mcbtodo") && edge["kind"] != "dev" {
+                assert!(
+                    matches!(
+                        name,
+                        "mcbtodo-domain"
+                            | "mcbtodo-ports"
+                            | "mcbtodo-platform"
+                            | "mcbtodo-protocol"
+                            | "mcbtodo-workflow"
+                    ),
+                    "{owner} pulls in {name}"
+                );
+            }
         }
     }
     assert!(client["features"].get("markdown-local").is_none());

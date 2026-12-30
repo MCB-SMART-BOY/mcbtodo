@@ -10,6 +10,7 @@ documentation = "https://docs.rs/mcbtodo-client"
 
 [package.metadata.mcbtodo]
 conversation-api = 1
+native-adapters = 1
 
 [lints]
 workspace = true
@@ -25,7 +26,11 @@ interactive = [
 terminal = ["interactive"]
 msgvault = ["interactive", "dep:ureq"]
 vault-service = ["interactive"]
-native-agent = ["interactive", "dep:base64", "dep:png", "dep:rusqlite", "dep:ureq"]
+native-agent = [
+    "interactive", "dep:base64", "dep:png", "dep:rusqlite", "dep:ureq",
+    "dep:mcbtodo-agent-codex", "dep:mcbtodo-agent-omp",
+    "dep:mcbtodo-agent-opencode", "dep:mcbtodo-agent-pi",
+]
 # IPC access to a Markdown daemon is sufficient for the desktop.
 markdown = ["dep:anyhow", "dep:mcbtodo-platform", "dep:mcbtodo-workflow", "dep:serde_json"]
 
@@ -48,6 +53,10 @@ rustix = { workspace = true, features = ["fs", "process", "event"], optional = t
 
 [target.'cfg(target_os = "linux")'.dependencies]
 base64 = { workspace = true, optional = true }
+mcbtodo-agent-codex = { workspace = true, optional = true }
+mcbtodo-agent-omp = { workspace = true, optional = true }
+mcbtodo-agent-opencode = { workspace = true, optional = true }
+mcbtodo-agent-pi = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }

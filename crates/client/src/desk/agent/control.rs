@@ -1,4 +1,4 @@
-//! Shared by a foreground window and its single in-flight background turn.
+//! One control per conversation, shared with its worker until settlement.
 use super::Desk;
 use anyhow::{Result, ensure};
 use mcbtodo_domain::Id;
@@ -16,7 +16,7 @@ mod proof;
 // A cloned foreground view can only answer the turn from the same chat.
 // Actual rights and the live workspace cursor are checked again before use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Origin {
+pub(super) struct Origin {
     root: Id,
     epoch: Id,
     user: Id,
@@ -27,7 +27,7 @@ struct Origin {
 }
 
 impl Origin {
-    fn capture(desk: &Desk) -> Self {
+    pub(super) fn capture(desk: &Desk) -> Self {
         Self {
             root: desk.view.cursor.root,
             epoch: desk.view.cursor.epoch,
@@ -86,7 +86,10 @@ pub struct AgentApproval {
 struct State {
     dialogue: dialogue::Dialogue,
     origin: Option<Origin>,
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    connection: Option<super::process::Continuity>,
     stopped: bool,
+    detachable: bool,
     sent: bool,
     request: Option<AgentApproval>,
     answer: Option<bool>,
@@ -110,16 +113,71 @@ impl Drop for Turn {
 }
 
 impl Control {
-    fn start(&self, origin: Origin) -> Result<Turn> {
+    fn start(
+        &self,
+        origin: Origin,
+        #[cfg(all(target_os = "linux", feature = "native-agent"))] connection: Option<
+            super::process::Continuity,
+        >,
+    ) -> Result<Turn> {
         let mut state = self.0.lock().expect("turn");
         ensure!(state.origin.is_none(), "当前对话正在回复");
         state.dialogue = dialogue::Dialogue::default();
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
+        {
+            state.connection = connection;
+        }
         state.origin = Some(origin);
         Ok(Turn(self.clone()))
     }
     #[cfg(all(target_os = "linux", feature = "native-agent"))]
     pub(super) fn mark_sent(&self) {
         self.0.lock().expect("turn").sent = true;
+    }
+
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    pub(super) fn allow_codex_switch(&self) {
+        self.0.lock().expect("turn").detachable = true;
+    }
+
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    pub(super) fn disconnect_codex(&self) {
+        let mut state = self.0.lock().expect("turn");
+        state.dialogue.cancel();
+        state.request = None;
+        state.answer = None;
+    }
+
+    pub(in crate::desk) fn owns_chat(
+        &self,
+        desk: &Desk,
+        chat: Id,
+        project: Option<&super::Adapter>,
+    ) -> bool {
+        let Some(origin) = self.0.lock().expect("turn").origin else {
+            return false;
+        };
+        let mut expected = Origin::capture(desk);
+        expected.chat = chat;
+        // The target's project lives with the parked control, never the
+        // current conversation. The project is checked again on dispatch.
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
+        {
+            expected.project = match project.and_then(|adapter| adapter.picked.as_ref()) {
+                Some(super::Model::Project(p)) => Some(p.selection),
+                _ => None,
+            };
+        }
+        #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
+        {
+            let _ = project;
+            expected.project = None;
+        }
+        origin == expected
+    }
+
+    pub(in crate::desk) fn running(&self) -> bool {
+        self.0.lock().expect("turn").origin.is_some()
     }
 
     pub(super) fn sent(&self) -> bool {
@@ -161,15 +219,23 @@ impl Control {
 
 impl Desk {
     pub(super) fn start_turn(&self) -> Result<Turn> {
-        self.turn.start(Origin::capture(self))
+        self.turn.start(
+            Origin::capture(self),
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
+            self.local_continuity().cloned(),
+        )
     }
 
     pub(in crate::desk) fn current_turn(&self) -> bool {
         let state = self.turn.0.lock().expect("turn");
         !state.stopped && state.origin == Some(Origin::capture(self))
     }
+    pub(in crate::desk) fn can_switch_live_codex(&self) -> bool {
+        let state = self.turn.0.lock().expect("turn");
+        state.detachable && !state.stopped && state.origin == Some(Origin::capture(self))
+    }
     pub fn agent_running(&self) -> bool {
-        self.turn.0.lock().expect("turn").origin.is_some()
+        self.turn.running()
     }
     pub fn agent_approval(&self) -> Option<AgentApproval> {
         let state = self.turn.0.lock().expect("turn");
@@ -196,7 +262,13 @@ impl Desk {
             return false;
         }
         state.stopped = true;
-        state.dialogue.finish();
+        // Independent turns never use the parked pipes, but stopping one
+        // still ends this recipient's memory. A view may have a stale adapter.
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
+        if let Some(connection) = &state.connection {
+            connection.expire();
+        }
+        state.dialogue.cancel();
         state.request = None;
         state.answer = None;
         true
@@ -216,12 +288,12 @@ fn replies_are_single_use_and_never_cross_turns() -> Result<()> {
         chat: Id::new_v4(),
         project: None,
     };
-    let turn = control.start(origin)?;
-    assert!(control.start(origin).is_err());
+    let turn = control.start(origin, None)?;
+    assert!(control.start(origin, None).is_err());
     control.ask("read", "file")?;
     let id = control.0.lock().unwrap().request.as_ref().unwrap().id;
     drop(turn);
-    let _turn = control.start(origin)?;
+    let _turn = control.start(origin, None)?;
     assert!(control.decision().is_none());
     control.ask("read", "file")?;
     assert_ne!(id, control.0.lock().unwrap().request.as_ref().unwrap().id);

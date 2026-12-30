@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 pub(super) struct Channel {
     transport: transport::Transport,
-    writes: bool,
+    writes: WriteState,
     cursor: Cursor,
     budget: usize,
     dispatched: bool,
@@ -30,11 +30,18 @@ impl Channel {
     pub(super) fn new(desk: &Desk, writes: bool) -> Result<Self> {
         Ok(Self {
             transport: transport::Transport::new(desk.zone)?,
-            writes,
+            writes: WriteState {
+                enabled: writes,
+                unconfirmed: false,
+            },
             cursor: desk.view.cursor.clone(),
             budget: 192,
             dispatched: false,
         })
+    }
+
+    pub(super) fn write_unconfirmed(&self) -> bool {
+        self.writes.unconfirmed
     }
 
     pub(super) fn mount(&self, command: &mut std::process::Command) -> Result<()> {
@@ -174,11 +181,17 @@ fn exchange(session: &crate::Session, command: Command) -> Result<Reply, Exchang
 
 // Once an authorized write loses its reply the bridge may still service
 // reads, but may not admit any more writes in this turn.
-fn relay(error: ExchangeError, id: Option<Id>, writes: Option<&mut bool>) -> Failure {
-    if let Some(enabled) = writes
-        && matches!(error, ExchangeError::Unknown(_))
-    {
-        *enabled = false;
+struct WriteState {
+    enabled: bool,
+    // Sticky even when subsequent reads succeed. Disabling writes alone
+    // (e.g. a failed refresh after a confirmed plan) is not uncertainty.
+    unconfirmed: bool,
+}
+
+fn relay(error: ExchangeError, id: Option<Id>, mode: &Mode, state: &mut WriteState) -> Failure {
+    if *mode != Mode::Read && matches!(error, ExchangeError::Unknown(_)) {
+        state.enabled = false;
+        state.unconfirmed = true;
     }
     match error {
         ExchangeError::Rejected(f) => f,
@@ -272,7 +285,7 @@ impl Bridge<'_> {
         );
         if mode != &Mode::Read {
             ensure!(
-                writable && !self.focus && self.cli.as_ref().is_some_and(|c| c.writes),
+                writable && !self.focus && self.cli.as_ref().is_some_and(|c| c.writes.enabled),
                 "本轮 CLI 仅可查询"
             );
             ensure!(
@@ -392,7 +405,8 @@ impl Bridge<'_> {
                 Command::Daily { request, .. } => Some(request.actions.clone()),
                 _ => None,
             };
-            let result = exchange(&session, cmd).map_err(|e| relay(e, key, None));
+            let result = exchange(&session, cmd)
+                .map_err(|e| relay(e, key, &mode, &mut self.cli.as_mut().unwrap().writes));
             if let (Some((through, limit)), Ok(Reply::View(view))) = (calendar, &result)
                 && let Some(summary) = summary::calendar(view, through.unwrap_or(view.date), limit)
             {
@@ -417,7 +431,7 @@ impl Bridge<'_> {
         }
         let session = self.cli_session(&mode)?;
         let result = exchange(&session, cmd)
-            .map_err(|e| relay(e, key, Some(&mut self.cli.as_mut().unwrap().writes)));
+            .map_err(|e| relay(e, key, &mode, &mut self.cli.as_mut().unwrap().writes));
         let mut status = "failed";
         let mut detail = "未收到可核对的写入回执，请先读回检查。".to_owned();
         let mut name = "mcbtodo · 变更确认";
@@ -445,7 +459,7 @@ impl Bridge<'_> {
                         self.cli.as_mut().unwrap().cursor = next.cursor;
                     }
                     _ => {
-                        self.cli.as_mut().unwrap().writes = false;
+                        self.cli.as_mut().unwrap().writes.enabled = false;
                         detail.push_str(" · 已保存，当前会话暂停写入，请刷新后核对。");
                     }
                 }
@@ -454,12 +468,15 @@ impl Bridge<'_> {
                 detail = "仍需审阅，未提交".into();
             }
             Err(e) => {
+                if self.cli.as_ref().is_some_and(Channel::write_unconfirmed) {
+                    status = "unknown";
+                }
                 detail = e.to_string();
             }
             _ => {}
         }
         let Some(tool) = self.tools.iter_mut().find(|tool| tool.id == id) else {
-            self.cli.as_mut().unwrap().writes = false;
+            self.cli.as_mut().unwrap().writes.enabled = false;
             return Ok(result);
         };
         tool.status = status.into();
@@ -517,22 +534,81 @@ mod tests {
                 (reason.code(), Some(reason), id)
             );
         }
-        let mut enabled = true;
+        let mut state = WriteState {
+            enabled: true,
+            unconfirmed: false,
+        };
         let conflict = ExchangeError::Rejected(Failure::rejected(FailureCode::Conflict, id));
         assert_eq!(
-            relay(conflict, id, Some(&mut enabled)).code,
+            relay(conflict, id, &Mode::Daily, &mut state).code,
             FailureCode::Conflict
         );
-        assert!(enabled);
+        assert!(state.enabled && !state.unconfirmed);
         let lost =
             ExchangeError::Unknown(mcbtodo_protocol::ProtocolError::Workspace("private".into()));
-        let unknown = relay(lost, id, Some(&mut enabled));
-        assert!(!enabled);
+        let unknown = relay(lost, id, &Mode::Daily, &mut state);
+        assert!(!format!("{unknown:?}").contains("private"));
+        assert!(!state.enabled && state.unconfirmed);
         assert_eq!(unknown.request_id, id);
         assert_eq!(
             serde_json::to_value(unknown).unwrap()["decision"],
             "unknown"
         );
+    }
+
+    #[test]
+    fn write_unconfirmed_distinguishes_preview_not_sent_and_lost_plan_receipt() {
+        use mcbtodo_protocol::ProtocolError;
+        let mut state = WriteState {
+            enabled: true,
+            unconfirmed: false,
+        };
+        let id = Some(Id::new_v4());
+        let private = || ProtocolError::Workspace("private-fixture".into());
+
+        // Even a preview can have a request ID. Its failure is not a write.
+        let read = relay(
+            ExchangeError::Unknown(private()),
+            id,
+            &Mode::Read,
+            &mut state,
+        );
+        assert_eq!(read.request_id, id);
+        assert!(state.enabled && !state.unconfirmed);
+        let preview = preflight(&anyhow::Error::new(ExchangeError::Unknown(private())), id);
+        assert_eq!(
+            serde_json::to_value(preview).unwrap()["decision"],
+            "rejected"
+        );
+        let not_sent = relay(
+            ExchangeError::NotSent(private()),
+            id,
+            &Mode::Daily,
+            &mut state,
+        );
+        assert_eq!(
+            serde_json::to_value(not_sent).unwrap()["decision"],
+            "rejected"
+        );
+        assert!(state.enabled && !state.unconfirmed);
+
+        // Plan mutations do not carry a daily request ID. Preserve the
+        // owner's closed failure code even when the receipt is uncertain.
+        let owner = Failure::unknown(FailureCode::Unavailable, None);
+        let lost = ExchangeError::Unknown(ProtocolError::WorkspaceFailure(owner));
+        let result = relay(lost, None, &Mode::Draft, &mut state);
+        assert_eq!(result.request_id, None);
+        assert_eq!(result.code, FailureCode::Unavailable);
+        assert_eq!(serde_json::to_value(result).unwrap()["decision"], "unknown");
+        assert!(!state.enabled && state.unconfirmed);
+        let later = relay(
+            ExchangeError::Unknown(private()),
+            id,
+            &Mode::Read,
+            &mut state,
+        );
+        assert!(!format!("{later:?}").contains("private-fixture"));
+        assert!(!state.enabled && state.unconfirmed);
     }
 
     #[test]

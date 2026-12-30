@@ -30,6 +30,7 @@ fn one_off_endpoints_with_the_same_model_do_not_share_turns() -> Result<()> {
         name: "codex".into(),
         profile: Arc::new(profile),
         skills: vec![],
+        continuity: Default::default(),
         picked: Some(once(1234)),
     });
     let mut other = desk.clone();
@@ -172,6 +173,7 @@ fn steer_is_one_shot_scoped_and_ambiguous_receipts_survive_the_turn() -> Result<
     let last = desk.agent_turn_info().unwrap();
     assert!(!last.can_steer);
     assert_eq!(last.supplement, Some((second, Supplement::Unconfirmed)));
+    assert!(!desk.turn.resolve_steer(second, true));
     let mut outside = desk.clone();
     outside.scope = Id::new_v4();
     assert!(outside.agent_turn_info().is_none());
@@ -181,11 +183,100 @@ fn steer_is_one_shot_scoped_and_ambiguous_receipts_survive_the_turn() -> Result<
     desk.turn.allow_steer();
     assert!(desk.steer_agent(info.id, "旧轮次").is_none());
     let new = desk.agent_turn_info().unwrap();
+    let current = desk.steer_agent(new.id, "新轮次").unwrap();
+    assert_eq!(desk.turn.take_steer().unwrap().0, current);
+    assert!(!desk.turn.resolve_steer(second, true));
+    assert!(desk.turn.resolve_steer(current, true));
     let id = desk.steer_agent(new.id, "排队的补充").unwrap();
     drop(turn);
     assert_eq!(
         desk.agent_turn_info().unwrap().supplement,
         Some((id, Supplement::NotSent))
     );
+    Ok(())
+}
+
+#[test]
+fn remote_completions_are_scoped_replaceable_and_never_part_of_the_transcript() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let (desk, _) = configured_desk(&home)?;
+    let snapshot = |d: &Desk| {
+        let mut items = Vec::new();
+        d.visit_agent_completions(|word, help, hint| {
+            // A UI callback must not run under the delivery mutex.
+            assert!(d.agent_turn_info().is_some());
+            items.push((word.to_string(), help.to_string(), hint.map(str::to_owned)));
+        });
+        items
+    };
+    let first = (
+        "/outline".to_string(),
+        "主题大纲".into(),
+        Some("主题".into()),
+    );
+    let items = vec![first.clone()];
+    let turn = desk.start_turn()?;
+    desk.turn.replace_completions(items.clone());
+    assert!(snapshot(&desk).is_empty());
+    desk.turn.enable_input(&desk);
+    desk.turn.replace_completions(items.clone());
+    assert_eq!(snapshot(&desk), items);
+    desk.turn.replace_completions(Vec::new());
+    assert!(snapshot(&desk).is_empty());
+    let other = ("$film-edit".to_string(), "修订建议".into(), None);
+    desk.turn.replace_completions(vec![other.clone()]);
+    drop(turn);
+    assert_eq!(snapshot(&desk), [other]);
+    assert!(!format!("{:?}", desk.turn).contains("film-edit"));
+    assert!(desk.messages.is_empty());
+    let mut outside = desk.clone();
+    outside.scope = Id::new_v4();
+    assert!(snapshot(&outside).is_empty());
+    let _next = desk.start_turn()?;
+    desk.turn.enable_input(&desk);
+    assert!(snapshot(&desk).is_empty());
+    Ok(())
+}
+
+#[test]
+fn completions_cannot_follow_a_reconfigured_client_or_survive_cancellation() -> Result<()> {
+    use super::super::{Adapter, Profile, Protocol};
+
+    let home = tempfile::tempdir()?;
+    let (mut desk, _) = configured_desk(&home)?;
+    let client = |protocol| -> Result<Adapter> {
+        let mut profile: Profile = serde_json::from_value(json!({"program":"unused"}))?;
+        profile.protocol = protocol;
+        Ok(Adapter {
+            name: "same-alias".into(),
+            profile: Arc::new(profile),
+            skills: vec![],
+            continuity: Default::default(),
+            picked: None,
+        })
+    };
+    let visible = |d: &Desk| {
+        let mut seen = false;
+        d.visit_agent_completions(|_, _, _| seen = true);
+        seen
+    };
+    for protocol in [Protocol::Codex, Protocol::OpenCode, Protocol::Acp] {
+        desk.agent = Some(client(protocol)?);
+        let turn = desk.start_turn()?;
+        desk.turn.enable_input(&desk);
+        let entries = vec![("/test".into(), "test".into(), None)];
+        desk.turn.replace_completions(entries.clone());
+        assert!(visible(&desk));
+        for other in [Protocol::Codex, Protocol::OpenCode, Protocol::Acp] {
+            let mut view = desk.clone();
+            view.agent = Some(client(other)?);
+            assert_eq!(visible(&view), protocol == other);
+        }
+        assert!(desk.cancel_agent());
+        desk.turn.replace_completions(entries);
+        assert!(!visible(&desk));
+        drop(turn);
+        assert!(!visible(&desk));
+    }
     Ok(())
 }

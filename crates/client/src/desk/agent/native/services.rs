@@ -134,6 +134,18 @@ impl Desk {
         }
     }
 
+    // Run after a successful pool write, including edits by a peer sharing
+    // the address. Status queries in the composer must stay memory-only.
+    fn expire_stale_service(&self) {
+        if self.active_service_id().is_some()
+            && matches!(self.agent_session_continuity(), Some((true, _)))
+        {
+            // check_service revokes missing bindings. A read error alone
+            // cannot establish that the selected binding has changed.
+            let _ = self.validate_active_service();
+        }
+    }
+
     pub(in crate::desk::agent) fn check_service(&self, adapter: &Adapter) -> Result<Option<Id>> {
         if let Some(Model::Local {
             endpoint,
@@ -141,12 +153,15 @@ impl Desk {
             ..
         }) = &adapter.picked
         {
-            ensure!(
-                self.services(&adapter.name)?
-                    .iter()
-                    .any(|s| s.id == *id && s.endpoint == *endpoint),
-                "此服务已移除或地址已变化，请重新选择"
-            );
+            let bound = self
+                .services(&adapter.name)?
+                .iter()
+                .any(|s| s.id == *id && s.endpoint == *endpoint);
+            if !bound {
+                // A different window may have committed the change.
+                adapter.continuity.expire();
+            }
+            ensure!(bound, "此服务已移除或地址已变化，请重新选择");
             return Ok(Some(*id));
         }
         Ok(None)
@@ -251,8 +266,8 @@ impl Desk {
                 route,
             } => {
                 let endpoint = endpoint.trim_end_matches('/');
-                if agent == "pi" {
-                    profile.check_pi_program()?;
+                if profile.protocol.local_rpc() == Some(agent) {
+                    profile.check_rpc_program()?;
                     profile.executable()?;
                 } else {
                     self.native_program(agent)?;
@@ -561,11 +576,50 @@ mod tests {
     }
 
     #[test]
-    fn pi_shares_an_address_without_inheriting_other_models() -> Result<()> {
+    fn retention_tracks_the_selected_binding_across_pool_edits() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut desk = fixture(home.path())?;
+        let file = desk
+            .paths
+            .as_ref()
+            .unwrap()
+            .config_path()
+            .with_file_name("shell-agents.toml");
+        writeln!(
+            fs::OpenOptions::new().append(true).open(file)?,
+            "[agents.pi]\nprogram='/usr/bin/pi'\nprotocol='pi'"
+        )?;
+        let first = desk.save_service("pi", None, "本机", A, "notes", true)?;
+        desk.select_agent("pi")?;
+        desk.set_agent_session_continuity(true)?;
+        let view = desk.clone();
+        let renamed = desk.save_service("pi", Some(&first), "改名", A, "notes", true)?;
+        let other = desk.save_service("pi", None, "其他", B, "other", false)?;
+        desk.delete_service("pi", &other)?;
+        assert!(!view.agent_session_expired());
+        let moved = desk.save_service("pi", Some(&renamed), "改名", B, "notes", true)?;
+        assert!(view.agent_session_expired());
+        desk.select_agent("pi")?;
+        desk.set_agent_session_continuity(true)?;
+        assert!(!desk.agent_session_expired());
+        let mut other_window = desk.clone();
+        other_window.agent = None;
+        other_window.select_agent("pi")?;
+        other_window.set_agent_session_continuity(true)?;
+        desk.delete_service("pi", &moved)?;
+        assert!(desk.agent_session_expired());
+        assert!(!other_window.agent_session_expired());
+        assert!(other_window.validate_active_service().is_err());
+        assert!(other_window.agent_session_expired());
+        Ok(())
+    }
+
+    #[test]
+    fn pi_and_omp_share_an_address_without_inheriting_other_models() -> Result<()> {
         let home = tempfile::tempdir()?;
         let mut desk = fixture(home.path())?;
         desk.save_service(CLIENT, None, "本机", A, "chat", true)?;
-        for (name, model) in [("codex", "code"), ("pi", "notes")] {
+        for (name, model) in [("codex", "code"), ("pi", "notes"), ("omp", "work")] {
             let (row, peers) = desk.service_options(name)?.remove(0);
             assert!(row.model.is_empty());
             desk.save_service_binding(
@@ -579,7 +633,12 @@ mod tests {
                 &peers,
             )?;
         }
-        for (name, model) in [(CLIENT, "chat"), ("codex", "code"), ("pi", "notes")] {
+        for (name, model) in [
+            (CLIENT, "chat"),
+            ("codex", "code"),
+            ("pi", "notes"),
+            ("omp", "work"),
+        ] {
             assert_eq!(desk.local_model(name), Some((A.into(), model.into())));
         }
         let file = desk
@@ -590,11 +649,21 @@ mod tests {
             .with_file_name("shell-agents.toml");
         writeln!(
             fs::OpenOptions::new().append(true).open(file)?,
-            "[agents.pi]\nprogram='/usr/bin/pi'\nprotocol='pi'"
+            "[agents.pi]\nprogram='/usr/bin/pi'\nprotocol='pi'\n[agents.omp]\nprogram='/usr/bin/omp'\nprotocol='omp'"
         )?;
+        desk.select_agent("omp")?;
+        let omp = desk.agent.as_ref().unwrap();
+        assert_eq!(omp.execution_profile().model.as_deref(), Some("work"));
+        assert_eq!(desk.active_endpoint(), Some(A));
+        assert!(!desk.accepts_focus_edits());
+        assert!(desk.select_agent("omp --existing").is_err());
+        let item = desk.services("omp")?.remove(0);
+        desk.delete_service("omp", &item)?;
+        assert!(desk.verify_dispatch().is_err());
+        assert_eq!(desk.local_model("pi"), Some((A.into(), "notes".into())));
         desk.select_agent("pi")?;
         let pi = desk.agent.as_ref().unwrap();
-        assert_eq!(pi.execution_profile().pi_settings()?, (A, "notes"));
+        assert_eq!(pi.execution_profile().rpc_settings()?, (A, "notes"));
         desk.verify_dispatch()?;
         assert!(desk.select_agent("pi --existing").is_err());
         let row = desk.services("pi")?.remove(0);

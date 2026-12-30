@@ -46,7 +46,7 @@
 
 ## 查询接口和处理结果
 
-[18 个公开包](naming.md#cargo-packages) · [Rust SDK](client-sdk.md) · [客户端操作对照](sdk-consumers.md) · [MCP 工具与授权](mcp-daily.md) · [报错和回执](error-contract.md) · [投影样本](contracts/vectors/README.md) · [命令行请求](workspace-root.md)
+[Cargo 包与职责](naming.md#cargo-packages) · [Rust SDK](client-sdk.md) · [客户端操作对照](sdk-consumers.md) · [MCP 工具与授权](mcp-daily.md) · [报错和回执](error-contract.md) · [投影样本](contracts/vectors/README.md) · [命令行请求](workspace-root.md)
 
 ## 理解当前实现
 

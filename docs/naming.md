@@ -2,7 +2,7 @@
 
 ## Cargo packages
 
-这一批发行包含 **18 个公开包**。只装程序，选 [mcbtodo](../apps/mcbtodo/README.md)。要从 Rust 访问运行中的工作区，优先用 [mcbtodo-client](../crates/client/README.md)。其余包分担核心实现，供维护者追踪一条命令。改动这些实现接口时需要一起核对调用方。版本看[配对表](compatibility.md)。
+0.12.3 发行时有 18 个公开包。当前源码另有 OpenCode、Pi 和 OMP 三个会话适配包，仅在本地配套构建中使用。只装程序，选 [mcbtodo](../apps/mcbtodo/README.md)。要从 Rust 访问运行中的工作区，优先用 [mcbtodo-client](../crates/client/README.md)。其余包分担核心实现，供维护者追踪一条命令。改动这些实现接口时需要一起核对调用方。版本看[配对表](compatibility.md)。
 
 下面按一次请求到达的地方分组。包名链接到源码树里的短指南，里面有具体的操作或测试。传给 `cargo -p` 的是包名，Rust 导入时把连字符换为下划线，例如 `mcbtodo_domain`。
 
@@ -37,7 +37,10 @@
 | [mcbtodo-ports](../crates/ports/README.md) | 定义提供方输入、取消和结果类型 |
 | [mcbtodo-execution](../crates/execution/README.md) | 核对发布版本授权并调用脚本或 Agent |
 | [mcbtodo-plugin](../crates/plugin/README.md) | 用带长度的标准输入输出消息实现外部插件 |
-| [mcbtodo-agent-codex](../crates/agent-codex/README.md) | 在工作流隔离目录内进行一次 Codex 调用 |
+| [mcbtodo-agent-codex](../crates/agent-codex/README.md) | Codex App Server 的会话、审批及历史核对，也供工作流隔离目录内的单次调用使用 |
+| [mcbtodo-agent-opencode](../crates/agent-opencode/README.md) | OpenCode 的 ACP 会话、命令更新和权限答复 |
+| [mcbtodo-agent-pi](../crates/agent-pi/README.md) | Pi 的 RPC 对话、原生命令与会话统计 |
+| [mcbtodo-agent-omp](../crates/agent-omp/README.md) | Oh My Pi 的 RPC v2 握手、分片、工具与上下文查询 |
 
 [图形工作台](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)独立发行。当前工作台的[Android 宿主](../apps/android-owner/README.md)与[旧预览版迁出工具](../apps/android/README.md#构建旧预览版迁出工具)用途不同。后者只用于取回旧 `.preview` 数据。开发命令 `cargo +stable xtask` 来自仓内私有包 `mcbtodo-xtask`。
 

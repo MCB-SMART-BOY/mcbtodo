@@ -58,6 +58,7 @@ pub(super) fn call(io: &mut Bridge<'_>, item: &Value, params: &Value) -> Result<
     if !io.approve(id, LABEL, &detail)? {
         return Ok((false, "用户已拒绝本次命令，请停止。".into()));
     }
+    io.before_codex_cli()?;
     let result = io.codex_cli(args.argv, args.stdin);
     // The local process decides the outcome, not a later provider message.
     let status = if matches!(&result, Ok((true, _))) {

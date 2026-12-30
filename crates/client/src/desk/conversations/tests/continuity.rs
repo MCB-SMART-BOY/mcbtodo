@@ -125,3 +125,60 @@ fn fork_refuses_replaced_history_busy_state_and_unresolved_turns() -> Result<()>
     assert_eq!(next.chats.entries[1].messages[1].tools[0].detail, "opaque");
     Ok(())
 }
+
+#[test]
+fn identity_failure_after_dispatch_preserves_only_the_prepared_turn() -> Result<()> {
+    use crate::desk::QuestionProgress::{NotSent, Unknown};
+    for progress in [Unknown, NotSent] {
+        let home = tempfile::tempdir()?;
+        let head = cursor();
+        let who = Id::new_v4();
+        let mut desk = open(home.path(), head.clone(), who, head.root);
+        let id = Id::new_v4();
+        let mut question = Message {
+            actor: None,
+            text: "check request".into(),
+            user: true,
+            model: None,
+            plan: None,
+            tools: vec![],
+        };
+        let saved = vec![
+            question.clone(),
+            Message {
+                user: false,
+                text: "awaiting confirmation".into(),
+                actor: Some("native".into()),
+                ..question.clone()
+            },
+        ];
+        let lock = desk.chat_lock()?;
+        desk.record(
+            desk.chats.entries[0].clone(),
+            None,
+            saved.clone(),
+            Some((id, true)),
+            false,
+        );
+        desk.capture_turn(true, Some(id), |desk| {
+            desk.question = progress;
+            question.text = "must not be persisted".into();
+            desk.messages.push(question);
+            anyhow::bail!("identity unavailable")
+        })
+        .unwrap_err();
+        drop(lock);
+        let reopened = open(home.path(), head.clone(), who, head.root);
+        for view in [&desk, &reopened] {
+            assert!(view.chats.entries[0].pending.is_none());
+            if progress == Unknown {
+                assert_eq!(view.interrupted_prompt(), Some("check request"));
+                assert_eq!(view.messages, saved);
+            } else {
+                assert!(view.interrupted_prompt().is_none());
+                assert!(view.messages.is_empty());
+            }
+        }
+    }
+    Ok(())
+}

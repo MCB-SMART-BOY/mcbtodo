@@ -1,8 +1,10 @@
-//! One short-lived protocol connection per turn. Provider history belongs to
+//! Reuse only compatible foreground Codex connections. Provider history belongs to
 //! a private directory, keyed by the exact authority and conversation.
 mod cli;
 mod existing;
 mod launch;
+#[path = "codex/parked.rs"]
+mod parked;
 mod services;
 use super::{Adapter, Desk, LIMIT, Message, Profile, Protocol, Response, Tool, codex, opencode};
 use crate::desk::AgentAccess;
@@ -204,6 +206,9 @@ pub(super) fn run(
     };
     let profile = &adapter.profile;
     let name = &adapter.name;
+    if profile.protocol == Protocol::Codex && task.is_none() && resource.is_none() {
+        desk.turn.allow_codex_switch();
+    }
     let standard = profile.protocol == Protocol::Acp;
     let project = desk.agent_project();
     if let Some(project) = project {
@@ -344,30 +349,87 @@ pub(super) fn run(
     } else {
         None
     };
-    let mut process = if let Some(project) = project {
+    // Snapshot mounts and projected credentials expire with this turn.
+    // Restricted homes are per conversation. Project threads may share one
+    // process only under the same reviewed project selection and authority.
+    let lease = if profile.protocol == Protocol::Codex
+        && task.is_none()
+        && resource.is_none()
+        && trusted.is_none()
+        && !personal
+    {
+        parked::Lease::capture(desk, adapter, access, key)?
+    } else {
+        None
+    };
+    let validate_codex = || -> Result<()> {
         desk.turn.check()?;
         desk.verify_dispatch()?;
         desk.check_agent_rules(access)?;
+        let info = desk.identity()?;
+        ensure!(info.rights.contains(&Right::Read), "读取权限已撤销");
         ensure!(
-            desk.identity()?.rights.contains(&Right::Tool),
+            !access.tools || info.rights.contains(&Right::Tool),
             "工具权限已撤销"
         );
-        launch::project(project)?
-    } else {
-        launch::start(
-            &base,
-            adapter,
-            selected.as_ref(),
-            access.tools,
-            trusted.as_ref().map(|(_, root)| root),
-            cli.as_ref().filter(|_| name != "codex"),
-            || {
-                // Another window may revoke a grant while the files are copied.
-                desk.turn.check()?;
-                desk.check_agent_rules(access)
-            },
-        )?
+        ensure!(
+            !focus || info.cursor == desk.view.cursor,
+            "工作区已变化，请重新核对"
+        );
+        ensure!(
+            lease.as_ref().is_none_or(parked::Lease::live),
+            "Codex 连接授权已变化"
+        );
+        Ok(())
     };
+    let launch_codex = || -> Result<parked::Server> {
+        validate_codex()?;
+        if let Some(project) = project {
+            Ok(parked::Server::from(launch::project(project)?))
+        } else {
+            parked::Server::local(
+                base.clone(),
+                adapter.clone(),
+                selected.as_ref().context("缺少 Codex 服务")?,
+                access.tools,
+                validate_codex,
+            )
+        }
+    };
+    let (mut server, mut connection, buffer) =
+        if let Some(cached) = lease.as_ref().and_then(parked::take) {
+            validate_codex()?;
+            cached
+        } else {
+            let process =
+                if lease.is_some() || (project.is_some() && profile.protocol == Protocol::Codex) {
+                    launch_codex()?
+                } else if let Some(project) = project {
+                    desk.turn.check()?;
+                    desk.verify_dispatch()?;
+                    desk.check_agent_rules(access)?;
+                    ensure!(
+                        desk.identity()?.rights.contains(&Right::Tool),
+                        "工具权限已撤销"
+                    );
+                    parked::Server::from(launch::project(project)?)
+                } else {
+                    parked::Server::from(launch::start(
+                        &base,
+                        adapter,
+                        selected.as_ref(),
+                        access.tools,
+                        trusted.as_ref().map(|(_, root)| root),
+                        cli.as_ref().filter(|_| name != "codex"),
+                        || {
+                            desk.turn.check()?;
+                            desk.check_agent_rules(access)
+                        },
+                    )?)
+                };
+            (process, Default::default(), Vec::new())
+        };
+    let process = &mut server.process;
     let input = process.child.stdin.take().context("未连接 Agent")?;
     let output = process.child.stdout.take().context("未连接 Agent")?;
     fcntl_setfl(&input, OFlags::NONBLOCK)?;
@@ -375,6 +437,8 @@ pub(super) fn run(
     let mut io = Bridge {
         attachments,
         run_base: None,
+        codex_watch: None,
+        codex_thread: None,
         cli,
         name,
         model: None,
@@ -384,7 +448,7 @@ pub(super) fn run(
         path,
         input,
         output,
-        buf: vec![],
+        buf: buffer,
         remaining: WIRE_LIMIT,
         task,
         resource,
@@ -405,7 +469,7 @@ pub(super) fn run(
     io.publish();
     let result = match &selected {
         None if profile.protocol == Protocol::Codex => {
-            codex::run(&mut io, session.as_deref(), &prompt, None)
+            codex::run(&mut io, &mut connection, session.as_deref(), &prompt, None)
         }
         None => opencode::run_acp(
             &mut io,
@@ -415,28 +479,107 @@ pub(super) fn run(
         ),
         Some(route) if profile.protocol == Protocol::Codex => codex::run(
             &mut io,
+            &mut connection,
             session.as_deref(),
             &prompt,
             (!route.model.is_empty()).then_some(route.model.as_str()),
         ),
         Some(route) => opencode::run(&mut io, session.as_deref(), &prompt, &route.model),
     };
-    if result.is_err() {
-        // Give turn/interrupt or session/cancel a chance to be recorded.
+    // An answer or a successful interrupt is not a commit receipt.
+    // Keep the stream and tool evidence, but never reconnect, park this
+    // connection, or accept returned edits after an uncertain workspace write.
+    let result = transport_outcome(
+        result,
+        io.cli.as_ref().is_some_and(cli::Channel::write_unconfirmed),
+    );
+    if result.is_err() && profile.protocol != Protocol::Codex {
+        // Give session/cancel a chance to be recorded.
         sleep(Duration::from_millis(150));
     }
-    result?;
+    let replay = io
+        .codex_thread
+        .take()
+        .and_then(|thread| connection.release_thread(&thread));
+    if let Err(error) = result {
+        // A transport loss is never a license to retry dispatch. Only one
+        // metadata/history reconnect is allowed, on the original authority.
+        let Some(replay) = replay.filter(|_| {
+            lease.is_some()
+                && codex::disconnected(&error)
+                && io.foreground()
+                && io.tools.is_empty()
+                && desk.turn.sent()
+        }) else {
+            return Err(error);
+        };
+        desk.turn.disconnect_codex();
+        io.check()?;
+        validate_codex()?;
+        drop(server);
+        server = launch_codex()?;
+        let process = &mut server.process;
+        io.input = process
+            .child
+            .stdin
+            .take()
+            .context("Codex 重连没有输入管道")?;
+        io.output = process
+            .child
+            .stdout
+            .take()
+            .context("Codex 重连没有输出管道")?;
+        fcntl_setfl(&io.input, OFlags::NONBLOCK)?;
+        fcntl_setfl(&io.output, OFlags::NONBLOCK)?;
+        io.buf.clear();
+        io.deadline = io.deadline.min(Instant::now() + Duration::from_secs(12));
+        connection = Default::default();
+        validate_codex()?;
+        let model = selected
+            .as_ref()
+            .map(|s| s.model.as_str())
+            .filter(|m| !m.is_empty());
+        let recovered =
+            codex::recover(&mut io, &mut connection, &replay, model).map_err(|cause| {
+                // Preserve authorization failures from the new connection.
+                // An earlier EOF is not evidence of a startup/sandbox failure.
+                if cause.is::<crate::workspace::WorkspaceError>() {
+                    cause
+                } else {
+                    super::failure::Kind::HistoryUnconfirmed
+                        .at("重连未能确认原轮次，未重发，请核对会话记录")
+                }
+            })?;
+        validate_codex()?;
+        let visible = visible_text(&recovered);
+        let rest = visible
+            .strip_prefix(&io.text)
+            .ok_or_else(|| super::failure::Kind::HistoryUnconfirmed.at("重连历史与本轮输出不符"))?;
+        ensure!(
+            response(&visible, focus)?.edits.is_empty(),
+            "恢复的建议不会自动创建草稿，请先核对"
+        );
+        io.delta(rest)?;
+    }
     ensure!(!io.denied, "已拒绝工具，未采纳本轮建议");
     let reply = response(&io.text, focus)?;
     ensure!(
         reply.edits.is_empty() || io.tools.iter().all(|tool| tool.status == "completed"),
         "工具未成功，未创建草稿"
     );
+    if let Some(lease) = lease {
+        let process = &mut server.process;
+        process.child.stdin = Some(io.input);
+        process.child.stdout = Some(io.output);
+        parked::put(lease, server, connection, io.buf);
+    }
     Ok((reply, io.tools))
 }
 
 pub(super) struct Bridge<'a> {
+    pub(super) codex_thread: Option<String>,
     pub(super) attachments: &'a [super::TurnAttachment],
+    codex_watch: Option<mcbtodo_agent_codex::app_server::ApprovalWatch>,
     run_base: Option<mcbtodo_domain::workspace::Cursor>,
     cli: Option<cli::Channel>,
     name: &'a str,
@@ -461,6 +604,20 @@ pub(super) struct Bridge<'a> {
     focus: bool,
 }
 
+fn transport_outcome(result: Result<()>, write_unconfirmed: bool) -> Result<()> {
+    if write_unconfirmed {
+        return Err(super::failure::Kind::WriteUnconfirmed.at("工作区写入回执未确认"));
+    }
+    result
+}
+
+fn visible_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .map(|c| if c == '\t' { ' ' } else { c })
+        .collect()
+}
+
 impl Bridge<'_> {
     pub(super) fn ephemeral(&self) -> bool {
         self.resource.is_some()
@@ -476,13 +633,68 @@ impl Bridge<'_> {
     pub(super) fn denied(&self) -> bool {
         self.denied
     }
+    // During a Codex server request this also guards send backpressure and
+    // nested CLI write confirmations. Never re-enter poll_cli from here.
     fn check(&mut self) -> Result<()> {
+        let mut incomplete = None;
+        loop {
+            self.check_authority()?;
+            let Some(watch) = &mut self.codex_watch else {
+                return Ok(());
+            };
+            match watch.poll(&mut self.output, &mut self.buf, &mut self.remaining) {
+                Ok(true) => return self.desk.turn.check(),
+                Ok(false) => {
+                    ensure!(
+                        incomplete.get_or_insert_with(Instant::now).elapsed()
+                            < Duration::from_millis(1500),
+                        "Codex 审批期间消息不完整"
+                    );
+                    sleep(TICK);
+                }
+                Err(e)
+                    if e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|err| err.kind() == ErrorKind::UnexpectedEof) =>
+                {
+                    if self.direct() {
+                        bail!(super::AgentProcessExit::Project)
+                    }
+                    bail!(super::AgentProcessExit::Restricted)
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    pub(super) fn with_codex_approval(
+        &mut self,
+        watch: mcbtodo_agent_codex::app_server::ApprovalWatch,
+        terminal: &mut bool,
+        handle: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        ensure!(self.codex_watch.is_none(), "Codex 工具审批冲突");
+        self.codex_watch = Some(watch);
+        let result = handle(self);
+        *terminal = self
+            .codex_watch
+            .take()
+            .is_some_and(|watch| watch.terminal());
+        if result.is_err() {
+            self.control().disconnect_codex();
+        }
+        result
+    }
+
+    pub(super) fn before_codex_cli(&mut self) -> Result<()> {
+        ensure!(self.codex_watch.is_some(), "Codex 工具请求已过期");
+        self.check()
+    }
+
+    fn check_authority(&mut self) -> Result<()> {
         self.desk.turn.check()?;
-        ensure!(
-            Instant::now() < self.deadline,
-            "等待 {} 超时，请检查模型服务",
-            self.name
-        );
+        if Instant::now() >= self.deadline {
+            return Err(super::failure::Kind::Timeout.at("Agent 响应超时"));
+        }
         if self.checked.elapsed() >= Duration::from_millis(500) {
             if self.direct() || self.desk.agent_is_acp() {
                 self.desk.verify_dispatch()?;
@@ -532,6 +744,11 @@ impl Bridge<'_> {
         self.paths
             .write_state_file(&self.path, &serde_json::to_vec(id)?)
     }
+    pub(super) fn try_skills_list(&mut self, request: Value) -> Option<()> {
+        self.check().ok()?;
+        write_discovery(&mut self.input, &request)
+    }
+
     pub(super) fn send(&mut self, value: Value) -> Result<()> {
         // Initializing and resuming a provider may take several seconds.
         // Recheck the reviewed destination before releasing the prompt.
@@ -628,12 +845,30 @@ impl Bridge<'_> {
     /// available). Poll foreground actions while the pipe is idle.
     pub(super) fn recv_while(
         &mut self,
+        idle: impl FnMut(&mut Self) -> Result<()>,
+    ) -> Result<Value> {
+        self.receive(None, idle)
+    }
+
+    // Cancellation stops normal dispatch. Only the Codex shutdown reader may
+    // consume replies during this bounded grace period, with no CLI/UI polling.
+    pub(super) fn codex_shutdown_frame(&mut self, deadline: Instant) -> Result<Value> {
+        self.receive(Some(deadline), |_| Ok(()))
+    }
+
+    fn receive(
+        &mut self,
+        shutdown: Option<Instant>,
         mut idle: impl FnMut(&mut Self) -> Result<()>,
     ) -> Result<Value> {
         let mut chunk = [0; 16384];
         loop {
-            self.check()?;
-            self.poll_cli()?;
+            if let Some(deadline) = shutdown {
+                ensure!(Instant::now() < deadline, "Codex 中断确认超时");
+            } else {
+                self.check()?;
+                self.poll_cli()?;
+            }
             if let Some(i) = self.buf.iter().position(|&b| b == b'\n') {
                 let frame =
                     serde_json::from_slice(&self.buf[..i]).context("无法识别 Agent 返回的数据")?;
@@ -696,11 +931,7 @@ impl Bridge<'_> {
     }
     pub(super) fn delta(&mut self, text: &str) -> Result<()> {
         ensure!(self.text.len() + text.len() <= LIMIT, "回复超过 64 KiB");
-        self.text.extend(
-            text.chars()
-                .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
-                .map(|c| if c == '\t' { ' ' } else { c }),
-        );
+        self.text.push_str(&visible_text(text));
         self.publish();
         Ok(())
     }
@@ -845,6 +1076,9 @@ impl Bridge<'_> {
             "无法完整显示工具参数，已停止"
         );
         self.can_approve()?;
+        if self.codex_watch.is_some() {
+            self.check()?;
+        }
         let index = self
             .tools
             .iter()
@@ -856,25 +1090,276 @@ impl Bridge<'_> {
         self.tools[index].status = "pending".into();
         self.publish();
         self.desk.turn.ask(name, detail)?;
-        loop {
-            self.check()?;
-            if let Some(allow) = self.desk.turn.decision() {
-                if allow {
-                    self.can_approve()?;
+        let allow = wait_for_approval(&self.desk.turn, |authorizing| {
+            if authorizing {
+                self.can_approve()?;
+                if self.codex_watch.is_none() {
+                    return Ok(());
                 }
-                self.denied = !allow;
-                self.tools[index].status = if allow { "running" } else { "denied" }.into();
-                self.publish();
-                return Ok(allow);
             }
-            sleep(TICK)
-        }
+            self.check()
+        })?;
+        self.denied = !allow;
+        self.tools[index].status = if allow { "running" } else { "denied" }.into();
+        self.publish();
+        Ok(allow)
     }
+}
+
+fn wait_for_approval(
+    control: &super::Control,
+    mut check: impl FnMut(bool) -> Result<()>,
+) -> Result<bool> {
+    loop {
+        check(false)?;
+        if let Some(allow) = control.decision() {
+            if allow {
+                check(true)?;
+            }
+            return Ok(allow);
+        }
+        sleep(TICK)
+    }
+}
+
+// Child stdin is a nonblocking Linux pipe. One write up to PIPE_BUF
+// either queues the entire line or leaves the stream untouched. Optional
+// discovery must never wait for space while the main reply needs draining.
+fn write_discovery(input: &mut impl Write, request: &Value) -> Option<()> {
+    const LINUX_PIPE_BUF: usize = 4096;
+    let mut line = serde_json::to_vec(request).ok()?;
+    line.push(b'\n');
+    if line.len() > LINUX_PIPE_BUF {
+        return None;
+    }
+    (input.write(&line).ok()? == line.len()).then_some(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_write_receipt_survives_reply_interrupt_and_disconnect() {
+        use mcbtodo_agent_codex::app_server::InterruptReceipt;
+        let lost = || std::io::Error::from(ErrorKind::BrokenPipe).into();
+        for wire in [
+            Ok(()),
+            Err(anyhow::anyhow!("stopped").context(InterruptReceipt::Confirmed)),
+            Err(lost()),
+        ] {
+            let error = transport_outcome(wire, true).unwrap_err();
+            assert_eq!(Desk::agent_failure_code(&error), Some("write_unconfirmed"));
+            assert!(!codex::disconnected(&error));
+        }
+        assert!(transport_outcome(Ok(()), false).is_ok());
+        assert!(codex::disconnected(
+            &transport_outcome(Err(lost()), false).unwrap_err()
+        ));
+    }
+
+    #[test]
+    fn codex_approval_checks_pending_and_accepted_decisions_before_dispatch() -> Result<()> {
+        use mcbtodo_agent_codex::app_server::{ApprovalWatch, Approvals};
+        use serde_json::json;
+        use std::os::unix::net::UnixStream;
+
+        let home = tempfile::tempdir()?;
+        let (desk, _) = super::super::tests::configured_desk(&home)?;
+        let rpc = json!({"method":"item/tool/call","id":"rpc","params":{
+            "threadId":"a","turnId":"t","callId":"call","tool":"mcbtodo","arguments":{"argv":["inbox"]}
+        }});
+        let resolved =
+            json!({"method":"serverRequest/resolved","params":{"threadId":"a","requestId":"rpc"}});
+        let done = json!({"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"interrupted"}}});
+        let other =
+            json!({"method":"serverRequest/resolved","params":{"threadId":"b","requestId":"rpc"}});
+        // Stage 0: awaiting a decision. 1: allow is queued. 2: allow taken,
+        // authorization just rechecked. 3: last check before entering CLI.
+        for (stage, event, expected) in [
+            (0, Some(&resolved), false),
+            (1, Some(&resolved), false),
+            (2, Some(&resolved), false),
+            (3, Some(&resolved), false),
+            (2, Some(&done), false),
+            (2, None, false),
+            (2, Some(&other), true),
+        ] {
+            let _turn = desk.start_turn()?;
+            let item = Approvals::default().bind(&rpc, "a", "t")?;
+            use std::os::fd::OwnedFd;
+            let watch = ApprovalWatch::new("a", "t", &rpc["id"], item);
+            let (reader, mut writer) = UnixStream::pair()?;
+            reader.set_nonblocking(true)?;
+            let mut io = Bridge {
+                attachments: &[],
+                run_base: None,
+                codex_watch: None,
+                codex_thread: Some("a".into()),
+                cli: None,
+                name: "codex",
+                model: None,
+                desk: &desk,
+                paths: desk.paths.as_ref().unwrap(),
+                key: Id::new_v4(),
+                path: PathBuf::new(),
+                input: ChildStdin::from(OwnedFd::from(reader.try_clone()?)),
+                output: ChildStdout::from(OwnedFd::from(reader)),
+                buf: vec![],
+                remaining: WIRE_LIMIT,
+                task: None,
+                resource: None,
+                deadline: Instant::now() + Duration::from_secs(2),
+                checked: Instant::now(),
+                text: String::new(),
+                tools: vec![],
+                denied: false,
+                personal: false,
+                access: desk.agent_access(),
+                focus: false,
+            };
+            let mut inject = |point| -> Result<()> {
+                if stage == point {
+                    if let Some(frame) = event {
+                        writeln!(writer, "{frame}")?;
+                    } else {
+                        writer.shutdown(std::net::Shutdown::Write)?;
+                    }
+                }
+                Ok(())
+            };
+            let mut dispatched = false;
+            let mut terminal = false;
+            let mut key = 0;
+            let result = io.with_codex_approval(watch, &mut terminal, |io| {
+                io.check()?;
+                desk.turn.ask("mcbtodo", "inbox")?;
+                key = desk.agent_approval().unwrap().id;
+                if stage != 0 {
+                    assert!(desk.answer_agent(key, true));
+                }
+                let allowed = wait_for_approval(&desk.turn, |authorized| {
+                    inject(if authorized { 2 } else { stage.min(1) })?;
+                    io.check()?;
+                    assert_ne!(stage, 0, "revoked approval remained open");
+                    Ok(())
+                })?;
+                inject(3)?;
+                io.before_codex_cli()?;
+                dispatched = allowed;
+                Ok(())
+            });
+            assert!(io.codex_watch.is_none());
+            assert_eq!(terminal, event == Some(&done));
+            if event.is_none() {
+                assert!(
+                    result
+                        .as_ref()
+                        .unwrap_err()
+                        .is::<super::super::AgentProcessExit>()
+                );
+            }
+            assert_eq!(result.is_ok(), expected);
+            assert_eq!(dispatched, expected);
+            assert!(!desk.answer_agent(key, true));
+            assert!(desk.turn.decision().is_none());
+            if expected {
+                assert_eq!(io.buf, format!("{other}\n").as_bytes());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn optional_discovery_skips_backpressure_and_oversized_lines() {
+        #[derive(Default)]
+        struct Full(usize);
+        impl Write for Full {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                self.0 += 1;
+                Err(ErrorKind::WouldBlock.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                panic!()
+            }
+        }
+        let mut full = Full::default();
+        let rpc = serde_json::json!({"method":"skills/list"});
+        assert!(write_discovery(&mut full, &rpc).is_none());
+        assert_eq!(full.0, 1);
+        let mut bytes = Vec::new();
+        assert!(write_discovery(&mut bytes, &Value::String("x".repeat(4094))).is_none());
+        assert!(bytes.is_empty());
+        assert!(write_discovery(&mut bytes, &rpc).is_some());
+        assert_eq!(bytes, format!("{rpc}\n").as_bytes());
+    }
+
+    #[test]
+    fn skills_list_on_saturated_pipes_preserves_reply_and_next_frame() -> Result<()> {
+        use std::{io::pipe, sync::mpsc, thread};
+
+        let request = serde_json::json!({"id":"mcb-skills-list","method":"skills/list",
+            "params":{"cwds":["/work"],"forceReload":false}});
+        let line = format!("{request}\n");
+        for spare in [0, line.len() - 1] {
+            let (mut peer, mut input) = pipe()?;
+            fcntl_setfl(&input, OFlags::NONBLOCK)?;
+            // Measure the actual pipe capacity without assuming a page count.
+            let mut capacity = 0;
+            loop {
+                match input.write(&[b'x'; 4096]) {
+                    Ok(4096) => capacity += 4096,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    other => panic!("unexpected pipe write: {other:?}"),
+                }
+            }
+            assert_eq!(input.write(b"x").unwrap_err().kind(), ErrorKind::WouldBlock);
+            let mut contents = vec![0; capacity];
+            peer.read_exact(&mut contents)?;
+            input.write_all(&contents[..capacity - spare])?;
+
+            let (mut output, mut reply) = pipe()?;
+            let answer =
+                b"{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"hello\"}}\n";
+            reply.write_all(answer)?;
+            fcntl_setfl(&output, OFlags::NONBLOCK)?;
+            let (tx, rx) = mpsc::channel();
+            let rpc = request.clone();
+            let worker = thread::spawn(move || -> Result<()> {
+                let sent = write_discovery(&mut input, &rpc);
+                let mut received = vec![0; answer.len()];
+                output.read_exact(&mut received)?;
+                let _ = tx.send((sent, received, input));
+                Ok(())
+            });
+            // Do not drain even one byte of stdin until the reply is consumed.
+            let (sent, received, mut input) = rx.recv_timeout(Duration::from_secs(2))?;
+            worker.join().unwrap()?;
+            assert!(sent.is_none());
+            assert_eq!(received, answer);
+            drop(reply);
+            // Every spare byte must still be writable after the skipped RPC.
+            input.write_all(&vec![b'y'; spare])?;
+            assert_eq!(input.write(b"x").unwrap_err().kind(), ErrorKind::WouldBlock);
+            peer.read_exact(&mut contents)?;
+            assert!(contents[..capacity - spare].iter().all(|&b| b == b'x'));
+            assert!(contents[capacity - spare..].iter().all(|&b| b == b'y'));
+
+            let next = b"{\"id\":4,\"method\":\"turn/interrupt\"}\n";
+            input.write_all(next)?;
+            assert_eq!(write_discovery(&mut input, &request), Some(()));
+            drop(input);
+            contents.clear();
+            peer.read_to_end(&mut contents)?;
+            assert_eq!(contents, [next.as_slice(), line.as_bytes()].concat());
+            eprintln!(
+                "pipe capacity={capacity}, spare={spare}, skills/list bytes={}",
+                line.len()
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn root_trust_separates_native_state_without_moving_existing_private_threads() {
         let chat = Id::new_v4();

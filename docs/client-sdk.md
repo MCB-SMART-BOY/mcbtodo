@@ -178,7 +178,28 @@ Linux 桌面启用 `host,native-agent`。先读[由人安排工作](human-led-wo
 
 在 Linux 启用 `native-agent` 后，用 `Desk::service_options(agent)` 列出本机服务和其他绑定程序。新程序可选已有服务，模型为空表示尚未绑定。显示服务名、回环地址和其他程序，由用户为当前程序选择模型和默认项。把原选项、编辑后的服务和用户核对过的程序列表传给 `Desk::save_service_binding(agent, previous, draft, peers)`。新增服务时使用 `None`，绑定已有服务时传原条目。其他程序同步修改后若保存失败，重新读取并核对，避免把旧决定套到新地址。
 
-三个程序共享地址，模型和默认项分别保存。Pi 只用于受限的单轮文字提问。Windows、Android 和未启用此特性的构建均返回不支持原生 Agent。客户端应保留本机记录能力，隐藏不可用的连接动作。详见[本机连接与旧设置](scope-shell.md#连接-opencode-和-codex)。
+Codex、OpenCode、Pi、OMP 可以共享地址，模型和默认项分别保存。Pi 和 OMP 默认只用于受限的单轮文字提问。Windows、Android 和未启用此特性的构建均返回不支持原生 Agent。客户端应保留本机记录能力，隐藏不可用的连接动作。详见[本机连接与旧设置](scope-shell.md#连接-opencode-和-codex)。
+
+### 对接原生会话
+
+以下接口需要配套开发版 SDK。程序在 Linux 桌面端的工作线程中运行。前端调用 `Desk`，无需拼接原生请求，也无需统一四种程序的事件格式。
+
+| 接收方 | 协议实现 | 前端需要处理的区别 |
+| --- | --- | --- |
+| Codex | [App Server](../crates/agent-codex/src/app_server.rs) 对照 [Codex TUI](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/app_server_session.rs) | 按线程、轮次和请求号分派事件。保留同一授权的空闲连接，允许独立对话同时运行。断开后只能核对同一轮的历史，无法确认完整回复时保持待核对 |
+| OpenCode | [进程适配](../crates/agent-opencode/src/lib.rs) 对照 [官方 ACP 实现](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/cli-rs/crates/acp/src/lib.rs) | 会话打开后仍可收到命令更新。按程序给出的选项作答，只授予这一次批准的权限 |
+| Pi | [PiSession](../crates/agent-pi/src/lib.rs) 对照 [官方 RPC](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/rpc.md) | 请求被受理和回复结束是两个事件。`/session` 显示程序回报的会话统计 |
+| OMP | [OmpSession](../crates/agent-omp/src/lib.rs) 对照 [官方 RPC 模式](https://github.com/can1357/oh-my-pi/blob/v19.9.0/packages/coding-agent/src/modes/rpc/rpc-mode.ts) | 启动先协商版本与帧上限，处理分片。`/tools` 与 `/context` 使用本地查询 |
+
+1. 用 `visit_agent_completions` 读取当前连接已确认的候选。切换接收方后重新取值。候选只填入草稿，安装程序本身不表示特定命令可用。
+2. `agent_session_continuity()` 返回 `None` 时隐藏开关。Pi、OMP 支持的 `Some((enabled, active))` 中，前者表示已选择保留纯文本上下文，后者表示连接仍可用。用户显式选择后调用 `set_agent_session_continuity(true)`。关闭时传 `false`。带工作、技能或附件的调用独立运行。客户端把摘录或交接单拼进普通文本时，SDK 无法从字符串判断来源。如果 `agent_session_continuity()` 返回 `Some`，此类提问用 `ask_checked` 独立发送，只有允许保留的纯文字才用 `ask_interactive`。其他程序仍按其审批能力选择接口。过期时检查 `agent_session_expired()`，提示用户重新选择，不自动把本地历史交给程序。
+3. 先看 `question_progress()`，再按 `Desk::agent_failure_code(&error)` 给出对应操作。原始服务响应可能带有敏感信息。未收到结束确认时保留已经显示的正文和工具记录，不把未知结果当成可以重试的失败。切换聊天、恢复连接和核对回执都不重新发送用户问题。
+
+Codex 的 `interrupt_confirmed` 要求对应的 `turn/interrupt` 应答与 `turn/completed` 的 `interrupted` 状态都已收到。`interrupt_unconfirmed` 表示未获得这两项证据，`history_unconfirmed` 表示断线后无法核实完整历史。这些状态都不会授权重新提交。
+
+`write_unconfirmed` 表示工作区写操作已经交出，但未拿到写入回执。即使程序正常回答或确认停止，也应提示用户核对原请求及实际改动。保留已获授权的文字和工具记录，暂停续发。`session_expired` 表示已选择保留的临时会话结束，请用户关闭接续开关或重新开启。服务解绑、换址或权限变化后，旧会话不能自动恢复。
+
+前台请求和补充指令分别核对。Codex 撤销某个审批时要同时匹配线程和原始请求号。没有收到同一轮补充的成功回执时，待发消息仍留在本机。Linux 受限 OpenCode 会话由工作台生成本地标题，关闭程序自身的标题生成以免多发一次正文。
 
 ### 原生程序看得到项目却读不到工作时
 

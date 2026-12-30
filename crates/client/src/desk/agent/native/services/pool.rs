@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-const CLIENTS: [&str; 3] = ["opencode", "codex", "pi"];
+const CLIENTS: [&str; 4] = ["opencode", "codex", "pi", "omp"];
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -185,7 +185,7 @@ impl Desk {
     }
 
     pub(super) fn catalogue_path(&self, agent: &str) -> Result<PathBuf> {
-        ensure!(CLIENTS.contains(&agent), "请选择 Codex、OpenCode 或 Pi");
+        ensure!(CLIENTS.contains(&agent), "请选择支持本机模型服务的程序");
         let paths = self.paths.as_ref().context("请先打开工作区")?;
         Ok(paths
             .config_path()
@@ -274,6 +274,7 @@ impl Desk {
         snapshot.save(paths, &Some(serde_json::to_string(&pool)?), |v| {
             v.clone().context("缺少服务配置")
         })?;
+        self.expire_stale_service();
         Ok(result)
     }
 

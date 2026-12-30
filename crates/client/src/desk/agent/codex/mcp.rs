@@ -196,13 +196,7 @@ fn read_status(started: &Value, item: &Value) -> Option<(String, AssignedRunStat
     Some((server.into(), status))
 }
 
-pub(super) fn reply(id: &Value, allow: bool) -> Value {
-    if allow {
-        json!({"id":id,"result":{"action":"accept","content":{}}})
-    } else {
-        json!({"id":id,"result":{"action":"decline"}})
-    }
-}
+pub(super) use mcbtodo_agent_codex::app_server::elicitation_response as reply;
 
 #[cfg(test)]
 mod tests;

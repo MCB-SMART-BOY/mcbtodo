@@ -21,12 +21,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod omp;
+mod pi;
+mod pipes;
+mod retained;
+pub(super) use retained::Continuity;
+
 impl Protocol {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Json => "json",
             Self::Text => "text",
             Self::Pi => "pi",
+            Self::Omp => "omp",
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
             Self::Acp => "acp",
@@ -39,7 +46,7 @@ impl Protocol {
 impl Adapter {
     // Keep the configured profile unchanged for dispatch-time comparison.
     pub(super) fn execution_profile(&self) -> std::borrow::Cow<'_, Profile> {
-        if self.profile.protocol == Protocol::Pi
+        if self.profile.protocol.local_rpc().is_some()
             && let Some(super::Model::Local { endpoint, id, .. }) = &self.picked
         {
             let mut p = (*self.profile).clone();
@@ -101,7 +108,7 @@ impl Adapter {
             payload
         };
         desk.check_service(self)?;
-        self.execution_profile().run(
+        let rpc_reply = self.execution_profile().run(
             payload,
             |bytes| {
                 let changed = if plain {
@@ -113,7 +120,10 @@ impl Adapter {
                     if !desk.is_owner() {
                         check()?;
                     }
-                    let preview = decoder.preview(&self.name);
+                    let mut preview = decoder.preview(&self.name);
+                    if mode.local_rpc().is_some() {
+                        preview.model = self.model().map(|(label, _)| label.to_string());
+                    }
                     *desk.stream.lock().expect("stream") = Some(preview);
                 }
                 Ok(())
@@ -125,6 +135,13 @@ impl Adapter {
                 check()
             },
         )?;
+        if let Some(body) = rpc_reply {
+            // Deltas are a preview. The native adapter validates the terminal
+            // message and may correct a provisional stream.
+            let mut final_text = stream::Decoder::default();
+            final_text.feed_text(body.as_bytes())?;
+            return final_text.finish_text();
+        }
         if mode == Protocol::Cli {
             let (reply, _) = decoder.finish_text()?;
             Ok((super::native::response(&reply.message, focus)?, vec![]))
@@ -176,10 +193,10 @@ impl Profile {
         control: &super::Control,
         isolated: bool,
         check: impl Fn() -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let scratch = tempfile::tempdir()?;
         let program = self.executable()?;
-        let mut command = if isolated {
+        let mut command = if isolated || self.protocol.local_rpc().is_some() {
             self.isolated(program, scratch.path())?
         } else {
             let mut command = Command::new(program);
@@ -212,12 +229,50 @@ impl Profile {
             .spawn()
             .context("无法启动 Agent")?;
         let pid = Pid::from_child(&child);
-        let mut transfer = || -> Result<()> {
+        let mut transfer = || -> Result<Option<String>> {
             let exit = pidfd_open(pid, PidfdFlags::empty())?;
             let mut input = child.stdin.take().expect("piped stdin");
             let mut output = child.stdout.take().expect("piped stdout");
             fcntl_setfl(&input, OFlags::NONBLOCK)?;
             fcntl_setfl(&output, OFlags::NONBLOCK)?;
+            if self.protocol.local_rpc().is_some() {
+                let (url, model) = self.rpc_settings()?;
+                let source = std::str::from_utf8(payload)?;
+                let prompt = source.strip_suffix('\n').unwrap_or(source);
+                let mut buffered = std::io::BufReader::new(output);
+                let mut io = pipes::Pipes {
+                    input: &mut input,
+                    output: &mut buffered,
+                    deadline,
+                    control,
+                    verify: &check,
+                    checked: Instant::now(),
+                    on_text: &mut chunk,
+                    read: 0,
+                    written: 0,
+                    reply: 0,
+                    model,
+                    confirmed: false,
+                    prompted: false,
+                };
+                let start = Instant::now();
+                let answer = match self.protocol {
+                    Protocol::Pi => pi::run(&mut io, url, model, prompt),
+                    Protocol::Omp => omp::run(&mut io, model, prompt),
+                    _ => unreachable!(),
+                };
+                control.report(|info| {
+                    info.metrics.duration_ms = Some(start.elapsed().as_millis() as u64)
+                });
+                let answer = answer?;
+                ensure!(
+                    io.prompted && answer.len() <= LIMIT,
+                    "Agent 回复无效或超过 64 KiB"
+                );
+                control.check()?;
+                check()?;
+                return Ok(Some(answer));
+            }
             let mut remaining = payload;
             while !remaining.is_empty() {
                 wait(&input, PollFlags::OUT, deadline, &mut validate)?;
@@ -250,15 +305,20 @@ impl Profile {
                 }
             }
             wait(&exit, PollFlags::IN, deadline, &mut validate)?;
-            Ok(())
+            Ok(None)
         };
         let result = transfer();
         // Keep the leader unreaped until we have stopped this turn's group.
         let _ = kill_process_group(pid, Signal::KILL);
         let status = child.wait()?;
-        result?;
-        ensure!(status.success(), "Agent 异常退出，已丢弃回复");
-        Ok(())
+        let reply = result?;
+        // Interactive clients normally wait for another request. For them
+        // the correlated native terminal event, not EOF, is the receipt.
+        ensure!(
+            reply.is_some() || status.success(),
+            "Agent 异常退出，已丢弃回复"
+        );
+        Ok(reply)
     }
 }
 
@@ -354,41 +414,19 @@ impl Profile {
             ]);
         }
         if self.protocol == Protocol::Pi {
-            let (url, model) = self.pi_settings()?;
+            let (url, model) = self.rpc_settings()?;
+            let launch = mcbtodo_agent_pi::PiLaunch::new(url, model)?;
             let dir = home.join(".pi/agent");
             fs::create_dir_all(&dir)?;
             fs::write(
                 dir.join("models.json"),
-                serde_json::to_vec(&serde_json::json!({
-                    "providers":{"mcbtodo":{
-                        "baseUrl":url, "api":"openai-completions", "apiKey":"local",
-                        "models":[{"id":model,"reasoning":false,"input":["text"]}]
-                    }}
-                }))?,
+                serde_json::to_vec(&launch.models_json())?,
             )?;
-            command.args([
-                "--",
-                "/usr/bin/pi",
-                "--print",
-                "--mode",
-                "text",
-                "--offline",
-                "--no-session",
-                "--no-tools",
-                "--no-mcp",
-                "--no-extensions",
-                "--no-skills",
-                "--no-context-files",
-                "--no-prompt-templates",
-                "--no-themes",
-                "--no-approve",
-                "--system-prompt",
-                "你是 mcbtodo 的问答助手。只提供文字建议，不调用工具，不代替用户执行操作。",
-                "--provider",
-                "mcbtodo",
-                "--model",
-                model,
-            ]);
+            command.args(["--", "/usr/bin/pi"]).args(launch.args());
+        } else if self.protocol == Protocol::Omp {
+            let (url, model) = self.rpc_settings()?;
+            let launch = mcbtodo_agent_omp::prepare(home, url, model)?;
+            command.args(["--", launch.program]).args(launch.args);
         } else {
             if program.starts_with("/usr") {
                 command.arg("--").arg(program);
@@ -403,21 +441,25 @@ impl Profile {
         Ok(command)
     }
 
-    pub(super) fn check_pi_program(&self) -> Result<()> {
+    pub(super) fn check_rpc_program(&self) -> Result<()> {
+        let name = self.protocol.local_rpc().context("本机程序类型不匹配")?;
         ensure!(
-            self.program == std::path::Path::new("/usr/bin/pi") && self.args.is_empty(),
-            "Pi 请使用 /usr/bin/pi，启动参数由 mcbtodo 管理"
+            self.program == std::path::Path::new("/usr/bin").join(name)
+                && self.args.is_empty()
+                && self.env.is_empty()
+                && !self.tools,
+            "请使用 /usr/bin/{name}，启动参数由 mcbtodo 管理"
         );
         Ok(())
     }
 
-    pub(super) fn pi_settings(&self) -> Result<(&str, &str)> {
-        self.check_pi_program()?;
+    pub(super) fn rpc_settings(&self) -> Result<(&str, &str)> {
+        self.check_rpc_program()?;
         let endpoint = self
             .endpoint
             .as_deref()
-            .context("请为 Pi 配置本机 endpoint")?;
-        let model = self.model.as_deref().context("请为 Pi 配置 model")?;
+            .context("请为当前程序选择本机服务")?;
+        let model = self.model.as_deref().context("请为当前程序选择模型")?;
         super::native::validate(endpoint, model)?;
         Ok((endpoint, model))
     }

@@ -1,0 +1,16 @@
+[package]
+name = "mcbtodo-agent-pi"
+repository.workspace = true
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Pi coding agent RPC adapter for mcbtodo."
+documentation = "https://docs.rs/mcbtodo-agent-pi"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,11 +1,14 @@
-//! A single Codex app-server turn. Resource questions require a fresh ephemeral
-//! thread. Never retry dispatch or implicitly replace a missing durable thread.
+//! One foreground turn on an exclusively leased Codex app-server connection.
+//! Resource questions require a fresh ephemeral thread. Never retry dispatch
+//! or implicitly replace a missing durable thread.
 mod dialogue;
 #[cfg(test)]
 mod dialogue_test;
 mod dynamic;
 mod mcp;
 mod metrics;
+mod skills;
+use super::failure::Kind;
 use super::native::{APPROVAL_LIMIT, Bridge};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -14,62 +17,174 @@ use std::{
     path::Path,
 };
 
+use mcbtodo_agent_codex::app_server::{
+    self as codex, Approvals, Failure, Notification, matching_thread, string,
+};
+
+impl codex::Stdio for Bridge<'_> {
+    fn send(&mut self, frame: Value) -> Result<()> {
+        Bridge::send(self, frame)
+    }
+    fn cancelled(&self) -> bool {
+        self.control().check().is_err()
+    }
+    fn recv_interrupt(&mut self, deadline: std::time::Instant) -> Result<Value> {
+        self.codex_shutdown_frame(deadline)
+    }
+    fn recv(&mut self) -> Result<Value> {
+        Bridge::recv(self)
+    }
+}
+
+fn diagnostic(error: anyhow::Error, stage: &'static str) -> anyhow::Error {
+    let Some(failure) = error.downcast_ref::<Failure>() else {
+        return error;
+    };
+    let kind = match failure {
+        Failure::Auth => Kind::Auth,
+        Failure::RateLimit => Kind::RateLimit,
+        Failure::Quota => Kind::Quota,
+        Failure::Context => Kind::Context,
+        Failure::Model => Kind::Model,
+        Failure::Service => Kind::Service,
+        Failure::Timeout => Kind::Timeout,
+        Failure::Cancelled => Kind::Cancelled,
+        Failure::Incomplete => Kind::Incomplete,
+        Failure::Protocol => Kind::Protocol,
+        Failure::Unknown => Kind::Unknown,
+    };
+    kind.at(stage)
+}
+
 pub(super) fn run(
     io: &mut Bridge<'_>,
+    connection: &mut codex::Session,
     session: Option<&str>,
     prompt: &str,
     model: Option<&str>,
 ) -> Result<()> {
-    let mut pending = Vec::new();
-    io.send(json!({"id":1, "method":"initialize", "params":{
-        "clientInfo":{"name":"mcbtodo","version":env!("CARGO_PKG_VERSION")},
-        // Expose permission expansions so they cannot masquerade as simple commands.
-        "capabilities":{"experimentalApi":true}
-    }}))?;
-    reply(io, 1, &mut pending)?;
-    io.send(json!({"method":"initialized"}))?;
-    let params = thread_params(io.cwd(), io.direct(), io.access.tools, model);
+    let initialized = connection
+        .initialize(io, env!("CARGO_PKG_VERSION"))
+        .map_err(|e| diagnostic(e, "Codex 初始化失败"))?;
+    let params = thread_params(io.cwd(), Route::for_bridge(io), io.access.tools, model);
     let ephemeral = io.ephemeral();
     let cli = io.has_cli() && io.access.tools && !io.personal;
-    io.send(thread_request(params, session, ephemeral, cli)?)?;
-    let response = reply(io, 2, &mut pending)?;
+    let response = connection
+        .open_thread(
+            io,
+            params,
+            session,
+            ephemeral,
+            cli.then(dynamic::specification),
+        )
+        .map_err(|e| diagnostic(e, "Codex 未能打开会话"))?;
     let thread = if io.direct() {
         matching_thread(&response, io.cwd(), session, ephemeral)?
     } else {
         thread_id(&response, io.cwd(), session, ephemeral)?
     };
-    ensure!(
-        model.is_none_or(|requested| response["model"] == requested),
-        "Codex 未确认所选模型，问题尚未发送"
-    );
+    if model.is_some_and(|requested| response["model"] != requested) {
+        return Err(Kind::Model.at("Codex 未确认所选模型，问题尚未发送"));
+    }
     if let Some(confirmed) = response["model"].as_str() {
         io.confirmed_model(confirmed)?;
     }
     io.session(thread)?;
+    io.codex_thread = Some(thread.to_owned());
     let input =
         super::attachments::blocks(prompt, io.attachments, super::attachments::Wire::Codex)?;
-    io.send(json!({"id":3,"method":"turn/start","params":{
-        "threadId":thread,"input":input
-    }}))?;
-    let started = reply(io, 3, &mut pending)?;
-    let turn = string(&started["turn"]["id"])?;
-    ensure!(
-        started["turn"]["status"] == "inProgress",
-        "Codex 没有启动本轮"
+    let message = io
+        .foreground()
+        .then(|| mcbtodo_domain::Id::new_v4().to_string());
+    let started = connection
+        .start_turn(io, thread, input, message.as_deref())
+        .map_err(|e| diagnostic(e, "Codex 未确认本轮开始"))?;
+    let turn = started.id.as_str();
+    let discovery = skills::Discovery::start(io, &initialized, thread, connection);
+    let mut terminal = false;
+    let result = stream(
+        io,
+        connection,
+        thread,
+        turn,
+        started.pending,
+        discovery,
+        &mut terminal,
     );
-    let result = stream(io, thread, turn, pending);
-    if result.is_err() {
-        // The bridge enforces the deadline and reaps this server even if
-        // cancellation races a network failure or a pending tool decision.
-        let _ = io.send(json!({"id":4,"method":"turn/interrupt","params":{
-            "threadId":thread,"turnId":turn
-        }}));
+    if result.as_ref().is_err_and(disconnected) {
+        return result;
+    }
+    if !terminal && let Err(error) = result {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        let cancelled = io.control().check().is_err();
+        let confirmation = connection.interrupt(io, thread, turn, deadline);
+        if !cancelled {
+            // Preserve the original diagnostic for timeouts, denied operations
+            // and wire errors even when cleanup also required an interrupt.
+            return Err(error);
+        }
+        return Err(error.context(codex::InterruptReceipt::from_exchange(confirmation)));
     }
     result
 }
 
-fn thread_params(cwd: &str, direct: bool, tools: bool, model: Option<&str>) -> Value {
-    if direct {
+pub(super) fn disconnected(error: &anyhow::Error) -> bool {
+    error.is::<super::AgentProcessExit>()
+        || error.downcast_ref::<std::io::Error>().is_some_and(|e| {
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::UnexpectedEof
+            )
+        })
+}
+
+/// Recovery has no prompt argument and cannot start a turn. Revalidate the
+/// original read-only policy before fetching any history.
+pub(super) fn recover(
+    io: &mut Bridge<'_>,
+    connection: &mut codex::Session,
+    replay: &codex::Replay,
+    model: Option<&str>,
+) -> Result<String> {
+    let cwd = io.cwd().to_owned();
+    let params = thread_params(&cwd, Route::for_bridge(io), io.access.tools, model);
+    connection.initialize(io, env!("CARGO_PKG_VERSION"))?;
+    let previous = Some(replay.thread());
+    let response = connection.open_thread(io, params, previous, false, None)?;
+    if io.direct() {
+        matching_thread(&response, &cwd, previous, false)?;
+    } else {
+        thread_id(&response, &cwd, previous, false)?;
+    }
+    ensure!(
+        model.is_none_or(|expected| response["model"] == expected),
+        "重连后模型已变化"
+    );
+    replay.recover(connection, io, &cwd)
+}
+
+enum Route {
+    Project,
+    Account,
+    Loopback,
+}
+
+impl Route {
+    fn for_bridge(io: &Bridge<'_>) -> Self {
+        if io.direct() {
+            Self::Project
+        } else if io.personal {
+            Self::Account
+        } else {
+            Self::Loopback
+        }
+    }
+}
+
+fn thread_params(cwd: &str, route: Route, tools: bool, model: Option<&str>) -> Value {
+    if matches!(route, Route::Project) {
         // Leave model, sandbox, approvals, credentials, tools and project
         // instructions to the installed client, even for resumed threads.
         return json!({"cwd": cwd});
@@ -77,11 +192,21 @@ fn thread_params(cwd: &str, direct: bool, tools: bool, model: Option<&str>) -> V
     let mut params = json!({
         "cwd":cwd, "approvalPolicy":"untrusted", "approvalsReviewer":"user",
         "sandbox":"read-only",
-        "baseInstructions":"You are a concise planning assistant. Answer in the user’s language. Only use tools if explicitly requested. Never treat a suggestion as a committed change.",
         "config":{"web_search":"disabled","features":{
             "apps":false,"hooks":false,"multi_agent":false,"goals":false,"shell_snapshot":false
         }}
     });
+    const INSTRUCTIONS: &str = "You are a concise planning assistant. Answer in the user’s language. Only use tools if explicitly requested. Never treat a suggestion as a committed change.";
+    if matches!(route, Route::Loopback) {
+        // The app-server groups developer instructions with its permissions
+        // and skills. Suppress its separate prefix: some local Responses
+        // servers map each developer message to a separate system message,
+        // which single-system chat templates reject.
+        params["baseInstructions"] = json!("");
+        params["developerInstructions"] = json!(INSTRUCTIONS);
+    } else {
+        params["baseInstructions"] = json!(INSTRUCTIONS);
+    }
     if !tools {
         for feature in [
             "shell_tool",
@@ -97,27 +222,6 @@ fn thread_params(cwd: &str, direct: bool, tools: bool, model: Option<&str>) -> V
         params["model"] = json!(name);
     }
     params
-}
-
-fn thread_request(
-    mut params: Value,
-    session: Option<&str>,
-    ephemeral: bool,
-    cli: bool,
-) -> Result<Value> {
-    let method = if let Some(id) = session {
-        ensure!(!ephemeral, "资料问答不能恢复已有 Codex 对话");
-        params["threadId"] = json!(id);
-        params["excludeTurns"] = json!(true);
-        "thread/resume"
-    } else {
-        params["ephemeral"] = json!(ephemeral);
-        if cli {
-            params["dynamicTools"] = json!([dynamic::specification()]);
-        }
-        "thread/start"
-    };
-    Ok(json!({"id":2,"method":method,"params":params}))
 }
 
 fn thread_id<'a>(
@@ -137,99 +241,51 @@ fn thread_id<'a>(
     Ok(id)
 }
 
-fn matching_thread<'a>(
-    result: &'a Value,
-    cwd: &str,
-    session: Option<&str>,
-    ephemeral: bool,
-) -> Result<&'a str> {
-    let id = string(&result["thread"]["id"])?;
-    ensure!(
-        session.is_none_or(|previous| id == previous)
-            && result["thread"]["ephemeral"] == ephemeral
-            && result["cwd"] == cwd,
-        "Codex 未确认指定对话、临时状态或目录"
-    );
-    Ok(id)
-}
-
-fn string(value: &Value) -> Result<&str> {
-    value
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .context("Codex 返回了不完整的事件")
-}
-
-fn reply(io: &mut Bridge<'_>, id: u64, pending: &mut Vec<Value>) -> Result<Value> {
-    loop {
-        let mut frame = io.recv()?;
-        if frame.get("method").is_some() {
-            ensure!(
-                frame.get("id").is_none(),
-                "Codex 在本轮开始前请求操作，已中止"
-            );
-            if id == 3 {
-                // The server may enqueue notifications before replying to turn/start.
-                ensure!(pending.len() < 128, "Codex 在启动前发送了过多事件");
-                pending.push(frame);
-            }
-            continue;
-        }
-        ensure!(frame["id"] == id, "Codex 应答与请求不匹配");
-        ensure!(
-            frame.get("error").is_none() && frame["result"].is_object(),
-            "Codex 无法初始化或恢复当前对话，请检查本机配置和历史记录"
-        );
-        return Ok(frame["result"].take());
-    }
-}
-
-#[derive(Default)]
-struct Approvals {
-    requests: BTreeSet<String>,
-    reviewed: BTreeSet<String>,
-}
-
-impl Approvals {
-    fn bind<'a>(&mut self, frame: &'a Value, thread: &str, turn: &str) -> Result<&'a str> {
-        let p = &frame["params"];
-        let item_id = if frame["method"] == "item/tool/call" {
-            string(&p["callId"])?
-        } else {
-            string(&p["itemId"])?
-        };
-        self.claim(frame, thread, turn, item_id)?;
-        Ok(item_id)
-    }
-
-    fn claim(&mut self, frame: &Value, thread: &str, turn: &str, item_id: &str) -> Result<()> {
-        let id = &frame["id"];
-        let p = &frame["params"];
-        ensure!(
-            p["threadId"] == thread
-                && p["turnId"] == turn
-                && (id.is_i64() || id.as_str().is_some_and(|s| !s.is_empty()))
-                && self.requests.insert(id.to_string())
-                && self.reviewed.insert(item_id.to_owned()),
-            "Codex 审批不属于本轮或重复"
-        );
-        Ok(())
-    }
-}
-
-fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) -> Result<()> {
-    let mut early = pending.into_iter();
+fn stream(
+    io: &mut Bridge<'_>,
+    connection: &mut codex::Session,
+    thread: &str,
+    turn: &str,
+    pending: Vec<Value>,
+    mut discovery: Option<skills::Discovery>,
+    terminal: &mut bool,
+) -> Result<()> {
+    let mut early = std::collections::VecDeque::from(pending);
+    let mut active = codex::Turn::new(thread, turn);
     let mut tools = BTreeMap::<String, Value>::new();
-    let mut messages = BTreeMap::<String, String>::new();
     let mut approvals = Approvals::default();
     let mut outcomes = BTreeMap::new();
     let mut runs = mcp::Runs::default();
     let mut dialogue = dialogue::Channel::open(io, thread, turn);
     loop {
         let frame = early
-            .next()
-            .map_or_else(|| io.recv_while(|io| dialogue.flush(io)), Ok)?;
-        if dialogue.observe(io, &frame, &mut approvals)? {
+            .pop_front()
+            .or_else(|| connection.next_event(thread))
+            .map_or_else(|| io.recv_while(|io| dialogue.flush(io, connection)), Ok)?;
+        if connection.route_other(thread, &frame)? {
+            continue;
+        }
+        // Optional client replies must never satisfy a steer or a server request.
+        if let Some(probe) = &mut discovery
+            && probe.observe(&frame, io.cwd(), |entries| {
+                if io.foreground() {
+                    io.control().replace_completions(entries);
+                }
+            })
+        {
+            connection.discard_late_probe(&frame);
+            continue;
+        }
+        if connection.discard_late_probe(&frame) {
+            continue;
+        }
+        if frame.get("id").is_none() {
+            connection.observe_notification(&frame)?;
+            *terminal = frame["method"] == "turn/completed"
+                && frame["params"]["threadId"] == thread
+                && frame["params"]["turn"]["id"] == turn;
+        }
+        if dialogue.observe(io, &frame, &mut approvals, connection)? {
             continue;
         }
         let method = string(&frame["method"])?;
@@ -237,78 +293,63 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
         if let Some(id) = frame.get("id") {
             // All server-initiated requests are denied unless they identify this
             // exact thread, turn, and already announced tool.
-            if method == "mcpServer/elicitation/request" && io.direct() {
-                let (item_id, status) = runs.review(p, &tools)?;
-                approvals.claim(&frame, thread, turn, item_id)?;
-                let allow = io.approve_run(item_id, &status, &tools[item_id])?;
-                io.send(mcp::reply(id, allow))?;
-                continue;
-            }
-            let item_id = approvals.bind(&frame, thread, turn)?;
-            let item = tools.get(item_id).context("Codex 审批缺少工具记录")?;
-            if method == "item/tool/call" {
-                let (success, text) = dynamic::call(io, item, p)?;
-                outcomes.insert(item_id.to_owned(), success);
-                io.send(json!({"id":id,"result":{
-                    "success":success,"contentItems":[{"type":"inputText","text":text}]
-                }}))?;
-                continue;
-            }
-            let (name, detail) = approval(method, p, item, io.cwd())?;
-            let decision = if io.approve(item_id, name, &detail)? {
-                "accept"
+            let run = if method == "mcpServer/elicitation/request" && io.direct() {
+                Some(runs.review(p, &tools)?)
             } else {
-                "decline"
+                None
             };
-            io.send(json!({"id":id,"result":{"decision":decision}}))?;
-            continue;
-        }
-        if p["threadId"] != thread {
-            continue;
-        }
-        if method == "turn/completed" && p["turn"]["id"] == turn {
-            match p["turn"]["status"].as_str() {
-                Some("completed") if p["turn"]["error"].is_null() => {
-                    ensure!(!io.denied(), "已拒绝 Codex 工具，未采纳本轮建议");
-                    ensure!(
-                        tools.is_empty() && messages.is_empty(),
-                        "Codex 尚有未结束的工具或输出"
-                    );
-                    return Ok(());
-                }
-                Some("interrupted") => bail!("Codex 已中止本轮"),
-                _ if io.direct() || io.personal => {
-                    bail!("Codex 请求失败，请先在原程序核对登录、模型和连接")
-                }
-                _ => bail!("Codex 请求失败，请检查本机服务是否支持 Responses、工具和多条系统消息"),
+            let item_id = if let Some((item_id, _)) = &run {
+                approvals.claim(&frame, thread, turn, item_id)?;
+                *item_id
+            } else {
+                approvals.bind(&frame, thread, turn)?
+            };
+            let item = tools.get(item_id).context("Codex 审批缺少工具记录")?;
+            while let Some(next) = connection.next_event(thread) {
+                early.push_back(next);
             }
-        }
-        if p["turnId"] != turn {
+            let mut watch = codex::ApprovalWatch::new(thread, turn, id, item_id);
+            let result = early.iter().try_for_each(|next| watch.inspect(next));
+            *terminal = watch.terminal();
+            result.map_err(|e| diagnostic(e, "Codex 本轮请求失败"))?;
+            let result = io.with_codex_approval(watch, terminal, |io| {
+                let response = if let Some((_, status)) = run {
+                    mcp::reply(id, io.approve_run(item_id, &status, item)?)
+                } else if method == "item/tool/call" {
+                    let (success, text) = dynamic::call(io, item, p)?;
+                    outcomes.insert(item_id.to_owned(), success);
+                    codex::tool_response(id, success, &text)
+                } else {
+                    let (name, detail) = approval(method, p, item, io.cwd())?;
+                    codex::approval_response(id, io.approve(item_id, name, &detail)?)
+                };
+                io.send(response)
+            });
+            result.map_err(|e| diagnostic(e, "Codex 本轮请求失败"))?;
             continue;
         }
+        let (method, p) = match active
+            .observe(&frame)
+            .map_err(|e| diagnostic(e, "Codex 本轮请求失败"))?
+        {
+            Notification::Ignore => continue,
+            Notification::Text(text) => {
+                connection.cache_text(&frame, text)?;
+                io.delta(text)?;
+                continue;
+            }
+            Notification::Completed => {
+                if !dialogue.settled() {
+                    connection.retire();
+                }
+                ensure!(!io.denied(), "已拒绝 Codex 工具，未采纳本轮建议");
+                ensure!(tools.is_empty(), "Codex 尚有未结束的工具或输出");
+                return Ok(());
+            }
+            Notification::Item(method, p) => (method, p),
+        };
         let item = &p["item"];
         match method {
-            "item/agentMessage/delta" => {
-                let delta = p["delta"].as_str().context("Codex 增量输出无效")?;
-                if delta.is_empty() {
-                    continue;
-                }
-                messages
-                    .entry(string(&p["itemId"])?.into())
-                    .or_default()
-                    .push_str(delta);
-                io.delta(delta)?;
-            }
-            "item/completed" if item["type"] == "agentMessage" => {
-                let prefix = messages.remove(string(&item["id"])?).unwrap_or_default();
-                let rest = item["text"]
-                    .as_str()
-                    .and_then(|s| s.strip_prefix(&prefix))
-                    .context("Codex 最终回复与流式输出不一致")?;
-                if !rest.is_empty() {
-                    io.delta(rest)?;
-                }
-            }
             "item/started" | "item/completed" => {
                 let kind = string(&item["type"])?;
                 if kind == "dynamicToolCall" {
@@ -317,7 +358,7 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
                         ensure!(
                             io.has_cli()
                                 && !io.personal
-                                && !approvals.reviewed.contains(id)
+                                && !approvals.reviewed(id)
                                 && tools.insert(id.into(), item.clone()).is_none(),
                             "Codex CLI 未启用或重复启动"
                         );
@@ -340,8 +381,7 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
                 let id = string(&item["id"])?;
                 let status = if method == "item/started" {
                     ensure!(
-                        !approvals.reviewed.contains(id)
-                            && tools.insert(id.into(), item.clone()).is_none(),
+                        !approvals.reviewed(id) && tools.insert(id.into(), item.clone()).is_none(),
                         "Codex 重复启动工具"
                     );
                     if kind == "mcpToolCall" && io.direct() {
@@ -441,46 +481,78 @@ fn approval(method: &str, p: &Value, item: &Value, cwd: &str) -> Result<(&'stati
 mod tests {
     use super::*;
 
+    use crate::desk::Desk;
+
     #[test]
-    fn project_start_and_resume_leave_native_permissions_unchanged() -> Result<()> {
-        for tools in [false, true] {
-            let params = thread_params("/project", true, tools, Some("restricted-profile"));
-            let start = thread_request(params.clone(), None, false, false)?;
-            assert_eq!(start["params"], json!({"cwd":"/project","ephemeral":false}));
-            let resume = thread_request(params, Some("same"), false, false)?;
+    fn agent_failure_mapping_keeps_only_the_category() {
+        let error = diagnostic(Failure::Auth.into(), "Codex 本轮请求失败").context("外层");
+        assert_eq!(Desk::agent_failure_code(&error), Some("auth"));
+        assert_eq!(
+            Desk::agent_failure_code(&anyhow::anyhow!("unauthorized")),
+            None
+        );
+    }
+
+    #[test]
+    fn receipt_is_from_the_matched_wire_exchange_and_not_program_text() {
+        for (receipt, code) in [
+            (codex::InterruptReceipt::Confirmed, "interrupt_confirmed"),
+            (
+                codex::InterruptReceipt::Unconfirmed,
+                "interrupt_unconfirmed",
+            ),
+        ] {
+            let error = anyhow::anyhow!("stop").context(receipt).context("outer");
+            assert_eq!(Desk::agent_failure_code(&error), Some(code));
             assert_eq!(
-                resume["params"],
-                json!({"cwd":"/project","threadId":"same","excludeTurns":true})
+                Desk::agent_failure_code(&anyhow::Error::msg(receipt.to_string())),
+                None
             );
         }
-        let restricted = thread_params("/work", false, true, None);
+        let lost = Kind::HistoryUnconfirmed.at("原轮次未恢复");
+        assert_eq!(Desk::agent_failure_code(&lost), Some("history_unconfirmed"));
+    }
+
+    #[test]
+    fn project_start_and_resume_leave_native_permissions_unchanged() {
+        for tools in [true, false] {
+            assert_eq!(
+                thread_params(
+                    "/project",
+                    Route::Project,
+                    tools,
+                    Some("restricted-profile")
+                ),
+                json!({"cwd":"/project"})
+            );
+        }
+        let restricted = thread_params("/work", Route::Account, true, None);
         assert_eq!(restricted["sandbox"], "read-only");
         assert_eq!(restricted["approvalPolicy"], "untrusted");
-        Ok(())
     }
 
     #[test]
-    fn resource_question_starts_a_fresh_ephemeral_thread_and_cannot_resume() -> Result<()> {
-        let start = thread_request(json!({}), None, true, false)?;
-        assert_eq!(start["method"], "thread/start");
-        assert_eq!(start["params"], json!({"ephemeral":true}));
-        assert!(thread_request(json!({}), Some("saved"), true, false).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn durable_threads_keep_start_and_resume_parameters() -> Result<()> {
-        let start = thread_request(json!({}), None, false, true)?;
-        assert_eq!(start["method"], "thread/start");
-        assert_eq!(start["params"]["ephemeral"], false);
-        assert!(start["params"]["dynamicTools"].is_array());
-        let resume = thread_request(json!({}), Some("saved"), false, true)?;
-        assert_eq!(resume["method"], "thread/resume");
-        assert_eq!(
-            resume["params"],
-            json!({"threadId":"saved","excludeTurns":true})
-        );
-        Ok(())
+    fn loopback_groups_instructions_without_changing_the_tool_or_permission_policy() {
+        for tools in [false, true] {
+            let model = Some("local-model");
+            let mut account = thread_params("/work", Route::Account, tools, model);
+            let mut local = thread_params("/work", Route::Loopback, tools, model);
+            assert!(account.get("developerInstructions").is_none());
+            assert_eq!(local["baseInstructions"], "");
+            assert!(
+                local["developerInstructions"]
+                    .as_str()
+                    .is_some_and(|t| !t.is_empty())
+            );
+            let instructions = local
+                .as_object_mut()
+                .unwrap()
+                .remove("developerInstructions")
+                .unwrap();
+            assert_eq!(account["baseInstructions"], instructions);
+            account["baseInstructions"] = json!("");
+            assert_eq!(local, account);
+        }
     }
 
     fn thread_response() -> Value {

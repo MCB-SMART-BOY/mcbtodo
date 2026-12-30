@@ -1,0 +1,16 @@
+[package]
+name = "mcbtodo-agent-omp"
+repository.workspace = true
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Oh My Pi RPC adapter for mcbtodo."
+documentation = "https://docs.rs/mcbtodo-agent-omp"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

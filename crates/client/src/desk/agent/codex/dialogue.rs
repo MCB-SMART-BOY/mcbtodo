@@ -4,7 +4,7 @@
 use super::{Approvals, Bridge};
 use crate::desk::{Quota, TokenUsage};
 use anyhow::{Context, Result, ensure};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 pub(super) fn tokens(v: &Value) -> Option<TokenUsage> {
     let last = &v["last"];
@@ -36,41 +36,15 @@ pub(super) fn quota(v: &Value) -> Option<Quota> {
     })
 }
 
-pub(super) fn response(id: &Value, values: Vec<(String, String)>) -> Value {
-    let answers: Map<_, _> = values
-        .into_iter()
-        .map(|(k, v)| (k, json!({"answers":[v]})))
-        .collect();
-    json!({"id":id,"result":{"answers":answers}})
-}
-
-fn tag(id: u64) -> String {
-    format!("mcb-input-{id}")
-}
-
-pub(super) fn steer(thread: &str, turn: &str, id: u64, text: &str) -> Value {
-    json!({"id":tag(id),"method":"turn/steer","params":{
-        "threadId":thread, "expectedTurnId":turn,
-        "input":[{"type":"text","text":text}]
-    }})
-}
-
-pub(super) fn accepted(frame: &Value, turn: &str, id: u64) -> Option<bool> {
-    if frame["id"] != tag(id) || frame.get("method").is_some() {
-        return None;
-    }
-    match (frame.get("result"), frame.get("error")) {
-        (Some(result), None) if result["turnId"] == turn => Some(true),
-        (None, Some(e)) if e["code"].is_i64() => Some(false),
-        _ => None,
-    }
-}
+pub(super) use mcbtodo_agent_codex::app_server::{
+    accepted, steer, user_input_response as response,
+};
 
 pub(super) struct Channel<'a> {
     thread: &'a str,
     turn: &'a str,
     waiting: Option<Value>,
-    steering: Option<u64>,
+    steering: Option<(u64, u64)>,
     questions: u8,
 }
 
@@ -111,7 +85,14 @@ impl<'a> Channel<'a> {
         }
     }
 
-    pub(super) fn flush(&mut self, io: &mut Bridge<'_>) -> Result<()> {
+    pub(super) fn settled(&self) -> bool {
+        self.waiting.is_none() && self.steering.is_none()
+    }
+    pub(super) fn flush(
+        &mut self,
+        io: &mut Bridge<'_>,
+        connection: &mut super::codex::Session,
+    ) -> Result<()> {
         if let Some(id) = &self.waiting {
             if let Some(answer) = io.control().take_answers() {
                 if let Some(values) = answer {
@@ -124,8 +105,16 @@ impl<'a> Channel<'a> {
         } else if self.steering.is_none()
             && let Some((id, text)) = io.control().take_steer()
         {
-            self.steering = Some(id);
-            io.send_input(steer(self.thread, self.turn, id, &text))?;
+            let wire = connection.next_id();
+            self.steering = Some((id, wire));
+            connection.track_steer(self.thread, Some(wire));
+            io.send_input(steer(
+                self.thread,
+                self.turn,
+                wire,
+                &text,
+                &mcbtodo_domain::Id::new_v4().to_string(),
+            ))?;
         }
         Ok(())
     }
@@ -135,13 +124,15 @@ impl<'a> Channel<'a> {
         io: &mut Bridge<'_>,
         frame: &Value,
         claims: &mut Approvals,
+        connection: &mut super::codex::Session,
     ) -> Result<bool> {
         if frame.get("method").is_none()
-            && let Some(id) = self.steering
+            && let Some((id, wire)) = self.steering
         {
-            let ok = accepted(frame, self.turn, id).context("补充指令回执不匹配，请先核对")?;
+            let ok = accepted(frame, self.turn, wire).context("补充指令回执不匹配，请先核对")?;
             ensure!(io.control().resolve_steer(id, ok), "补充指令已过期");
             self.steering = None;
+            connection.track_steer(self.thread, None);
             return Ok(true);
         }
         let p = &frame["params"];

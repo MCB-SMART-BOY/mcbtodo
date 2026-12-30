@@ -1,4 +1,6 @@
-//! Bounded, single-turn client for the Codex app-server stdio protocol.
+//! Codex app-server sessions and bounded single-turn workflow calls.
+
+pub mod app_server;
 
 use std::{
     collections::VecDeque,

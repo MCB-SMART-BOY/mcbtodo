@@ -997,6 +997,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcbtodo-agent-omp"
+version = "0.12.3"
+dependencies = [
+ "anyhow",
+ "serde_json",
+]
+
+[[package]]
+name = "mcbtodo-agent-opencode"
+version = "0.12.3"
+dependencies = [
+ "anyhow",
+ "serde_json",
+]
+
+[[package]]
+name = "mcbtodo-agent-pi"
+version = "0.12.3"
+dependencies = [
+ "anyhow",
+ "serde_json",
+]
+
+[[package]]
 name = "mcbtodo-application"
 version = "0.12.3"
 dependencies = [
@@ -1026,6 +1050,10 @@ dependencies = [
  "base64",
  "chrono",
  "chrono-tz",
+ "mcbtodo-agent-codex",
+ "mcbtodo-agent-omp",
+ "mcbtodo-agent-opencode",
+ "mcbtodo-agent-pi",
  "mcbtodo-domain",
  "mcbtodo-platform",
  "mcbtodo-protocol",

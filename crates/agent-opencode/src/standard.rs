@@ -1,6 +1,6 @@
 //! ACP 1 agents choose their own default model. Pin a configured model only
 //! through the selector advertised by this agent, never by changing its mode.
-use super::{APPROVAL_LIMIT, Bridge, request, string};
+use super::{APPROVAL_LIMIT, Host, request, string};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
@@ -42,7 +42,7 @@ fn change<'a>(state: &'a Value, requested: &str) -> Result<Option<&'a str>> {
 }
 
 pub(super) fn select(
-    io: &mut Bridge<'_>,
+    io: &mut dyn Host,
     session: &str,
     opened: &Value,
     requested: Option<&str>,
@@ -65,11 +65,7 @@ pub(super) fn select(
     check_model(io, opened, requested)
 }
 
-pub(super) fn check_model(
-    io: &mut Bridge<'_>,
-    state: &Value,
-    requested: Option<&str>,
-) -> Result<()> {
+pub(super) fn check_model(io: &mut dyn Host, state: &Value, requested: Option<&str>) -> Result<()> {
     if let Some(model) = requested {
         ensure!(current(state) == Some(model), "ACP 程序未确认所选模型");
         io.confirmed_model(model)?;
@@ -203,7 +199,6 @@ mod tests {
         let mut state = json!({"configOptions":[{
             "id":"model","type":"select","currentValue":"echo","options":[{"value":model}]
         }]});
-        crate::desk::agent::native::validate_acp_model(model)?;
         assert_eq!(change(&state, model)?, Some("model"));
         assert!(change(&state, "mcb-test").is_err());
         state["configOptions"][0]["currentValue"] = json!(model);

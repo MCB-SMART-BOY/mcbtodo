@@ -69,7 +69,8 @@ fn telemetry_stays_on_the_turn_and_counts_only_reported_durations() {
 
 #[test]
 fn steer_acceptance_needs_its_exact_response_and_turn() {
-    let request = steer("session", "active", 7, "改为两行");
+    let request = steer("session", "active", 7, "改为两行", "message-2");
+    assert_eq!(request["params"]["clientUserMessageId"], "message-2");
     assert_eq!(request["method"], "turn/steer");
     assert_eq!(request["params"]["expectedTurnId"], "active");
     assert_eq!(request["params"]["threadId"], "session");
@@ -159,4 +160,86 @@ fn usage_never_guesses_a_context_size_or_reports_credits() {
     assert_eq!(quota(&json!({"balance":"100"})), None);
     assert_eq!(quota(&json!({"usedPercent":101})), None);
     assert_eq!(quota(&json!({"usedPercent":-1})), None);
+}
+
+#[test]
+fn two_live_codex_chats_replay_their_own_stream_and_never_cross_approvals() -> Result<()> {
+    use crate::desk::DeskAction;
+    let home = tempfile::tempdir()?;
+    let (mut desk, _) = super::super::tests::configured_desk(&home)?;
+    desk.send("first")?;
+    let a = desk.conversation_id();
+    let worker_a = desk.clone();
+    let turn_a = worker_a.start_turn()?;
+    worker_a.turn.allow_codex_switch();
+    worker_a.turn.ask("A", "only A")?;
+    let approval = desk.agent_approval().unwrap();
+    desk.execute_recorded(DeskAction::NewChat("second".into()))?;
+    let b = desk.conversation_id();
+    assert!(desk.conversation_running(a) && !desk.agent_running());
+    assert!(!desk.answer_agent(approval.id, true));
+    let mut stale = desk.clone();
+    stale.scope = mcbtodo_domain::Id::new_v4();
+    assert!(!stale.conversation_running(a));
+    assert!(stale.execute_recorded(DeskAction::Switch(a)).is_err());
+    assert!(desk.independent_view().streaming().is_none());
+    let worker_b = desk.clone();
+    let turn_b = worker_b.start_turn()?;
+    worker_b.turn.allow_codex_switch();
+    assert!(desk.conversation_running(a) && desk.conversation_running(b));
+    std::thread::scope(|s| {
+        for (worker, text) in [(&worker_a, "A continued"), (&worker_b, "B continued")] {
+            s.spawn(move || {
+                let msg = preview(text);
+                *worker.stream.lock().unwrap() = Some(msg);
+            });
+        }
+    });
+    fn preview(text: &str) -> crate::desk::Message {
+        crate::desk::Message {
+            user: false,
+            actor: Some("codex".into()),
+            model: None,
+            text: text.into(),
+            tools: vec![],
+            plan: None,
+        }
+    }
+    assert_eq!(desk.streaming().unwrap().text, "B continued");
+    desk.execute_recorded(DeskAction::Switch(a))?;
+    assert_eq!(desk.streaming().unwrap().text, "A continued");
+    assert!(desk.answer_agent(approval.id, true));
+    assert_eq!(worker_a.turn.decision(), Some(true));
+    assert_eq!(worker_b.turn.decision(), None);
+    assert!(desk.cancel_agent());
+    assert!(worker_b.turn.check().is_ok());
+    drop(turn_a);
+    desk.execute_recorded(DeskAction::Switch(b))?;
+    assert_eq!(desk.streaming().unwrap().text, "B continued");
+    drop(turn_b);
+    assert!(!desk.agent_running());
+    Ok(())
+}
+
+#[test]
+fn settled_background_history_replaces_the_live_preview_only_in_its_own_chat() -> Result<()> {
+    use crate::desk::DeskAction;
+    let home = tempfile::tempdir()?;
+    let (mut desk, _) = super::super::tests::configured_desk(&home)?;
+    desk.send("first")?;
+    let original = desk.conversation_id();
+    let mut worker = desk.clone();
+    let turn = worker.start_turn()?;
+    worker.turn.allow_codex_switch();
+    desk.execute_recorded(DeskAction::NewChat("another".into()))?;
+    let other = desk.conversation_id();
+    drop(turn);
+    worker.send("settled background record")?;
+    assert!(!desk.conversation_running(original));
+    assert_eq!(desk.conversation_id(), other);
+    assert!(desk.messages.is_empty());
+    desk.execute_recorded(DeskAction::Switch(original))?;
+    assert_eq!(desk.messages, worker.messages);
+    assert!(desk.streaming().is_none() && desk.agent_approval().is_none());
+    Ok(())
 }

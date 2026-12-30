@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates/agent-codex", "crates/application", "crates/client", "crates/local", "crates/domain", "crates/execution", "crates/meros-adapter", "crates/platform", "crates/plugin", "crates/ports", "crates/protocol", "crates/storage-sqlite", "crates/tui", "crates/vault", "crates/workflow", "xtask"]
+members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates/agent-codex", "crates/agent-omp", "crates/agent-opencode", "crates/agent-pi", "crates/application", "crates/client", "crates/local", "crates/domain", "crates/execution", "crates/meros-adapter", "crates/platform", "crates/plugin", "crates/ports", "crates/protocol", "crates/storage-sqlite", "crates/tui", "crates/vault", "crates/workflow", "xtask"]
 default-members = ["apps/mcbtodo"]
 # Platform hosts and the SDK consumer resolve their own features and locks.
 exclude = ["apps/android/native", "apps/android-owner", "examples/sdk-daily"]
@@ -25,6 +25,9 @@ icalendar = { version = "0.17.17", default-features = false }
 meros = { version = "0.5.0", features = ["runtime"] }
 meros-dag = "0.2.0"
 mcbtodo-agent-codex = { path = "crates/agent-codex", version = "=0.12.3" }
+mcbtodo-agent-omp = { path = "crates/agent-omp", version = "=0.12.3" }
+mcbtodo-agent-opencode = { path = "crates/agent-opencode", version = "=0.12.3" }
+mcbtodo-agent-pi = { path = "crates/agent-pi", version = "=0.12.3" }
 mcbtodo-daemon = { path = "apps/mcbtodo-daemon", version = "=0.12.3", default-features = false }
 mcbtodo-worker = { path = "apps/mcbtodo-worker", version = "=0.12.3" }
 mcbtodo-client = { path = "crates/client", version = "=0.16.0" }

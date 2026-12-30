@@ -640,7 +640,10 @@ impl Desk {
         let saved = self.sessions.get(&id);
         let first_visit = saved.is_none();
         let date = saved.map_or(self.date, |s| s.date);
-        ensure!(!self.agent_running(), "请先停止当前助手，再切换工作范围");
+        ensure!(
+            !self.agent_running() && !self.other_chat_running(),
+            "请先停止当前助手，再切换工作范围"
+        );
         let session = self
             .sdk_session()?
             .client
