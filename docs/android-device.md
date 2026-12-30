@@ -1,13 +1,13 @@
 # Android GPUI 离线设备验收
 
-[Android signed GPUI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/android-device.yml) 使用 0.16.0 正式签名候选 APK（code 9），在全新的 Android 35 x86_64 模拟器中验证工作台、同版备份恢复和中文输入。作业只在原仓库的 `main` 分支手动运行。先核对主分支提交，再输入同仓发行附件的数字 ID `asset_id` 和独立记录的 64 位十六进制 `sha256`。
+[Android signed GPUI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/android-device.yml) 使用 0.17.0 正式签名候选 APK（code 10），在全新的 Android 35 x86_64 模拟器中验证工作台、同版备份恢复和中文输入。作业只在原仓库的 `main` 分支手动运行。先核对主分支提交，再输入同仓发行附件的数字 ID `asset_id` 和独立记录的 64 位十六进制 `sha256`。
 
-本仓只用未公开的临时草稿向验收作业提供 APK。验收通过后，核对签名、来源和摘要，由 [Desktop 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)提供 APK、`provenance-android.json` 和 `SHA256SUMS-android`。原始代码分别按两仓的 `android-v0.16.0` 标签追溯。
+本仓只用未公开的临时草稿向验收作业提供 APK。验收通过后，核对签名、来源和摘要，由 [Desktop 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)提供 APK、`provenance-android.json` 和 `SHA256SUMS-android`。原始代码分别按两仓的 `android-v0.17.0` 标签追溯。
 
 ## 运行边界
 
 - 草稿附件的读取需要任务级 `contents: write`。同一任务内的 Action 也能访问 `github.token`。只有第一个脚本显式接收临时令牌，在检出代码前向固定仓库的[附件接口](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)发起 GET 请求，校验摘要后把 APK 留在本次运行器的私有目录。检出和上传只用固定到提交的官方 Action，检出不保留凭据。请勿提供个人令牌、签名密钥或其他 APK。
-- [Rust 驱动](../xtask/src/android_device.rs)拒绝继承令牌、非托管运行器和其他工作流。当前接受 `io.github.mcbsmartboy.mcbtodo` 0.16.0（code 9），启动组件为 `dev.gpui.mobile.GpuiActivity`。检查正式证书指纹、签署者数量、v2 签名、最低 API 26、目标 API 37、arm64-v8a 与 x86_64 双架构，拒绝调试包和测试包。正式 APK 仅声明通知权限，验收不授予通知、联网或存储权限。
+- [Rust 驱动](../xtask/src/android_device.rs)拒绝继承令牌、非托管运行器和其他工作流。当前接受 `io.github.mcbsmartboy.mcbtodo` 0.17.0（code 10），启动组件为 `dev.gpui.mobile.GpuiActivity`。检查正式证书指纹、签署者数量、v2 签名、最低 API 26、目标 API 37、arm64-v8a 与 x86_64 双架构，拒绝调试包和测试包。正式 APK 仅声明通知权限，验收不授予通知、联网或存储权限。
 - 每次作业新建独立 AVD。驱动核对私有目录、空闲端口、唯一的 `emulator-5554`、QEMU 属性、本次随机生成的 AVD 名或专属标识，随后按 adb transport ID 发送命令。设备被替换、身份不符或已有应用时停止。没有连接本机设备的参数。
 - 开启飞行模式，关闭 Wi-Fi 和移动数据。安装前检查[桌面稳定性](../xtask/src/android_device/startup/home.rs)，在 75 秒内要求同一桌面任务和窗口连续 15 秒获得焦点。只有空白 AVD 上经过两次定位的系统桌面无响应弹窗可以点一次「Wait」，然后重新计时。其他弹窗不自动确认。
 

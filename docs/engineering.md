@@ -1,12 +1,12 @@
 # 如何验证一次修改
 
-根目录的 [rust-toolchain.toml](../rust-toolchain.toml) 选择 stable 通道和格式、静态检查组件。工作区统一跟随最新 stable。保留每个工作区各自的 `Cargo.lock`。两个仓库共用命令习惯，各自维护实现。Meros 检查关系身份、推导和通用执行，mcbtodo 检查工作意图、持久化、外部编辑与各客户端看到的事实。这里的版本指当前检出，历史结论及原始材料可从[场景索引](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.3/evidence/README.md)追溯。
+根目录的 [rust-toolchain.toml](../rust-toolchain.toml) 选择 stable 通道和格式、静态检查组件。工作区统一跟随最新 stable。保留每个工作区各自的 `Cargo.lock`。两个仓库共用命令习惯，各自维护实现。Meros 检查关系身份、推导和通用执行，mcbtodo 检查工作意图、持久化、外部编辑与各客户端看到的事实。这里的版本指当前检出，历史结论及原始材料可从[场景索引](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/evidence/README.md)追溯。
 
 在 Linux 上可将 `CARGO_TARGET_DIR` 和 `CARGO_BUILD_BUILD_DIR` 指向独立目录。用 `cargo xtask ci` 验证时，测试按 Cargo 返回的路径分别使用完整构建与最小特性构建的核心。若本机已装有 `/usr/lib/systemd/user/mcbtodo-daemon.service`，首次启动、选库和重连的 TUI 演练会用 Bubblewrap 隔离预装服务。演练只写临时主目录，工作流 Worker 仍按宿主环境验证运行依赖。
 
 ## 契约切换与只读评审
 
-只评审[目标格式](vault-standard.md)时按[工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.3/.agents/workflows/vault-design.md)核对反例与可观测结果。文档和智能体调整先验证实际路由、引用、所述命令与实施状态。运行 `cargo xtask agent validate` 检查注册表，`cargo xtask agent prepare --harness generic --workflow vault-design` 检查生成的评审上下文。
+只评审[目标格式](vault-standard.md)时按[工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/vault-design.md)核对反例与可观测结果。文档和智能体调整先验证实际路由、引用、所述命令与实施状态。运行 `cargo xtask agent validate` 检查注册表，`cargo xtask agent prepare --harness generic --workflow vault-design` 检查生成的评审上下文。
 
 实施时每次只保留一条当前写入路径。对照输入、独立结果和故障恢复先于性能取舍。1.0 前允许破坏性变更，说明被移除的职责、现存数据的处置和拒绝条件。记录可以证明的边界，不能把历史编号、协议标记或临时输入识别写成长期支持矩阵。
 
@@ -29,9 +29,9 @@ cargo xtask bench --list
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP |
 | 发行候选的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
 | 生成 Linux 核心和 SDK | `cargo xtask linux-dist --out-dir target/dist` | 在干净的核心版本标签上构建，核对包内服务、沙箱、SDK 源码与解包后的独立消费者，生成来源清单和摘要 |
-| 核心系统包 | `cargo xtask core-packages --core-tag v0.12.3 --core-dir target/dist --out-dir target/system` | 使用与标签匹配的[核心归档、来源清单和校验文件](../distro/README.md#linux-组合包)，生成并解包验证 DEB 和 RPM |
+| 核心系统包 | `cargo xtask core-packages --core-tag v0.12.4 --core-dir target/dist --out-dir target/system` | 使用与标签匹配的[核心归档、来源清单和校验文件](../distro/README.md#linux-组合包)，生成并解包验证 DEB 和 RPM |
 | 生成 Linux 组合归档 | [双标签命令](../distro/README.md#linux-组合包) | 核对标签提交、架构、SDK、IPC、程序摘要与文件归属 |
-| 准备 Cargo 包 | `cargo xtask crate-check` | 按[发行依赖要求](dependency-maintenance.md)准备干净检出，打包、解包编译并检查来源、元数据与许可。[发布工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.3/.github/workflows/release-preparation.yml)加 `--publish-dry-run` 预演，不会上传。单独复查已有归档用 `cargo xtask verify-crate-packages` |
+| 准备 Cargo 包 | `cargo xtask crate-check` | 按[发行依赖要求](dependency-maintenance.md)准备干净检出，打包、解包编译并检查来源、元数据与许可。[发布工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.github/workflows/release-preparation.yml)加 `--publish-dry-run` 预演，不会上传。单独复查已有归档用 `cargo xtask verify-crate-packages` |
 
 Windows 和 Mac 社区构建中的 `verify` 与 `ci` 运行各自支持的客户端、设置、离线读取与能力诊断检查，Linux 专属验收另行执行。
 
@@ -74,9 +74,9 @@ cargo xtask replay --baseline /path/to/baseline/mcbtodo
 cargo xtask replay --baseline /path/to/baseline/mcbtodo --candidate /path/to/candidate/mcbtodo
 ```
 
-默认用 `--locked` 构建本次检出。指定候选程序时跳过核心构建，核对其版本与工作区一致。命令打印两个程序的 SHA-256，拒绝相同文件内容。两次演练分别在私有临时 HOME 里初始化，从 [Markdown 夹具](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.3/tests/fixtures/vault) 复制数据。先检查 `next`、`why` 与 `show`，再用过期修订完成任务，要求退出码 4、标准输出为空、诊断与阻塞关系正确。随后正常完成，检查下游解锁及服务重启后的状态。
+默认用 `--locked` 构建本次检出。指定候选程序时跳过核心构建，核对其版本与工作区一致。命令打印两个程序的 SHA-256，拒绝相同文件内容。两次演练分别在私有临时 HOME 里初始化，从 [Markdown 夹具](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.4/tests/fixtures/vault) 复制数据。先检查 `next`、`why` 与 `show`，再用过期修订完成任务，要求退出码 4、标准输出为空、诊断与阻塞关系正确。随后正常完成，检查下游解锁及服务重启后的状态。
 
-投影使用[单独的夹具](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.3/tests/fixtures/projection-vault)和固定时刻 `2026-11-20T00:00:00Z`。两次导出的记录都必须逐字节匹配[完整样例](contracts/vectors/valid/complete-snapshot/)。当前清单必须完全一致。基准构建只允许导出器版本和按[投影契约](contracts/mcbtodo-projection-v1.md)重算的快照 ID 变化。
+投影使用[单独的夹具](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.4/tests/fixtures/projection-vault)和固定时刻 `2026-11-20T00:00:00Z`。两次导出的记录都必须逐字节匹配[完整样例](contracts/vectors/valid/complete-snapshot/)。当前清单必须完全一致。基准构建只允许导出器版本和按[投影契约](contracts/mcbtodo-projection-v1.md)重算的快照 ID 变化。
 
 1. [日常闭环](../xtask/src/journeys/daily.rs)用空工作区创建 A → B → C，提案只预览，采纳后安排 A 并给 B 设截止日期。提交 B、A、B，回执按首次输入顺序列出 B、A，历史事件按依赖顺序写入 A、B，只有 C 解锁。通过真实 Bash 管道重复完成，再重启、备份校验、恢复到另一个 HOME。事件、修订、计划、排期与就绪集合必须一致，自动化保持暂停。
 2. [小图对照](../crates/application/tests/completion.rs)核对汇合、分叉和批外未满足的前置。独立预期、冷加载、分页事件、投影版本分别检查。用[固定输入](../crates/application/tests/workspace_contracts.rs)区分项目过滤、路径冲突、周期规则与无效依赖。
@@ -94,7 +94,7 @@ cargo xtask replay --baseline /path/to/baseline/mcbtodo --candidate /path/to/can
 | [复现任务创建中断与回执恢复](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/tests/fixtures/workflow-effect-receipts/README.md) | 在单独的 `effect-crash` 构建目录启用进程中断，逐点检查意图、工作项可见性和回执。与开发用程序隔离 |
 | `cargo xtask smoke workspace --sandbox` | 需要 Bubblewrap、用户命名空间及工作流样例使用的 Bash、Nushell。systemd 用户会话另用 [smoke-systemd](../deploy/systemd/README.md) |
 
-常规工程驱动只使用 Rust。产品工作流仍验证真实脚本，AUR 使用平台要求的 PKGBUILD。工具不要求 Python、Node 或 Bun。[文件检查](../xtask/tests/engineering.rs)逐路径列明例外。开发助手按[工作流和技能](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.3/.agents/README.md)读取必要上下文。项目里的用户数据与 Agent 授权独立于此目录。
+常规工程驱动只使用 Rust。产品工作流仍验证真实脚本，AUR 使用平台要求的 PKGBUILD。工具不要求 Python、Node 或 Bun。[文件检查](../xtask/tests/engineering.rs)逐路径列明例外。开发助手按[工作流和技能](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/README.md)读取必要上下文。项目里的用户数据与 Agent 授权独立于此目录。
 
 ## 哪些实验值得跑
 
@@ -129,7 +129,7 @@ cargo xtask bench partitions > partitions.csv 2> partitions.log
 
 ### 分开测量工作项查询
 
-查询变快时，先排除少读了旧格式工作的可能。以下两段在 Linux 的完整源码检出根目录分别运行。第一段用 Bash、jq 和 PATH 中的 `mcbtodo` 0.12.3，读取[混合格式样例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.3/tests/fixtures/workitem-query)的临时副本。精简构建包不带 `tests/fixtures`。
+查询变快时，先排除少读了旧格式工作的可能。以下两段在 Linux 的完整源码检出根目录分别运行。第一段用 Bash、jq 和 PATH 中的 `mcbtodo` 0.12.4，读取[混合格式样例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.4/tests/fixtures/workitem-query)的临时副本。精简构建包不带 `tests/fixtures`。
 
 ```bash
 (

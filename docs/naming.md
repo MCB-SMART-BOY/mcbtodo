@@ -2,7 +2,7 @@
 
 ## Cargo packages
 
-0.12.3 发行时有 18 个公开包。当前源码另有 OpenCode、Pi 和 OMP 三个会话适配包，仅在本地配套构建中使用。只装程序，选 [mcbtodo](../apps/mcbtodo/README.md)。要从 Rust 访问运行中的工作区，优先用 [mcbtodo-client](../crates/client/README.md)。其余包分担核心实现，供维护者追踪一条命令。改动这些实现接口时需要一起核对调用方。版本看[配对表](compatibility.md)。
+0.12.4 对应 21 个公开包，包括 Codex、OpenCode、Pi 和 OMP 四个会话适配包。只装程序，选 [mcbtodo](../apps/mcbtodo/README.md)。要从 Rust 访问运行中的工作区，优先用 [mcbtodo-client](../crates/client/README.md)。其余包分担核心实现，供维护者追踪一条命令。改动这些实现接口时需要一起核对调用方。版本看[配对表](compatibility.md)。
 
 下面按一次请求到达的地方分组。包名链接到源码树里的短指南，里面有具体的操作或测试。传给 `cargo -p` 的是包名，Rust 导入时把连字符换为下划线，例如 `mcbtodo_domain`。
 
@@ -52,4 +52,4 @@
 
 工作区内部依赖同时声明 `path` 和 `version`。本地用相对路径，发布后从 registry 解析。0.7.0 当时发布了 17 个包，今天的发布范围以 `cargo +stable xtask publish-plan` 为准。`mcbtodo-xtask` 留在仓库内，`mcbtodo-desktop` 在独立仓库[联调同级 SDK](dependency-maintenance.md#desktop-gui-dependencies)，正式发行前切换为 crates.io 上的精确版本。
 
-更新包名或新增包时同步检查工作区成员、描述、仓库 URL、docs.rs 目标、[许可证](licensing.md)和[发行包清单](../distro/README.md)。在配套上游发布后，从干净的发行检出运行 `cargo xtask crate-check`，解包编译并检查每份归档的来源与许可文件。发布准备会额外执行发布预演。上传顺序见[发布工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.3/.agents/workflows/release.md)。
+更新包名或新增包时同步检查工作区成员、描述、仓库 URL、docs.rs 目标、[许可证](licensing.md)和[发行包清单](../distro/README.md)。在配套上游发布后，从干净的发行检出运行 `cargo xtask crate-check`，解包编译并检查每份归档的来源与许可文件。发布准备会额外执行发布预演。上传顺序见[发布工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/release.md)。
