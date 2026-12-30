@@ -257,6 +257,17 @@ fn exercise(name: &str) -> Result<()> {
         desk.question_reply().unwrap().text,
         format!("{name} · received-work")
     );
+    // Installed Codex keeps the server across turns. The single-turn
+    // fixture exits after a reply, and project ACP starts a fresh process.
+    let first_pair = if name == "codex" && std::env::var_os("SAMPLE_REPLAY").is_none() {
+        1
+    } else {
+        2
+    };
+    let launches = || -> std::io::Result<usize> {
+        Ok(fs::read_to_string(home.join("launches"))?.lines().count())
+    };
+    assert_eq!(launches()?, first_pair);
     let original = desk.agent_project().cloned();
     let mut replacement = desk.clone();
     replacement.select_project_agent(reviewed.clone())?;
@@ -272,15 +283,13 @@ fn exercise(name: &str) -> Result<()> {
         .is_err()
     );
     assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
-    assert_eq!(
-        fs::read_to_string(home.join("launches"))?.lines().count(),
-        2
-    );
+    assert_eq!(launches()?, first_pair);
     desk.ask_checked(question(), &[], |_| Ok(()))?;
     assert_eq!(
         desk.question_reply().unwrap().text,
         format!("{name} · {ANSWER}")
     );
+    assert_eq!(launches()?, first_pair + 1);
     // Changing the selected work in another window also blocks the old
     // version before releasing the prompt.
     let mut writer = desk.independent_view();
@@ -290,7 +299,10 @@ fn exercise(name: &str) -> Result<()> {
             .is_err()
     );
     assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
+    assert_eq!(launches()?, first_pair + 1);
     desk.poll_workspace()?;
+    // Exercise startup failure even when the previous server is still alive.
+    desk.select_project_agent(reviewed.clone())?;
     fs::write(home.join("early"), "")?;
     let error = desk.ask_checked(question(), &[], |_| Ok(())).unwrap_err();
     assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
@@ -318,9 +330,6 @@ fn exercise(name: &str) -> Result<()> {
             .is_err()
     );
     assert_eq!(desk.question_progress(), QuestionProgress::NotSent);
-    assert_eq!(
-        fs::read_to_string(home.join("launches"))?.lines().count(),
-        4
-    );
+    assert_eq!(launches()?, first_pair + 2);
     Ok(())
 }
