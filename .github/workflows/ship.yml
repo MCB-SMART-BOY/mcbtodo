@@ -27,6 +27,10 @@ on:
         description: Publish only. Paste the exact CORE_SHA:DESKTOP_SHA from plan, including on resume
         type: string
         required: false
+      coordinator:
+        description: Only for a reviewed ship-only repair after tagging. Full main SHA, with original confirm
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -151,8 +155,14 @@ jobs:
       - name: Check the confirmation format before provisioning
         env:
           CONFIRM: ${{ inputs.confirm }}
+          COORDINATOR: ${{ inputs.coordinator }}
         run: |
-          [[ "$CONFIRM" =~ ^[0-9a-f]{40}:[0-9a-f]{40}$ && "${CONFIRM%%:*}" == "$GITHUB_SHA" ]]
+          [[ "$CONFIRM" =~ ^[0-9a-f]{40}:[0-9a-f]{40}$ ]]
+          if [[ -z "$COORDINATOR" ]]; then
+            [[ "${CONFIRM%%:*}" == "$GITHUB_SHA" ]]
+          else
+            [[ "$COORDINATOR" == "$GITHUB_SHA" && "${CONFIRM%%:*}" != "$GITHUB_SHA" ]]
+          fi
       - *build
       - name: Install Linux and Android build dependencies
         run: |
@@ -174,6 +184,7 @@ jobs:
         working-directory: mcbtodo
         env:
           CONFIRM: ${{ inputs.confirm }}
+          COORDINATOR: ${{ inputs.coordinator }}
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -185,6 +196,7 @@ jobs:
         run: |
           set -euo pipefail
           args=(publish "--confirm=$CONFIRM" --report "$RUNNER_TEMP/receipt.jsonl")
+          if [[ -n "$COORDINATOR" ]]; then args+=("--coordinator=$COORDINATOR"); fi
           if [[ -n "$CORE_VERSION" ]]; then args+=("--core-version=$CORE_VERSION"); fi
           if [[ -n "$DESKTOP_VERSION" ]]; then args+=("--desktop-version=$DESKTOP_VERSION"); fi
           ./target/debug/xtask ship "${args[@]}"

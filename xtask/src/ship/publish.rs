@@ -2,6 +2,7 @@
 //! and digests are the restart points for a fresh runner.
 mod desktop;
 mod mirror;
+mod repair;
 use super::{
     CORE, DESKTOP, Pair, Product, actions, android, assets, aur, checks, io::*, registry, windows,
 };
@@ -67,7 +68,10 @@ fn preflight(pair: &Pair) -> Result<()> {
             p.repo
         );
     }
-    actions::main_at(&pair.core, &pair.core.sha)?;
+    actions::main_at(&pair.core, pair.core.main_revision())?;
+    if pair.core.coordinator.is_some() {
+        actions::pushed(pair, &pair.core.main_product(), "ci.yml", "main", 4)?;
+    }
     aur::preflight(pair)?;
     android::preflight(pair)?;
     registry::preflight(pair)?;
@@ -142,18 +146,30 @@ fn publish(pair: &Pair, p: &Product, prior: checks::Table) -> Result<checks::Tab
         prepare(pair, p, run)?;
     }
     let packages = registry::check(pair, Some(p.repo), prior)?;
-    actions::main_at(p, &p.sha)?;
+    actions::main_at(p, p.main_revision())?;
     assets::release(pair, p)?;
     Ok(packages)
 }
 
-pub(super) fn start(pair: &mut Pair, approved: &str) -> Result<Option<String>> {
+pub(super) fn start(
+    pair: &mut Pair,
+    approved: &str,
+    coordinator: Option<&str>,
+) -> Result<Option<String>> {
     let (core, desktop) = approved
         .split_once(':')
         .context("use --confirm CORE_SHA:DESKTOP_SHA")?;
     ensure!(
-        checked_hex(core, 40) && checked_hex(desktop, 40) && pair.core.sha == core,
+        checked_hex(core, 40) && checked_hex(desktop, 40),
         "both reviewed commit IDs are required"
+    );
+    if let Some(head) = coordinator {
+        repair::bind(&mut pair.core, core, head)?;
+        pair.record("coordinator", json!({"source":core,"main":head}))?;
+    }
+    ensure!(
+        pair.core.sha == core,
+        "core differs from the approved source"
     );
     identity(&pair.core.root)?;
     identity(&pair.desktop.root)?;

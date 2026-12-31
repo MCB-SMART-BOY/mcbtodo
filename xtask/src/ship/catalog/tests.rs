@@ -7,6 +7,7 @@ fn product(root: &Path, repo: &'static str) -> Result<Product> {
     Ok(Product {
         repo,
         version: "2.0.0".into(),
+        coordinator: None,
         sha: "b".repeat(40),
         root: root.to_path_buf(),
         dist: dir,

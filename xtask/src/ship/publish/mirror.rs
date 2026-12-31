@@ -25,17 +25,17 @@ fn recipe_only(dir: &Path, from: &str, to: &str) -> Result<()> {
 fn validate(p: &Product, head: &str) -> Result<()> {
     let dir = &p.root;
     ensure!(
-        git(dir, &["log", "-1", "--format=%P", head])? == p.sha
+        git(dir, &["log", "-1", "--format=%P", head])? == p.main_revision()
             && git(dir, &["log", "-1", "--format=%s", head])? == message(p),
         "main changed since approval"
     );
-    recipe_only(dir, &p.sha, head)
+    recipe_only(dir, p.main_revision(), head)
 }
 
 pub(super) fn already_pushed(pair: &Pair) -> Result<Option<String>> {
     let p = &pair.core;
     let sha = actions::main_sha(p)?;
-    if sha == p.sha {
+    if sha == p.main_revision() {
         return Ok(None);
     }
     git(
@@ -54,6 +54,11 @@ pub(super) fn already_pushed(pair: &Pair) -> Result<Option<String>> {
 pub(super) fn sync(pair: &Pair, previous: Option<&str>) -> Result<()> {
     let p = &pair.core;
     let root = &p.root;
+    // Only the verified recipes are carried to the current coordinator tree.
+    // This is a disposable clone. Keep the source tags at the approved SHA.
+    if p.coordinator.is_some() {
+        git(root, &["checkout", "-q", "--detach", p.main_revision()])?;
+    }
     for file in FILES {
         let (dir, leaf) = file.rsplit_once('/').unwrap();
         let repo = if dir.ends_with("-bin") {
@@ -70,16 +75,16 @@ pub(super) fn sync(pair: &Pair, previous: Option<&str>) -> Result<()> {
     git(root, &["add", "--update", "--", "."])?;
     let tree = git(root, &["write-tree"])?;
     if git(root, &["rev-parse", "HEAD^{tree}"])? == tree {
-        return actions::main_at(p, &p.sha);
+        return actions::main_at(p, p.main_revision());
     }
-    recipe_only(root, &p.sha, &tree)?;
+    recipe_only(root, p.main_revision(), &tree)?;
     git(root, &["diff", "--cached", "--check"])?;
     let mut sha = actions::main_sha(p)?;
     ensure!(
         previous.is_none_or(|head| head == sha),
         "main moved during the final audit"
     );
-    if sha == p.sha {
+    if sha == p.main_revision() {
         actions::main_at(&pair.desktop, &pair.desktop.sha)?;
         actions::require_tag(p, &p.tag())?;
         git(root, &["commit", "-m", &message(p)])?;
@@ -95,11 +100,8 @@ pub(super) fn sync(pair: &Pair, previous: Option<&str>) -> Result<()> {
         "recipe commit does not reproduce the four published files"
     );
     let post = Product {
-        repo: CORE,
         sha,
-        version: p.version.clone(),
-        root: root.clone(),
-        dist: p.dist.clone(),
+        ..p.main_product()
     };
     pair.record("core recipes", json!({"commit":post.sha, "tree":tree}))?;
     actions::pushed(pair, &post, "ci.yml", "main", 4)?;
@@ -110,6 +112,53 @@ pub(super) fn sync(pair: &Pair, previous: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repaired_coordinator_keeps_the_original_source_and_only_adds_recipes() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        git(root, &["init", "-q"])?;
+        identity(root)?;
+        fs::create_dir_all(root.join("distro/aur"))?;
+        fs::write(root.join(FILES[0]), "pkgver=1.0.0\n")?;
+        git(root, &["add", FILES[0]])?;
+        git(root, &["commit", "-qm", "tagged product"])?;
+        let source = git(root, &["rev-parse", "HEAD"])?;
+        fs::create_dir_all(root.join("xtask/src/ship"))?;
+        let tool = "xtask/src/ship/io.rs";
+        fs::write(root.join(tool), "tool")?;
+        git(root, &["add", tool])?;
+        git(root, &["commit", "-qm", "fix coordinator"])?;
+        let head = git(root, &["rev-parse", "HEAD"])?;
+        let p = Product {
+            repo: CORE,
+            sha: source.clone(),
+            coordinator: Some(head.clone()),
+            root: root.to_owned(),
+            version: "1.1.0".into(),
+            dist: root.join("dist"),
+        };
+        assert_eq!(p.main_product().sha, head);
+        assert_eq!(p.sha, source);
+        git(root, &["checkout", "-q", "--detach", &source])?;
+        fs::write(root.join(FILES[0]), "pkgver=1.1.0\n")?;
+        git(root, &["checkout", "-q", "--detach", p.main_revision()])?;
+        git(root, &["commit", "-qam", &message(&p)])?;
+        let recipes = git(root, &["rev-parse", "HEAD"])?;
+        validate(&p, &recipes)?;
+        assert_eq!(fs::read_to_string(root.join(tool))?, "tool");
+        assert!(
+            validate(
+                &Product {
+                    coordinator: None,
+                    ..p
+                },
+                &recipes
+            )
+            .is_err()
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_recipe_commit_cannot_include_a_second_product_change() -> Result<()> {

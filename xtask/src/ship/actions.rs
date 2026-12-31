@@ -95,7 +95,7 @@ pub(super) fn push(p: &Product, refspec: &str) -> Result<()> {
 
 pub(super) fn tag(pair: &Pair, p: &Product, tag: &str) -> Result<()> {
     p.require_clean()?;
-    main_at(p, &p.sha)?;
+    main_at(p, p.main_revision())?;
     let existing = owned_tag(p, tag)?;
     let reference = format!("refs/tags/{tag}");
     if let Some(ref other) = existing {
@@ -321,14 +321,45 @@ pub(super) fn dispatch(
     inputs: Value,
     jobs: usize,
 ) -> Result<u64> {
-    Workflow {
-        product: p,
+    // A dispatch runs on main. A tag push, in contrast, always builds p.sha.
+    let main = p.main_product();
+    let request = Workflow {
+        product: &main,
         file,
         branch: "main",
         title: Some(title),
         jobs,
+    };
+    if p.coordinator.is_some() {
+        main_at(p, &main.sha)?;
+        // An earlier attempt can have sent this exact request before ship
+        // was repaired. The validated linear range excludes builder changes.
+        let mut prior = None;
+        let range = format!("{}..{}", p.sha, main.sha);
+        let commits = git(&p.root, &["rev-list", &range])?;
+        for rev in commits.lines().chain([p.sha.as_str()]) {
+            let candidate = Product {
+                sha: rev.into(),
+                ..main.clone()
+            };
+            let check = Workflow {
+                product: &candidate,
+                ..request
+            };
+            if check.find()?.is_some() {
+                ensure!(prior.is_none(), "multiple previous {file} dispatches");
+                prior = Some(candidate);
+            }
+        }
+        if let Some(previous) = prior {
+            return Workflow {
+                product: &previous,
+                ..request
+            }
+            .wait(pair, None);
+        }
     }
-    .wait(pair, Some(inputs))
+    request.wait(pair, Some(inputs))
 }
 
 /// Never let a hosted ZIP choose a filesystem path or follow a symlink.

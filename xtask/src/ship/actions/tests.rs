@@ -6,6 +6,7 @@ fn product() -> Product {
         root: Default::default(),
         dist: Default::default(),
         version: "1.2.3".into(),
+        coordinator: None,
         sha: "a".repeat(40),
         repo: DESKTOP,
     }

@@ -226,7 +226,7 @@ fn publish(k: &Crate, p: &Product, pair: &Pair, prior: &Table) -> Result<String>
     run(cargo(k, p, &target, "publish").arg("--dry-run"))?;
     ensure!(digest(&preview)? == expected, "dry-run archive changed");
     p.require_clean()?;
-    actions::main_at(p, &p.sha)?;
+    actions::main_at(p, p.main_revision())?;
     actions::require_tag(p, &p.tag())?;
     ensure!(
         resolve(k, p, prior)?.is_none(),

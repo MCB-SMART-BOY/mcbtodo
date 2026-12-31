@@ -52,15 +52,22 @@ pub(crate) struct Args {
     /// Two reviewed commit IDs printed by plan. Required only for publish.
     #[arg(long)]
     confirm: Option<String>,
+    /// Exact main SHA of a reviewed ship-only repair. Keep the original --confirm.
+    #[arg(long, requires = "confirm")]
+    coordinator: Option<String>,
     /// New JSON Lines file of public identifiers and receipts, outside the source trees.
     #[arg(long)]
     report: Option<PathBuf>,
 }
 
+#[derive(Clone)]
 struct Product {
     repo: &'static str,
     version: String,
     sha: String,
+    // When the release tooling was fixed after tagging, keep product builds,
+    // packages, signatures and tag checks bound to the original source SHA.
+    coordinator: Option<String>,
     root: PathBuf,
     dist: PathBuf,
 }
@@ -112,6 +119,18 @@ fn manifest(root: &Path) -> Result<toml::Value> {
 }
 
 impl Product {
+    fn main_revision(&self) -> &str {
+        self.coordinator.as_deref().unwrap_or(&self.sha)
+    }
+
+    fn main_product(&self) -> Self {
+        Self {
+            sha: self.main_revision().to_owned(),
+            coordinator: None,
+            ..self.clone()
+        }
+    }
+
     fn tag(&self) -> String {
         format!("v{}", self.version)
     }
@@ -158,6 +177,7 @@ impl Product {
             repo,
             version,
             sha,
+            coordinator: None,
             root,
             dist,
         })
@@ -307,7 +327,7 @@ pub(crate) fn run(root: &Path, args: Args) -> Result<()> {
         Mode::Plan => plan(&pair),
         Mode::Audit | Mode::Publish => {
             let previous = if let Some(approved) = args.confirm {
-                publish::start(&mut pair, &approved)?
+                publish::start(&mut pair, &approved, args.coordinator.as_deref())?
             } else {
                 None
             };
@@ -392,6 +412,7 @@ mod tests {
                 desktop_version: None,
                 desktop: "no-checkout".into(),
                 report: None,
+                coordinator: None,
                 confirm: (mode != Mode::Publish).then(|| "unused".into()),
             };
             let err = run(Path::new("."), args).unwrap_err();

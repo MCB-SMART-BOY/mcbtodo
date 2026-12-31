@@ -143,11 +143,24 @@ pub(super) fn get(path: &str) -> Result<Value> {
     lookup(|| Ok(serde_json::from_slice(&output(github().arg(path))?)?))
 }
 
+// Actions returns a redirect for its JSON API, while a release asset needs
+// the binary media type to avoid receiving the asset metadata instead.
+fn download_accept(path: &str) -> Result<&'static str> {
+    match path.split('/').collect::<Vec<_>>().as_slice() {
+        ["repos", _, _, "actions", "artifacts", _, "zip"] => {
+            Ok("Accept: application/vnd.github+json")
+        }
+        ["repos", _, _, "releases", "assets", _] => Ok("Accept: application/octet-stream"),
+        _ => bail!("unknown GitHub download endpoint"),
+    }
+}
+
 pub(super) fn download_api(path: &str, dest: &Path, expected: &str) -> Result<()> {
     ensure!(checked_hex(expected, 64), "bad GitHub digest");
+    let accept = download_accept(path)?;
     lookup(|| {
         run(github()
-            .args(["-H", "Accept: application/octet-stream", path])
+            .args(["-H", accept, path])
             .stdout(fs::File::create(dest)?))?;
         ensure!(digest(dest)? == expected, "GitHub download changed: {path}");
         Ok(())
@@ -233,6 +246,20 @@ pub(super) fn download(url: &str, file: &Path, allow_missing: bool) -> Result<bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actions_zip_and_release_assets_request_different_representations() -> Result<()> {
+        assert_eq!(
+            download_accept("repos/a/b/actions/artifacts/1/zip")?,
+            "Accept: application/vnd.github+json"
+        );
+        assert_eq!(
+            download_accept("repos/a/b/releases/assets/2")?,
+            "Accept: application/octet-stream"
+        );
+        assert!(download_accept("repos/a/b/actions/artifacts/1").is_err());
+        Ok(())
+    }
 
     #[test]
     fn external_builds_receive_no_release_secrets() {
