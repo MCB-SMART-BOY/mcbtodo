@@ -38,7 +38,7 @@ fn preflight(pair: &Pair) -> Result<()> {
             ensure!(
                 r["prerelease"] == false
                     && r["name"] == format!("{} {}", p.repo.split_once('/').unwrap().1, p.tag())
-                    && r["body"] == assets::notes(p, pair),
+                    && assets::owned(p, pair, &r)?,
                 "existing release is not owned by ship"
             );
         }
@@ -131,7 +131,7 @@ fn publish(pair: &Pair, p: &Product, prior: checks::Table) -> Result<checks::Tab
     let existing = assets::by_tag(p, &tag)?;
     if let Some(ref r) = existing {
         ensure!(
-            r["body"] == assets::notes(p, pair),
+            assets::owned(p, pair, r)?,
             "release not owned by this operation"
         );
     }
@@ -181,5 +181,8 @@ pub(super) fn start(pair: &mut Pair, approved: &str) -> Result<Option<String>> {
 }
 
 pub(super) fn finish(pair: &Pair, previous: Option<&str>) -> Result<()> {
+    if previous.is_none() {
+        super::catalog::finish(pair)?;
+    }
     mirror::sync(pair, previous)
 }

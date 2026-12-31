@@ -135,15 +135,23 @@ fn linked(row: &Value, rows: &Table, wanted: BTreeSet<String>) -> Result<()> {
 }
 
 pub(super) fn native(pair: &Pair, p: &Product) -> Result<()> {
-    let raw = filenames(p, &pair.sdk);
+    let mut raw = filenames(p, &pair.sdk);
+    let indexed = p.dist.join(super::catalog::NAME).is_file();
+    if indexed {
+        raw.retain(|n| !n.ends_with(".zip"));
+    }
     let mut required = base_files(p, &pair.sdk);
     required.remove("SHA256SUMS");
     let dir = &p.dist;
-    let rows = check(
-        dir,
-        "SHA256SUMS",
-        if p.repo == CORE { &required } else { &raw },
-    )?;
+    let rows = if indexed {
+        hashes(dir, &raw)?
+    } else {
+        check(
+            dir,
+            "SHA256SUMS",
+            if p.repo == CORE { &required } else { &raw },
+        )?
+    };
     for name in &raw {
         let sidecar = fs::read_to_string(dir.join(format!("{name}.sha256")))?;
         ensure!(
@@ -203,7 +211,11 @@ pub(super) fn native(pair: &Pair, p: &Product) -> Result<()> {
                     set.insert(format!("mcbtodo-desktop-{platform}.zip"));
                 }
             }
-            linked(&record, &rows, set)?;
+            if indexed && os == "windows" {
+                super::windows::check_payload(p, cpu, &record)?;
+            } else {
+                linked(&record, &rows, set)?;
+            }
         }
     }
     Ok(())
@@ -224,21 +236,46 @@ fn system_files(raw: &BTreeSet<String>, cpu: &str) -> BTreeSet<String> {
 pub(super) fn pin(core: &Product) -> Result<Value> {
     let mut hashes = Table::new();
     for cpu in ARCHES {
-        for name in [
-            format!("mcbtodo-linux-{cpu}.tar.gz"),
-            format!("mcbtodo-cli-windows-{cpu}.zip"),
-        ] {
-            hashes.insert(name.clone(), crate::linux_dist::asset(&core.dist, &name)?);
-        }
+        let name = format!("mcbtodo-linux-{cpu}.tar.gz");
+        hashes.insert(name.clone(), crate::linux_dist::asset(&core.dist, &name)?);
+        let meta = json(&core.dist.join(format!("provenance-windows-{cpu}.json")))?;
+        let binary = field(&meta["binary_sha256"], "mcbtodo.exe")?;
+        ensure!(
+            checked_hex(binary, 64),
+            "invalid Windows executable checksum"
+        );
+        hashes.insert(format!("mcbtodo-cli-windows-{cpu}.exe"), binary.to_owned());
     }
     Ok(json!({"version":core.version,"sha256":hashes}))
 }
 
 pub(super) fn fixture(pair: &Pair) -> Result<()> {
-    ensure!(
-        json(&pair.desktop.root.join("tests/core-release.json"))? == pin(&pair.core)?,
-        "Desktop does not pin these four core archives"
-    );
+    let seen = json(&pair.desktop.root.join("tests/core-release.json"))?;
+    let mut expected = pin(&pair.core)?;
+    // An immutable tag from before MSIX carries hashes of CI inputs. Validate
+    // those pins against the retained native records, not against new tags.
+    if seen["sha256"]
+        .get("mcbtodo-cli-windows-x86_64.zip")
+        .is_some()
+    {
+        let hashes = expected["sha256"]
+            .as_object_mut()
+            .context("missing core hashes")?;
+        for cpu in ARCHES {
+            hashes.remove(&format!("mcbtodo-cli-windows-{cpu}.exe"));
+            let name = format!("mcbtodo-cli-windows-{cpu}.zip");
+            let meta = json(
+                &pair
+                    .core
+                    .dist
+                    .join(format!("provenance-windows-{cpu}.json")),
+            )?;
+            let hash = field(&meta["asset_sha256"], &name)?;
+            ensure!(checked_hex(hash, 64), "bad original Windows build pin");
+            hashes.insert(name, json!(hash));
+        }
+    }
+    ensure!(seen == expected, "Desktop pins a different native core");
     Ok(())
 }
 

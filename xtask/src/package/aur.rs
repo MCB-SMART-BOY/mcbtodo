@@ -105,6 +105,9 @@ fn pin(root: &Path, source: &Path, binary: &Path, assets: &Path) -> Result<()> {
     // Packaging changes can land after the core release. Reconstruct its
     // immutable source from the tag, even when HEAD contains a newer SDK.
     let head = core_commit(root, &format!("v{VERSION}"))?;
+    for arch in ARCHES {
+        crate::ship::linux_inputs(assets, false, &format!("v{VERSION}"), &head, arch)?;
+    }
     let file = format!("mcbtodo-{VERSION}-source.tar.gz");
     let source_hash = asset(assets, &file)?;
     let tar = tempfile::NamedTempFile::new()?;

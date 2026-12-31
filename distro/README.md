@@ -18,7 +18,7 @@ Linux 上可在仓库根目录运行 `cargo build --locked --release -p mcbtodo 
 
 ### 选择安装包
 
-从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.4)选择与目标系统和架构匹配的归档，下载同名 `.sha256` 并核对。桌面应用和 Android 工作台都从 [Desktop 0.17.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.17.0)下载。
+从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.4)选择与目标系统和架构匹配的归档，在页末展开「SHA-256 校验清单」按文件名比对。脚本可用[核心清单](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.4/SHA256SUMS.json)中的 `sha256` 字段核对。桌面应用和 Android 工作台都从 [Desktop 0.17.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.17.0)下载。
 
 | 需求 | 发行文件与使用方式 |
 | --- | --- |
@@ -29,7 +29,9 @@ Linux 上可在仓库根目录运行 `cargo build --locked --release -p mcbtodo 
 
 **区分发行来源。** 核心仓库的[原始 v0.7.0 资产](#v070)保持不变。下载该批文件时使用其 `provenance-linux-<架构>.json` 和 `compatibility-linux-<架构>.json`。桌面拆分后，从各自的发布页核对仓库、标签、提交、平台、协议、构建配置以及程序和归档的 SHA-256。同名、同版本的文件也要核对来源。
 
-| 拆分后的发行件 | 来源清单 |
+当前核心和桌面发行的来源记录在各自 `SHA256SUMS.json` 的 `records` 中。按文件名读取 `data`。Linux 组合归档仅作为工作流产物留存。
+
+| 构建产物 | 来源记录 |
 | --- | --- |
 | 核心和 SDK | `provenance-<系统>-<架构>.json`，Linux 包含 SDK 版本和 IPC 信息 |
 | 桌面 | `provenance-desktop-<系统>-<架构>.json`，声明所用 SDK 和 IPC |
@@ -51,21 +53,21 @@ Linux 上可在仓库根目录运行 `cargo build --locked --release -p mcbtodo 
 | RPM 发行版 | `sudo dnf install ./mcbtodo-0.12.4-1.x86_64.rpm`。ARM64 使用 `aarch64` |
 | 多用户 Nix | 用 [Nix 配方](nix/README.md)从本次发行源码构建核心 |
 | 其他 Linux | 按 `uname -m` 选择 `x86_64` 或 `aarch64`，可在独立目录试用 |
-| Windows | [CLI MSIX 通用包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.4/mcbtodo-cli-windows.msixbundle)自动匹配 x64 或 ARM64，安装前请[核对自签名证书](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/distro/windows/README.md#先核对签名)。便携版用 `mcbtodo-cli-windows-<架构>.zip` |
+| Windows | [CLI MSIX 通用包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.4/mcbtodo-cli-windows.msixbundle)自动匹配 x64 或 ARM64，安装前请[核对自签名证书](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/distro/windows/README.md#先核对签名) |
 | Android | 正式工作台自带本地核心。请按[应用 ID 选择迁移方式](../apps/android/README.md)，公开旧版可同签名覆盖安装，`.preview` 和 Desktop Lab 各自迁出。请勿先卸载或清除数据 |
 
-**Windows 安装**　只用图形界面时，选择[桌面通用包](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.17.0/mcbtodo-desktop-windows.msixbundle)即可，它已含核心。另装 CLI 后可在新终端中运行 `mcbtodo --version`。两款 MSIX 使用同一份[公钥证书](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.4/mcbtodo-windows-msix.cer)，请先核对文件和对应发行页的 `SHA256SUMS-windows-msix`。仅在确认来源且有权管理设备信任时按[安装步骤](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/distro/windows/README.md)操作。安装后可分别管理两个应用的命令别名或移除其中一个。请将工作区和备份保存在应用目录和 `AppData` 之外。
+**Windows 安装**　只用图形界面时，选择[桌面通用包](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.17.0/mcbtodo-desktop-windows.msixbundle)即可，它已含核心。另装 CLI 后可在新终端中运行 `mcbtodo --version`。两款 MSIX 使用同一份[公钥证书](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.4/mcbtodo-windows-msix.cer)，请先核对文件和对应发行页的 `SHA256SUMS.json`。仅在确认来源且有权管理设备信任时按[安装步骤](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/distro/windows/README.md)操作。安装后可分别管理两个应用的命令别名或移除其中一个。请将工作区和备份保存在应用目录和 `AppData` 之外。
 
 **已有 Mac 安装请保留配套程序。** 新版不再发布 macOS 包。历史版本的下载与校验文件仍在[核心 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) 和 [Desktop 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0)。Apple Silicon 用户可参考[社区源码构建](../docs/engineering.md#在-mac-上编译核心)。
 
-从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.4)下载匹配 `uname -m` 的 Linux 包和同名 `.sha256` 文件。在只放这次下载文件的目录打开 Bash。下面的函数先核对本次文件名和摘要，解压到新的私有目录，确认版本与帮助页可读，最后才改变当前终端的 PATH。它不会安装系统服务。
+从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.4)下载匹配 `uname -m` 的 Linux 包和 `SHA256SUMS.json`。在只放这次下载文件的目录打开 Bash 并备好 `jq`。下面的函数先核对本次文件名和摘要，解压到新的私有目录，确认版本与帮助页可读，最后才改变当前终端的 PATH。它不会安装系统服务。
 
 ```bash
 try_mcbtodo() {
   local archive prefix version wanted actual
   archive="mcbtodo-linux-$(uname -m).tar.gz"
-  [[ -f "$archive" && -f "$archive.sha256" ]] || return 1
-  wanted=$(cat "$archive.sha256") || return 1
+  [[ -f "$archive" && -f SHA256SUMS.json ]] || return 1
+  wanted=$(jq -er --arg file "$archive" '.sha256[$file] + "  " + $file' SHA256SUMS.json) || return 1
   actual=$(sha256sum "$archive") || return 1
   [[ -n $wanted && $wanted == "$actual" ]] || {
     printf '文件名或 SHA-256 不符，请重新核对下载。\n' >&2
@@ -106,7 +108,7 @@ cargo xtask linux-dist --out-dir target/dist
 - `source-archive` 从核心标签提交导出核心、SDK 示例、构建输入、锁文件、服务单元、许可与第三方声明。GitHub 自动生成的源码包还包含回归输入等材料，二者的校验值不能混用。
 - `linux-dist` 从源码构建核心，验证沙箱和解包后的 SDK 消费程序，生成核心归档、SDK 归档、来源清单与校验文件。安装依赖见[发行工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/release-preparation.yml)。标签创建前可用 `cargo xtask linux-dist --check` 在干净提交上完成同样的演练，结束时丢弃临时包。开发中可运行 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 单独复测核心。用 `cargo xtask smoke --bin-dir DIR` 可以演练已有程序。核心正式打包不接收外部程序目录。
 - [Nix 检查](nix/README.md)单独验证两种 Linux 架构的核心与隔离工作流。
-- 在 Windows 的两种架构上分别用 `cargo xtask portable-dist --out-dir target/dist` 构建并验证配套核心。另在原生环境运行[SDK 工作区测试](../docs/client-sdk.md#验证与切换)。标签创建前可用 `cargo xtask portable-dist --check` 演练。正式发布时按架构核对 ZIP、`provenance-windows-<架构>.json` 和各自的 `.sha256`。
+- 在 Windows 的两种架构上分别用 `cargo xtask portable-dist --out-dir target/dist` 构建并验证配套核心。另在原生环境运行[SDK 工作区测试](../docs/client-sdk.md#验证与切换)。标签创建前可用 `cargo xtask portable-dist --check` 演练。构建目录里的 ZIP 和同名摘要用于各平台之间交接。用户从发行页下载 MSIX。
 
 ### Linux 组合包
 
@@ -119,7 +121,7 @@ cargo xtask linux-dist --out-dir target/dist
 ```sh
 arch=$(uname -m)
 gh release download v0.12.4 -R MCB-SMART-BOY/mcbtodo -D target/core \
-  -p "mcbtodo-linux-$arch.tar.gz*" -p "provenance-linux-$arch.json*"
+  -p "mcbtodo-linux-$arch.tar.gz" -p SHA256SUMS.json
 cargo xtask core-packages --core-tag v0.12.4 --core-dir target/core --out-dir target/system
 (cd target/system && sha256sum -c ./*.sha256)
 ```

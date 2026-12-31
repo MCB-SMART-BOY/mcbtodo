@@ -589,6 +589,13 @@ impl CorePackages {
         fs::create_dir_all(parent)?;
         let scratch = tempfile::tempdir_in(parent.canonicalize()?)?;
         let head = core_commit(root, &self.core_tag)?;
+        crate::ship::linux_inputs(
+            &root.join(&self.core_dir),
+            false,
+            &self.core_tag,
+            &head,
+            ARCH,
+        )?;
         let tree = scratch.path().join("tree");
         let core = stage_core(root, &root.join(&self.core_dir), ARCH, &head, &tree)?;
         ensure!(
@@ -787,6 +794,7 @@ impl Suite {
         let scratch = temp.path();
         let tree = scratch.join("tree");
         let dir = root.join(&self.desktop_dir);
+        crate::ship::linux_inputs(&dir, true, &self.desktop_tag, &self.desktop_commit, ARCH)?;
         let desktop = manifest(&dir, &format!("provenance-desktop-linux-{ARCH}.json"))?;
         let version = release_version(&self.desktop_tag)?;
         let runtime = release_version(&self.core.core_tag)?;

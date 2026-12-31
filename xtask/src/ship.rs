@@ -4,6 +4,8 @@ mod actions;
 mod android;
 mod assets;
 mod aur;
+mod catalog;
+pub(crate) use catalog::linux_inputs;
 mod checks;
 mod io;
 mod publish;

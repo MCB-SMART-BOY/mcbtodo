@@ -17,15 +17,16 @@
 
 支持 Android 8.0 及以上的 ARM64 和 x86_64 设备。安装同一个 `mcbtodo-android-0.17.0.apk`，包名 `io.github.mcbsmartboy.mcbtodo`，版本码 10。应用内置核心 0.12.4，无需另装服务。
 
-把 [APK](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.17.0/mcbtodo-android-0.17.0.apk)、[SHA256SUMS-android](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.17.0/SHA256SUMS-android) 和 [provenance-android.json](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.17.0/provenance-android.json) 下载到同一目录。本次 APK 只在 Desktop 仓库公开。核对来源时，请分别查看[核心](https://github.com/MCB-SMART-BOY/mcbtodo/tree/android-v0.17.0)和[桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/android-v0.17.0)的同版标签。历史 0.13.0 的[核心仓原件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0)仅供核对旧安装。
+将 [APK](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.17.0/mcbtodo-android-0.17.0.apk) 和 [Desktop 校验清单](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.17.0/SHA256SUMS.json) 下载到同一目录。本次 APK 只在 Desktop 仓库公开。核对来源时，请分别查看[核心](https://github.com/MCB-SMART-BOY/mcbtodo/tree/android-v0.17.0)和[桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/android-v0.17.0)的同版标签。历史 0.13.0 的[核心仓原件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/android-v0.13.0)仅供核对旧安装。
 
-在 Linux 电脑上进入该目录，运行以下命令。
+在 Linux 上也可用 `jq` 和 `sha256sum` 检查原件。
 
 ```sh
-sha256sum -c SHA256SUMS-android
+apk=mcbtodo-android-0.17.0.apk
+jq -er --arg file "$apk" '.sha256[$file] + "  " + $file' SHA256SUMS.json | sha256sum -c -
 ```
 
-APK 和来源记录都应显示校验成功。再按[签名核对步骤](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.17.0/android/BUILD.md#签名后核对)检查证书。摘要或签名不符、系统要求先卸载或降级时，停止安装。
+确认 APK 显示 `OK`。来源记录在 `SHA256SUMS.json` 的 `records["provenance-android.json"].data` 中。再按[签名核对步骤](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/android/BUILD.md#签名后核对)检查证书。摘要或签名不符、系统要求先卸载或降级时，停止安装。
 
 ## 试记两项工作
 

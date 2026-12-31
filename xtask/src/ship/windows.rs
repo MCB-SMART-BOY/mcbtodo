@@ -17,6 +17,52 @@ fn files(p: &Product) -> BTreeSet<String> {
     names
 }
 
+pub(super) fn restore_sums(p: &Product, dir: &Path) -> Result<()> {
+    let names = files(p);
+    if dir.join(SUMS).try_exists()? {
+        checks::check(dir, SUMS, &names)?;
+        Ok(())
+    } else {
+        checks::save(dir, SUMS, &names)
+    }
+}
+
+// Read only the expected executable from its signed package and compare
+// against the native build, independently of the public download table.
+pub(super) fn check_payload(p: &Product, arch: &str, record: &Value) -> Result<()> {
+    let (product, exe, key) = if p.repo == CORE {
+        ("cli", "mcbtodo.exe", "mcbtodo.exe")
+    } else {
+        ("desktop", "mcbtodo-desktop.exe", "mcbtodo-desktop")
+    };
+    let msix = p
+        .dist
+        .join(format!("mcbtodo-{product}-windows-{arch}.msix"));
+    let file = tempfile::NamedTempFile::new()?;
+    run(child("unzip")
+        .arg("-p")
+        .arg(&msix)
+        .arg(exe)
+        .stdout(file.reopen()?))?;
+    ensure!(
+        record["binary_sha256"][key] == digest(file.path())?,
+        "MSIX executable differs from the native build"
+    );
+    if p.repo != CORE {
+        let proof = json(&p.dist.join(PROOF))?;
+        run(child("unzip")
+            .arg("-p")
+            .arg(&msix)
+            .arg("mcbtodo.exe")
+            .stdout(fs::File::create(file.path())?))?;
+        ensure!(
+            proof["inputs"][arch]["files"]["desktop"]["mcbtodo.exe"] == digest(file.path())?,
+            "different private core"
+        );
+    }
+    Ok(())
+}
+
 fn verify_pair(pair: &Pair, proof: &Value) -> Result<u64> {
     let id = field(proof, "run_id")?.parse::<u64>()?;
     ensure!(

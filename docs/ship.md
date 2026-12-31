@@ -27,6 +27,14 @@
 - **桌面**　根据真实核心归档和 SDK 生成 `tests/core-release.json` 与五份 Cargo 锁的必要更新。出现额外第三方变更就停止。通过桌面主线和标签构建、核对归档、发布桌面 crate 与发行页。
 - **Linux 和 Windows**　组合验证 x86_64、ARM64 的 DEB 和 RPM。由 Windows 工作流生成核心与桌面的双架构 MSIX、签名证书和来源记录，分别附加到两仓，再从公开地址进行安装验收。当前使用自签名证书。保留旧版 MSI 附件，新流程不再生成 MSI。
 - **Android**　确认两仓 Android 标签、七份锁、生产签名和双 ABI。把签名 APK 放到临时草稿，交给 GitHub 托管的 API 35 设备执行安装与恢复检查。通过后向桌面发行页追加同一 APK、来源和校验表，再清理已核对的临时草稿。
+
+## 下载与校验
+
+核心和桌面分别按平台列出安装入口。Windows 用户选 MSIX，其他 Linux 用户可直接用 tar.gz。当前 0.12.4 与 0.17.0 仍保留已有的 MSI。发行说明末尾展开「SHA-256 校验清单」，即可按文件名查看全部下载摘要。
+
+每个仓库、每个版本只保留一个 `SHA256SUMS.json` 作为校验附件。`sha256` 将下载文件名映射到摘要，`records` 通过原文件名保存各平台的构建来源及已有的 WinGet 清单。记录中的 `data`、`ending` 和 `sha256` 用于还原并核对构建时的精确字节。查看单条记录时可用 `jq '.records["provenance-windows-msix.json"].data' SHA256SUMS.json`，请勿将重新排版的输出当作原始构建文件。
+
+`ship publish` 在两仓公开检查通过后生成清单，再下载比对，更新发行说明，按原 ID 移除已收录的散件。若网站返回的文件、摘要或正文不一致，先停止写入核对。`ship audit` 读取公开文件，独立核对程序、包和来源，不依赖维护者本机的备份。
 - **AUR 和收尾**　从公开发行件生成 `mcbtodo`、`mcbtodo-bin`、`mcbtodo-desktop` 和 `mcbtodo-desktop-bin` 的配方。核对后逐仓快进并匿名回读。公开审计通过后，仅把核心两份 `PKGBUILD` 和两份 `.SRCINFO` 的必要变化同步回核心主线并等待 CI，原有标签保持不动。
 
 ## 中断后继续

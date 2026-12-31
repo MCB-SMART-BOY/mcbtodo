@@ -2,7 +2,7 @@
 
 [Android signed GPUI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/main/.github/workflows/android-device.yml) 使用 0.17.0 正式签名候选 APK（code 10），在全新的 Android 35 x86_64 模拟器中验证工作台、同版备份恢复和中文输入。作业只在原仓库的 `main` 分支手动运行。先核对主分支提交，再输入同仓发行附件的数字 ID `asset_id` 和独立记录的 64 位十六进制 `sha256`。
 
-本仓只用未公开的临时草稿向验收作业提供 APK。验收通过后，核对签名、来源和摘要，由 [Desktop 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)提供 APK、`provenance-android.json` 和 `SHA256SUMS-android`。原始代码分别按两仓的 `android-v0.17.0` 标签追溯。
+本仓只用未公开的临时草稿向验收作业提供 APK。验收通过后，核对签名、来源和摘要，由 [Desktop 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)提供 APK 和 `SHA256SUMS.json`。校验清单的 `records["provenance-android.json"].data` 保留原始来源信息。原始代码分别按两仓的 `android-v0.17.0` 标签追溯。
 
 ## 运行边界
 

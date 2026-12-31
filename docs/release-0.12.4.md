@@ -20,4 +20,4 @@
 
 ## Android
 
-Android 0.17.0 使用版本码 10，随应用内置核心。安装前在 [Desktop 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.17.0)核对 APK、来源和校验表。只有同包名、同正式签名才能覆盖升级。请先[导出并核对备份](../apps/android/README.md)，遇到卸载或降级提示时停止。Linux 本机 Agent 进程不随手机应用分发。
+Android 0.17.0 使用版本码 10，随应用内置核心。安装前在 [Desktop 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.17.0)末尾按文件名核对 APK，原始来源在 `SHA256SUMS.json` 中。只有同包名、同正式签名才能覆盖升级。请先[导出并核对备份](../apps/android/README.md)，遇到卸载或降级提示时停止。Linux 本机 Agent 进程不随手机应用分发。

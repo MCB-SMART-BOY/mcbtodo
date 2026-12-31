@@ -68,7 +68,7 @@ jobs:
           echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
           echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
           sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
-          sudo apt-get install --yes libarchive-tools desktop-file-utils rpm rpm2cpio cpio
+          sudo apt-get install --yes libarchive-tools desktop-file-utils rpm rpm2cpio cpio unzip
           echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
       - &arch
@@ -155,7 +155,7 @@ jobs:
           sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get install --yes binutils bubblewrap cpio desktop-file-utils dpkg-dev libarchive-tools \
             libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libxcb1-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev rpm rpm2cpio
+            libxkbcommon-x11-dev rpm rpm2cpio unzip
           rustup target add --toolchain stable aarch64-linux-android x86_64-linux-android
           export JAVA_HOME="$JAVA_HOME_21_X64"
           echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"

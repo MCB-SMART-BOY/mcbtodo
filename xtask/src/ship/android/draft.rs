@@ -97,6 +97,10 @@ pub(super) fn deliver(pair: &Pair, crates: &Table) -> Result<()> {
         let r = assets::get_public(&pair.desktop)?;
         let public = assets::index(&r)?;
         let n = names.iter().filter(|f| public.contains_key(*f)).count();
+        if public.contains_key(super::super::catalog::NAME) {
+            ensure!(public.contains_key(&name), "missing public APK");
+            return verify(pair, &pair.desktop.dist, crates);
+        }
         if n == names.len() {
             for f in &names {
                 let url = format!(

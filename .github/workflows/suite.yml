@@ -57,8 +57,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$CORE_TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/core" \
-            -p "mcbtodo-linux-$ARCH.tar.gz*" -p "provenance-linux-$ARCH.json*"
+          dir="$RUNNER_TEMP/core"
+          record="provenance-linux-$ARCH.json"
+          gh release download "$CORE_TAG" -R "$GITHUB_REPOSITORY" -D "$dir" \
+            -p "mcbtodo-linux-$ARCH.tar.gz*" -p "$record*" -p "SHA256SUMS.json"
           cargo xtask core-packages --core-tag "$CORE_TAG" --core-dir "$RUNNER_TEMP/core" --out-dir "$RUNNER_TEMP/system"
           (cd "$RUNNER_TEMP/system" && sha256sum -c ./*.sha256)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -79,15 +81,15 @@ jobs:
           repo=MCB-SMART-BOY/mcbtodo-desktop
           commit=$(gh api "repos/$repo/commits/refs/tags/$DESKTOP_TAG" --jq .sha)
           dir="$RUNNER_TEMP/desktop"
+          record="provenance-desktop-linux-$ARCH.json"
           gh release download "$DESKTOP_TAG" -R "$repo" -D "$dir" \
-            -p "mcbtodo-desktop-linux-$ARCH.tar.gz*" -p "provenance-desktop-linux-$ARCH.json*" \
+            -p "mcbtodo-desktop-linux-$ARCH.tar.gz*" -p "$record*" -p "SHA256SUMS.json" \
             -p "mcbtodo-desktop-${DESKTOP_TAG#v}-source.tar.gz*" \
             -p "mcbtodo-desktop_*_$(dpkg --print-architecture).deb*" -p "mcbtodo-desktop-*.$ARCH.rpm*"
           cargo xtask suite-dist --core-tag "$CORE_TAG" --core-dir "$RUNNER_TEMP/core" --desktop-dir "$dir" \
             --desktop-tag "$DESKTOP_TAG" --desktop-commit "$commit" --out-dir "$RUNNER_TEMP/suite"
           cd "$dir"
           sha256sum -c ./*.sha256
-          record="provenance-desktop-linux-$ARCH.json"
           for file in *.tar.gz *.deb *.rpm; do
             test "$(sha256sum "$file" | cut -d' ' -f1)" = "$(jq -er --arg file "$file" '.asset_sha256[$file]' "$record")"
           done

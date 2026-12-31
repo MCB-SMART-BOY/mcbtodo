@@ -1,6 +1,6 @@
 //! GitHub releases are resumable only by exact tag, identity and file digest.
 use super::{
-    CORE, Pair, Product, actions,
+    Pair, Product, actions, catalog,
     checks::{self, Table},
     io::*,
 };
@@ -186,8 +186,8 @@ pub(super) fn public(pair: &Pair, p: &Product) -> Result<()> {
             Ok(())
         })?;
     }
-    let mut receipts = BTreeMap::new();
-    for (n, a) in all {
+    catalog::restore(p, &pair.sdk, temp.path())?;
+    for n in checks::names(temp.path())? {
         let target = p.dist.join(&n);
         let fresh = temp.path().join(&n);
         if target.try_exists()? {
@@ -198,6 +198,9 @@ pub(super) fn public(pair: &Pair, p: &Product) -> Result<()> {
         } else {
             fs::rename(fresh, target)?;
         }
+    }
+    let mut receipts = BTreeMap::new();
+    for (n, a) in all {
         receipts.insert(
             n,
             json!({"id":id(a)?,"bytes":a["size"],"digest":a["digest"]}),
@@ -227,23 +230,32 @@ pub(super) fn supplement(p: &Product, dir: &Path, files: &BTreeSet<String>) -> R
 }
 
 pub(super) fn notes(p: &Product, pair: &Pair) -> String {
-    let tag = p.tag();
-    let core = pair.core.tag();
-    let desktop = pair.desktop.tag();
-    let repo = p.repo;
-    format!(
-        "mcbtodo ship · {repo} {tag} · {}\n\n核心 [{core}](https://github.com/{CORE}/releases/tag/{core}) · Desktop [{desktop}](https://github.com/{}/releases/tag/{desktop}) · SDK {} · IPC {}\n\nLinux 提供 x86_64、ARM64 的归档、DEB 和 RPM。Windows 可使用同架构 ZIP。校验见 [SHA256SUMS](https://github.com/{repo}/releases/download/{tag}/SHA256SUMS)。\n\nWindows MSIX 与 Android 在安装验收后追加。MSIX 使用当次构建的自签名证书，请先按仓库说明独立核对证书指纹。Desktop 已含私有核心。Android 请在 Desktop 页核对生产签名。\n\n[安装和兼容性说明](https://github.com/{repo}/blob/{tag}/README.md)",
-        p.sha,
-        super::DESKTOP,
-        pair.sdk,
-        mcbtodo_client::WORKSPACE_IPC
-    )
+    catalog::notes(p, pair, None)
+}
+
+pub(super) fn owned(p: &Product, pair: &Pair, r: &Value) -> Result<bool> {
+    if r["body"] == notes(p, pair) {
+        return Ok(true);
+    }
+    let existing = index(r)?;
+    if !existing.contains_key(catalog::NAME) {
+        return Ok(false);
+    }
+    catalog::matches_notes(p, pair, r)
 }
 
 pub(super) fn release(pair: &Pair, p: &Product) -> Result<()> {
     let tag = p.tag();
     let title = format!("{} {tag}", p.repo.split_once('/').unwrap().1);
     let body = notes(p, pair);
+    if p.dist.join(catalog::NAME).is_file() {
+        let r = get_public(p)?;
+        ensure!(
+            owned(p, pair, &r)? && index(&r)?.contains_key(catalog::NAME),
+            "unexpected indexed release"
+        );
+        return Ok(());
+    }
     let names = checks::base_files(p, &pair.sdk);
     let files = checks::hashes(&p.dist, &names)?;
     let r = match by_tag(p, &tag)? {

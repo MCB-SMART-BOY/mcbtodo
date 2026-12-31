@@ -53,11 +53,11 @@ cargo xtask aur --build
 
 ## 更新发行配方
 
-取回核心版本标签和该标签下的 GitHub Release 文件，保留原始下载名并置于同一目录。需要下列文件及各自的 `.sha256`。架构同时取 `x86_64` 与 `aarch64`。
+取回核心版本标签，从对应的发行页下载以下四个文件并保留原始文件名。两个架构的程序都要下载。目录需可写，工具会按清单验证程序并还原两份构建记录。
 
 - `mcbtodo-<版本>-source.tar.gz`
 - `mcbtodo-linux-<架构>.tar.gz`
-- `provenance-linux-<架构>.json`
+- `SHA256SUMS.json`
 
 ```sh
 (umask 022 && cargo xtask aur --pin /path/to/core-assets)
