@@ -985,7 +985,7 @@ impl Phone<'_> {
         self.job.record("PASS: composed, committed and retained 安卓排程验证 with a visible emoji after cold start")
     }
 
-    fn type_chinese(&self) -> Result<()> {
+    fn type_chinese(&mut self) -> Result<()> {
         self.shell(&["ime", "set", IME])?;
         retry(15, || {
             let current = self.shell(&["settings", "get", "secure", "default_input_method"])?;
@@ -1003,8 +1003,8 @@ impl Phone<'_> {
         let keys = retry(20, || keyboard_keys(&self.raw_frame()?))?;
         self.tap(keys[3])?; // 确认+
         self.check_chinese("ime-committed", TextStage::Committed)?;
-        self.tap(retry(20, || self.button(Button::Create))?)?;
-        self.check_chinese("ime-created", TextStage::Detail)
+        self.submit_and_check_list("ime-created-all", true)?;
+        self.check_chinese("ime-created", TextStage::List)
     }
 
     fn check_chinese(&self, name: &str, stage: TextStage) -> Result<()> {
@@ -1093,7 +1093,15 @@ impl Phone<'_> {
         self.job.record(&format!("{name}.png verified {titles}"))
     }
 
-    fn add_offline(&self, label: &str, title: &str, point: Point) -> Result<()> {
+    fn submit_and_check_list(&mut self, name: &str, both: bool) -> Result<()> {
+        self.tap(retry(20, || self.button(Button::Create))?)?;
+        // The form can still show the entered title after tapping Create.
+        // Wait for it to close, then verify the actual rows before cold launch.
+        retry(25, || create_sheet_closed(&self.raw_frame()?))?;
+        self.work_list(name, both)
+    }
+
+    fn add_offline(&mut self, label: &str, title: &str, point: Point) -> Result<()> {
         self.offline()?;
         self.foreground()?;
         self.tap(point)?;
@@ -1113,17 +1121,7 @@ impl Phone<'_> {
             );
             Ok(())
         })?;
-        self.tap(retry(12, || self.button(Button::Create))?)?;
-        self.read_screen(&format!("{label}-detail"), |tsv| {
-            ensure!(
-                title_rows(tsv, title, 65..111, 170..460).len() == 1,
-                "new detail title missing"
-            );
-            Ok(())
-        })?;
-        self.job.record(&format!(
-            "Offline form submission verified in details: {title}"
-        ))
+        self.submit_and_check_list(&format!("{label}-created"), title == SECOND_ITEM)
     }
 }
 
@@ -1522,7 +1520,19 @@ fn portrait_pixels(raw: &[u8]) -> Result<&[u8]> {
 // Measure a complete button on the rendered surface. The API 35 Pixel 6 profile
 // puts the same 62 px add button at y=217..279, versus 133..195 on API 37.
 // Stop before the calendar's highlighted day and reject ambiguous bands.
-fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
+fn locate_button(raw: &[u8], kind: Button) -> Result<Point> {
+    measured_button(raw, kind)?.context("GPUI button not visible")
+}
+
+fn create_sheet_closed(raw: &[u8]) -> Result<()> {
+    ensure!(
+        measured_button(raw, Button::Create)?.is_none(),
+        "create sheet is still visible"
+    );
+    Ok(())
+}
+
+fn measured_button(raw: &[u8], kind: Button) -> Result<Option<Point>> {
     let raw = portrait_pixels(raw)?;
     let (xs, ys, minimum) = match kind {
         Button::Add => (620..690, 90..300, 30),
@@ -1552,10 +1562,7 @@ fn locate_button(raw: &[u8], kind: Button) -> Result<(usize, usize)> {
             band = Some((top + y) / 2);
         }
     }
-    Ok((
-        (xs.start + xs.end) / 2,
-        band.context("GPUI button not visible")?,
-    ))
+    Ok(band.map(|y| ((xs.start + xs.end) / 2, y)))
 }
 
 fn safe_ime(previous: &str) -> bool {
@@ -1574,7 +1581,6 @@ fn safe_ime(previous: &str) -> bool {
 enum TextStage {
     Composing,
     Committed,
-    Detail,
     List,
 }
 
@@ -1690,9 +1696,9 @@ fn chinese_title(raw: &[u8], tsv: &str, stage: TextStage) -> Result<()> {
     let rgba = portrait_pixels(raw)?;
     let (start, xs, ys) = match stage {
         TextStage::Composing | TextStage::Committed => (70, 220..290, 350..760),
-        TextStage::Detail => (65, 215..290, 180..460),
         TextStage::List => {
-            // A cold start can sort the new title into any of three 76 px rows.
+            create_sheet_closed(raw)?;
+            // The new title can occupy any of three 76 px rows, even before restart.
             // Anchor the full search area to the measured toolbar (API 35/37).
             let (_, toolbar) = locate_button(raw, Button::Add)?;
             (135, 270..310, toolbar + 40..toolbar + 40 + 3 * 76)
@@ -2293,6 +2299,11 @@ mod tests {
                     y - 10
                 );
                 chinese_title(&raw, &list, TextStage::List)?;
+                // The toolbar can remain visible behind the create sheet. A title
+                // and emoji on that sheet are not evidence of a submitted row.
+                paint(&mut raw, 526..669, 588..650, [74, 91, 203, 255]);
+                assert!(chinese_title(&raw, &list, TextStage::List).is_err());
+                paint(&mut raw, 526..669, 588..650, [255; 4]);
                 assert!(chinese_title(&raw, &caption, TextStage::List).is_err());
                 assert!(chinese_title(&raw, &list.repeat(2), TextStage::List).is_err());
                 paint(&mut raw, 279..302, 960..982, yellow);
