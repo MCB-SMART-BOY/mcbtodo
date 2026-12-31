@@ -4,10 +4,10 @@
 
 例如主机用发布摘要核对授权，插件只需要获准的输入。下例逐字节验证握手和执行，确认授权用的 revision 没有被发给插件。
 
-在 Linux 完整检出的 [mcbtodo v0.12.4](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.4) 仓库根目录验证，应看到此用例通过。
+在 Linux 完整检出的 [mcbtodo v0.12.5](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.5) 仓库根目录验证，应看到此用例通过。
 
 ```sh
 cargo +stable test --locked -p mcbtodo-plugin --test protocol exchange_uses_the_v1_wire_contract_and_omits_revision
 ```
 
-[选择 stdio 插件](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/docs/agent-adapter.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.4/crates/plugin/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.17.0)
+[选择 stdio 插件](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/docs/agent-adapter.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.5/crates/plugin/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.17.1)

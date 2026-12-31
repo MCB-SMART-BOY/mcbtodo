@@ -27,7 +27,7 @@ cargo xtask smoke sdk
 
 修改 [Rust SDK](docs/client-sdk.md) 时，单独检查 [外部消费者](examples/sdk-daily/Cargo.toml) 的锁文件和默认依赖。Linux 上的 `verify` 和 `ci` 会在独立 Cargo 工作区内运行它，验证两窗提交、丢失回复、计划、授权和撤权。额外的双向混版演练需要显式指定可信的 P1 核心程序，详见 SDK 手册。
 
-按[操作示例](examples/README.md)在临时 HOME 用 `mcbtodo workspace init` 生成新根。要检查旧 Markdown 数据，用[固定回归输入](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.4/tests/fixtures/vault)只读运行以下命令。涉及写入时仅操作临时副本。个人库、配置、凭据、备份和运行状态留在仓库之外。
+按[操作示例](examples/README.md)在临时 HOME 用 `mcbtodo workspace init` 生成新根。要检查旧 Markdown 数据，用[固定回归输入](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.5/tests/fixtures/vault)只读运行以下命令。涉及写入时仅操作临时副本。个人库、配置、凭据、备份和运行状态留在仓库之外。
 
 ```sh
 cargo run --locked --bin mcbtodo -- --vault tests/fixtures/vault --timezone Asia/Shanghai validate
@@ -64,16 +64,16 @@ cargo xtask smoke daily
 | 需要比较重构前后的行为 | 在 Linux 上按需运行 `cargo xtask replay --baseline /path/to/baseline/mcbtodo`，用相同输入对照两个构建 |
 | Cargo 包 | 在干净检出中用 `cargo xtask crate-check` 解包编译、核对来源与许可。发布准备加 `--publish-dry-run` 预演，不上传 |
 | systemd、计时或服务恢复 | [`cargo xtask smoke-systemd`](deploy/systemd/README.md)，需要可访问的用户管理器 |
-| 交付归档 | 开发时用 `cargo xtask release-check --sandbox` 验证核心。正式核心标签上运行 `cargo xtask linux-dist --out-dir target/dist` 生成核心和 SDK。核心系统包和组合归档见[双标签打包](distro/README.md#linux-组合包)。按[发布工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/release.md)复验安装、服务重启和当前版备份恢复 |
-| 文档和示例 | [文档维护流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/documentation.md)，检查页面、标题链接和实际命令 |
-| Vault 设计、写入与换机 | [语义评审](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/vault-design.md)、[事务与恢复](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/storage.md)、[跨库操作](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/sync.md) |
+| 交付归档 | 开发时用 `cargo xtask release-check --sandbox` 验证核心。正式核心标签上运行 `cargo xtask linux-dist --out-dir target/dist` 生成核心和 SDK。核心系统包和组合归档见[双标签打包](distro/README.md#linux-组合包)。按[发布工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/release.md)复验安装、服务重启和当前版备份恢复 |
+| 文档和示例 | [文档维护流程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/documentation.md)，检查页面、标题链接和实际命令 |
+| Vault 设计、写入与换机 | [语义评审](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/vault-design.md)、[事务与恢复](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/storage.md)、[跨库操作](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/sync.md) |
 | 开发助手与路由 | `cargo xtask agent validate` 和 `cargo test --locked -p mcbtodo-xtask --test agents`，检查实际加载范围 |
-| 边界与架构 | [开发](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/develop.md)、[架构](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/architecture.md)与[评审](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/review.md)流程 |
+| 边界与架构 | [开发](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/develop.md)、[架构](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/architecture.md)与[评审](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/review.md)流程 |
 
-开发助手从[共享说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/instructions.md)和[工作流目录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/README.md)加载上下文。可用 `cargo xtask agent prepare --harness codex --workflow review` 检查本地评审输入。
+开发助手从[共享说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/instructions.md)和[工作流目录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/README.md)加载上下文。可用 `cargo xtask agent prepare --harness codex --workflow review` 检查本地评审输入。
 
 ## Pull Request 与授权
 
-用 [PR 模板](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.github/pull_request_template.md)说明场景、测试、未运行的检查及原因。引入第三方代码、文档、夹具、图片或生成资产时，列明来源、许可、署名和通知。来源或许可不明的材料先排除，详见[贡献接收](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/contribution.md)及[许可说明](docs/licensing.md)。
+用 [PR 模板](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.github/pull_request_template.md)说明场景、测试、未运行的检查及原因。引入第三方代码、文档、夹具、图片或生成资产时，列明来源、许可、署名和通知。来源或许可不明的材料先排除，详见[贡献接收](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/contribution.md)及[许可说明](docs/licensing.md)。
 
 项目由维护者原创编写，项目与贡献按 [Apache-2.0](LICENSE) 的适用条款提交和分发。无需单独提交所有权证明、权利声明或私密法律文件。一般缺陷使用 GitHub Bug report 表单。敏感漏洞请查看[安全报告渠道](SECURITY.md)，避免在公开 Issue 和附件中披露细节。

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       asset_id:
-        description: Same-repository asset ID for the signed GPUI 0.17.0 (code 10) APK
+        description: Same-repository asset ID for the signed GPUI 0.17.1 (code 11) APK
         type: string
         required: true
       sha256:

@@ -9,7 +9,7 @@
 | 更新了 CLI，工作台仍报版本不符 | [核对运行中的程序](#从旧版或其他渠道迁移)，再[诊断连接](#服务连不上或没有提醒) |
 | 给其他账号或设备访问权 | 由库主配置 [TLS 和具名会话](../../docs/scope-authorization.md#同机跨账号与跨设备)。仅启用随包用户单元不会开放网络访问 |
 
-本文以[核心 0.12.4](../../docs/release-0.12.4.md) 和 Desktop 0.17.0 为例，工作区 IPC 为 13。CLI、TUI、服务与 Worker 共用一个 `mcbtodo` 程序。旧安装请先看[配对与备份](../../docs/compatibility.md#已有工作区)。仍需 Desktop 0.10.1 的用户请保留[核心 0.9.1 与当时的库](../../docs/release-0.9.1.md)。
+本文以[核心 0.12.5](../../docs/release-0.12.5.md) 和 Desktop 0.17.1 为例，工作区 IPC 为 13。CLI、TUI、服务与 Worker 共用一个 `mcbtodo` 程序。旧安装请先看[配对与备份](../../docs/compatibility.md#已有工作区)。仍需 Desktop 0.10.1 的用户请保留[核心 0.9.1 与当时的库](../../docs/release-0.9.1.md)。
 
 ## 用两个窗口接续练习
 
@@ -20,7 +20,7 @@ type -a mcbtodo
 mcbtodo --build-info
 ```
 
-第一项应是你选定的程序，两边 `version` 均为 `0.12.4`，`workspace_ipc` 均为 `13`，`workspace_contract` 均为 `segments-v2.plan-set-v2.vault-v1.errors-v1`。不一致就先调整 PATH。若同时安装了系统包，解压版可能和 `/usr/bin/mcbtodo` 同版但路径不同。
+第一项应是你选定的程序，两边 `version` 均为 `0.12.5`，`workspace_ipc` 均为 `13`，`workspace_contract` 均为 `segments-v2.plan-set-v2.vault-v1.errors-v1`。不一致就先调整 PATH。若同时安装了系统包，解压版可能和 `/usr/bin/mcbtodo` 同版但路径不同。
 
 选择下表**一行**。第一次试用先按[影展首页](../../docs/first-project.md)或[文件库首页](../../docs/daily-loop.md)建临时库。每开一个新窗口，影展用 `read -r demo`，文件库用 `read -r notes_home`，粘贴原练习目录的绝对路径并按回车。按原页重新定义相应函数，不要重新初始化。目录丢失、函数未定义或显示其他库时停下。直接运行 `mcbtodo` 会沿用外层 HOME，也不要在练习目录安装用户单元。
 
@@ -59,7 +59,7 @@ mcbtodo --build-info
 
 ## 通过 Cargo 安装到当前用户
 
-新安装用 `cargo install --locked --version '=0.12.4' mcbtodo`。已有其他版本或安装渠道时先按[迁移步骤](#从旧版或其他渠道迁移)处理。用 `type -a mcbtodo` 核对路径后，仅当你希望 systemd 管理这份程序时执行 `mcbtodo service install`。
+新安装用 `cargo install --locked --version '=0.12.5' mcbtodo`。已有其他版本或安装渠道时先按[迁移步骤](#从旧版或其他渠道迁移)处理。用 `type -a mcbtodo` 核对路径后，仅当你希望 systemd 管理这份程序时执行 `mcbtodo service install`。
 
 命令会报告单元位置。默认写入 `~/.config/systemd/user/mcbtodo-daemon.service`，设置了绝对路径 `XDG_CONFIG_HOME` 时写入其下的 `systemd/user/`。它保留匹配文件，遇到不同内容、屏蔽或覆盖设置会停下，不会启用或启动服务。管理器离线时只能核对文件。路径含空格时让命令生成转义，`serve` 始终是独立参数。
 

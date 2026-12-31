@@ -23,7 +23,7 @@ that come from outside this project:
 
 These checks apply to third-party material; they are not a request for the
 maintainer to prove ownership of their original work. Release checks are
-described in the [release preparation workflow](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/workflows/release.md).
+described in the [release preparation workflow](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/workflows/release.md).
 
 Keep the tracked user walkthrough and test fixtures suitable for public use.
 The same source and license review applies to external material used in

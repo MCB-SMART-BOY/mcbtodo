@@ -2,7 +2,7 @@
 
 字幕校对员和放映员各自有一张清单。校对员发现漏译时，放映员怎么知道要停下来？在一个工作区里，把「核对字幕」记为「全片试放」的前置工作。下面先试一次提前完成，再看确认与撤回如何影响两个人的下一步。
 
-需要 Linux、Bash、jq 和[核心 0.12.4](../distro/README.md#按平台安装)。打开一个新的 Bash 窗口，在**同一个窗口**顺序执行。使用解压版时将解压出的 `usr/bin` **绝对路径**放在 PATH 最前。全程可以离线，不需要桌面或 AI 账号。已有库请先读[版本和备份](compatibility.md#已有工作区)。
+需要 Linux、Bash、jq 和[核心 0.12.5](../distro/README.md#按平台安装)。打开一个新的 Bash 窗口，在**同一个窗口**顺序执行。使用解压版时将解压出的 `usr/bin` **绝对路径**放在 PATH 最前。全程可以离线，不需要桌面或 AI 账号。已有库请先读[版本和备份](compatibility.md#已有工作区)。
 
 ## 建一间临时放映室
 
@@ -11,7 +11,7 @@ mcbtodo --version
 jq --version
 ```
 
-应看到 `mcbtodo 0.12.4` 和 jq 的版本号。若程序不对，用 `type -a mcbtodo` 查找同名安装，调整 PATH 后再开始。
+应看到 `mcbtodo 0.12.5` 和 jq 的版本号。若程序不对，用 `type -a mcbtodo` 查找同名安装，调整 PATH 后再开始。
 
 ```bash
 demo=$(mktemp -d /tmp/tmp.XXXXXXXXXX) && cd "$demo"

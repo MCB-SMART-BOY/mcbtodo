@@ -16,6 +16,33 @@ fn message(base: &str) -> String {
     format!("chore(release): bind published core and SDK for {base}")
 }
 
+/// A release branch can hold metadata that requires an as-yet unpublished
+/// SDK. It must be exactly one reviewed commit ahead of the still-green main.
+/// Re-read both remote heads immediately before the ordinary fast-forward.
+fn validate_candidate(root: &Path, approved: &str, main: &str, tip: &str) -> Result<()> {
+    ensure!(
+        checked_hex(main, 40)
+            && checked_hex(approved, 40)
+            && approved == tip
+            && git(root, &["log", "-1", "--format=%P", approved])? == main,
+        "Desktop release candidate or its main parent changed. Re-plan before publishing"
+    );
+    Ok(())
+}
+
+fn check_source(p: &Product, approved: &str, main: &str) -> Result<()> {
+    if approved == main {
+        return Ok(());
+    }
+    let tag = p.tag();
+    let r = get(&format!("repos/{DESKTOP}/git/ref/heads/release/{tag}"))?;
+    ensure!(
+        r["ref"] == format!("refs/heads/release/{tag}") && r["object"]["type"] == "commit",
+        "expected an exact Desktop release branch"
+    );
+    validate_candidate(&p.root, approved, main, field(&r["object"], "sha")?)
+}
+
 /// For a resumed operation accept exactly one generated child, then
 /// independently regenerate its entire tree before using it.
 pub(super) fn base(p: &mut Product, approved: &str) -> Result<Option<String>> {
@@ -25,7 +52,10 @@ pub(super) fn base(p: &mut Product, approved: &str) -> Result<Option<String>> {
         checked_hex(actual, 40) && (p.sha == approved || p.sha == actual),
         "unexpected Desktop revision"
     );
-    if actual == approved {
+    if actual == approved
+        || (p.sha == approved && git(&p.root, &["log", "-1", "--format=%P", approved])? == actual)
+    {
+        check_source(p, approved, actual)?;
         return Ok(None);
     }
     if p.sha != actual {
@@ -129,7 +159,7 @@ pub(super) fn pin(pair: &mut Pair, original: &str, generated: Option<&str>) -> R
         git(root, &["commit", "-m", &message(original)])?;
         p.sha = git(root, &["rev-parse", "HEAD"])?;
         p.require_clean()?;
-        actions::main_at(p, original)?;
+        check_source(p, original, &actions::main_sha(p)?)?;
         if actions::push(p, "HEAD:refs/heads/main").is_err() {
             actions::main_at(p, &p.sha).context("Desktop update was not confirmed")?;
         }
@@ -139,4 +169,45 @@ pub(super) fn pin(pair: &mut Pair, original: &str, generated: Option<&str>) -> R
         "desktop pins",
         json!({"approved_base":original,"generated":pair.desktop.sha,"tree":tree}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staged_desktop_requires_one_reviewed_child_and_unchanged_heads() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let d = root.path();
+        git(d, &["init", "-q"])?;
+        identity(d)?;
+        let commit = |title: &str| -> Result<String> {
+            git(d, &["commit", "--allow-empty", "-q", "-m", title])?;
+            git(d, &["rev-parse", "HEAD"])
+        };
+        let older = commit("earlier main")?;
+        let main = commit("reviewed main")?;
+        let approved = commit("candidate")?;
+        let later = commit("another change")?;
+        validate_candidate(d, &approved, &main, &approved)?;
+        assert!(validate_candidate(d, &approved, &older, &approved).is_err());
+        assert!(validate_candidate(d, &approved, &main, &later).is_err());
+        assert!(validate_candidate(d, &approved, &later, &approved).is_err());
+        let tree = git(d, &["write-tree"])?;
+        let merge = git(
+            d,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &main,
+                "-p",
+                &later,
+                "-m",
+                "merge",
+            ],
+        )?;
+        assert!(validate_candidate(d, &merge, &main, &merge).is_err());
+        Ok(())
+    }
 }

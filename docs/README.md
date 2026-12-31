@@ -1,6 +1,6 @@
 # mcbtodo 使用与开发手册
 
-**第一次使用**，准备[程序和 jq](../distro/README.md#按平台安装)，从[核对字幕到全片试放](first-project.md)。先体会前置怎样阻止一次过早的完成，再用回执撤回决定。需要 AI 时再接入。**已有数据**，先看[版本和工作区配对](compatibility.md)，再看[本次变化与回退](release-0.12.4.md)。
+**第一次使用**，准备[程序和 jq](../distro/README.md#按平台安装)，从[核对字幕到全片试放](first-project.md)。先体会前置怎样阻止一次过早的完成，再用回执撤回决定。需要 AI 时再接入。**已有数据**，先看[版本和工作区配对](compatibility.md)，再看[本次变化与回退](release-0.12.5.md)。
 
 ## 从一个空目录学会一件事
 
@@ -15,7 +15,7 @@
 
 ## 运行单根工作区
 
-本节的工作、资料引用、计划和执行记录归一个 SQLite 根管理。工作说明可以用 Markdown 写。若你已有一组作为原始数据的 Markdown 文件，请转到[文件库](#markdown-路径的日常操作)。手机应用把自己的库保存在手机上，详见[安装和备份](release-0.12.4.md#android)。
+本节的工作、资料引用、计划和执行记录归一个 SQLite 根管理。工作说明可以用 Markdown 写。若你已有一组作为原始数据的 Markdown 文件，请转到[文件库](#markdown-路径的日常操作)。手机应用把自己的库保存在手机上，详见[安装和备份](release-0.12.5.md#android)。
 
 | 当前任务 | 操作指南 |
 | --- | --- |
@@ -60,7 +60,7 @@
 | 直接关系、图服务和持久化分别归谁 | [Meros 接入](meros-integration.md) → [Runtime 分区与提交](meros-runtime.md) → [存储与同步](storage-and-sync.md) |
 | 写适配器或外部工具需要什么 | [Agent 适配器](agent-adapter.md) · [现有只读投影契约](contracts/mcbtodo-projection-v1.md) |
 | Android 工作台如何验收 | [GPUI 全新安装、离线写入、中文输入和同版备份恢复](android-device.md) |
-| 已经验证到哪一步 | [架构验收](architecture-assessment.md) · [按场景查实测报告](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/evidence/README.md) · [原始长文与历史记录](archive/README.md) |
+| 已经验证到哪一步 | [架构验收](architecture-assessment.md) · [按场景查实测报告](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/evidence/README.md) · [原始长文与历史记录](archive/README.md) |
 
 ## Vault 与 Scope
 
@@ -83,13 +83,13 @@
 
 [贡献指南](../CONTRIBUTING.md) · [包名与程序](naming.md) · [依赖维护](dependency-maintenance.md) · [许可](licensing.md) · [第三方通知](third-party-notices.md) · [安全报告](../SECURITY.md)
 
-[CI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.github/workflows/ci.yml)执行测试，[发布准备](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.github/workflows/release-preparation.yml)生成待核验材料。发行路径分为 [crates.io 和三平台归档](../distro/README.md)、[AUR](../distro/aur/README.md)与 [Nix 配方](../distro/nix/README.md)。
+[CI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.github/workflows/ci.yml)执行测试，[发布准备](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.github/workflows/release-preparation.yml)生成待核验材料。发行路径分为 [crates.io 和三平台归档](../distro/README.md)、[AUR](../distro/aur/README.md)与 [Nix 配方](../distro/nix/README.md)。
 
 ### 仓库协作流程
 
-开发助手的[共享规则](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/instructions.md)、[说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/README.md)与[注册表](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/registry.toml)约束仓库工作。产品里的 Agent 使用上方的 MCP 与适配器指南。
+开发助手的[共享规则](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/instructions.md)、[说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/README.md)与[注册表](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/registry.toml)约束仓库工作。产品里的 Agent 使用上方的 MCP 与适配器指南。
 
-从[开发助手目录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.agents/README.md)选择流程和技能，使用 `cargo xtask agent list` 查看当前路由。测试、基准与交付边界见[工程手册](engineering.md)。
+从[开发助手目录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.agents/README.md)选择流程和技能，使用 `cargo xtask agent list` 查看当前路由。测试、基准与交付边界见[工程手册](engineering.md)。
 
 同一条命令的完整示例放在对应操作指南。架构页负责解释实现，验收记录保留输入、环境与局限。新增指南时在这里按用户要做的事登记，并在对应版本实跑。
 
@@ -99,8 +99,8 @@
 
 ## 历史发行说明
 
-按[旧版配对表](compatibility.md#历史组合)选择对应说明，仅用来识别保留的程序和原始副本。当前安装看[本次发行](release-0.12.4.md)。
+按[旧版配对表](compatibility.md#历史组合)选择对应说明，仅用来识别保留的程序和原始副本。当前安装看[本次发行](release-0.12.5.md)。
 
-[0.12.3 会话分支与附件](release-0.12.3.md) · [0.12.2 共用本机模型服务](release-0.12.2.md) · [0.12.1 本机项目与安装](release-0.12.1.md) · [0.12.0 委派和 IPC 13](release-0.12.md) · [0.11.0 版本配对与旧库转换](release-0.11.md)
+[0.12.4 原生 Agent 与本机模型](release-0.12.4.md) · [0.12.3 会话分支与附件](release-0.12.3.md) · [0.12.2 共用本机模型服务](release-0.12.2.md) · [0.12.1 本机项目与安装](release-0.12.1.md) · [0.12.0 委派和 IPC 13](release-0.12.md) · [0.11.0 版本配对与旧库转换](release-0.11.md)
 
 [0.10.1 团队交接与桌面升级](release-0.10.1.md) · [0.10.0 Scope 授权、TLS 与 IPC 9](release-0.10.md) · [0.9.1 传输、依赖与建库修复](release-0.9.1.md) · [0.9.0 并行执行与 IPC 5](release-0.9.0.md) · [0.8.0 核心独立升级与 IPC 4](release-0.8.0.md) · [0.7.5 跨平台桌面与版本配对](release-0.7.5.md) · [0.7.4 核心与 SDK 配对](release-0.7.4.md) · [0.7.3 投影重建与升级](release-0.7.3.md) · [0.7.2 依赖与回滚](release-0.7.2.md) · [0.7.1 依赖查询和投影](release-0.7.1.md) · [0.7.0 组合安装与旧版本切换](release-0.7.md)

@@ -8,16 +8,16 @@
 
 ### 选一份完整输入
 
-在目标架构的 Linux 上准备 Nix、可用的 `<nixpkgs>`、当前 stable Rust 与 Cargo。要复核 0.12.4，可用[对应的 Git 标签](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.4)完整检出，或从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.4)取 `mcbtodo-0.12.4-source.tar.gz` 和同名 `.sha256` 文件。后者包含配方与锁，只有部分文档，缺少完整测试夹具。复测工作流需完整 Git 检出。
+在目标架构的 Linux 上准备 Nix、可用的 `<nixpkgs>`、当前 stable Rust 与 Cargo。要复核 0.12.5，可用[对应的 Git 标签](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.5)完整检出，或从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.5)取 `mcbtodo-0.12.5-source.tar.gz` 和同名 `.sha256` 文件。后者包含配方与锁，只有部分文档，缺少完整测试夹具。复测工作流需完整 Git 检出。
 
 使用下载的构建源码包时，在下载目录的 Bash 中执行。校验或解包失败就停下，不要在旧工作树里续跑。
 
 ```bash
-archive=mcbtodo-0.12.4-source.tar.gz
+archive=mcbtodo-0.12.5-source.tar.gz
 sha256sum -c "$archive.sha256" &&
   unpack=$(mktemp -d) &&
   tar -xzf "$archive" -C "$unpack" &&
-  cd "$unpack/mcbtodo-0.12.4"
+  cd "$unpack/mcbtodo-0.12.5"
 ```
 
 ### 先确认依赖来源
@@ -35,7 +35,7 @@ nix-instantiate --eval --strict --expr 'import ./distro/nix/registry.nix ./.' &&
 
 ### 比较入口并构建
 
-留在源码根目录，确认上一步成功。首次运行需要取得带摘要的 rust-overlay 快照、工具链和构建依赖。若本机没有 `<nixpkgs>`，先按[发行工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/.github/workflows/release-preparation.yml)的 Nix 步骤准备对应快照。使用可信的构建输入，尤其不要将本地私有配置放进待打包源码。
+留在源码根目录，确认上一步成功。首次运行需要取得带摘要的 rust-overlay 快照、工具链和构建依赖。若本机没有 `<nixpkgs>`，先按[发行工作流](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/.github/workflows/release-preparation.yml)的 Nix 步骤准备对应快照。使用可信的构建输入，尤其不要将本地私有配置放进待打包源码。
 
 ```bash
 out=$(nix-build --no-out-link --expr '
@@ -49,7 +49,7 @@ out=$(nix-build --no-out-link --expr '
   "$out/bin/mcbtodo" --build-info
 ```
 
-两个入口的 `drvPath` 不同就会中止。最后一行应报告 `mcbtodo`、版本 `0.12.4`、`workspace_ipc` 为 `13`，`workspace_contract` 为 `segments-v2.plan-set-v2.vault-v1.errors-v1`。如果版本不同，先检查实际源码和构建目录，勿用 PATH 中的旧程序代验。其他版本按[配对表](../../docs/compatibility.md)核对。
+两个入口的 `drvPath` 不同就会中止。最后一行应报告 `mcbtodo`、版本 `0.12.5`、`workspace_ipc` 为 `13`，`workspace_contract` 为 `segments-v2.plan-set-v2.vault-v1.errors-v1`。如果版本不同，先检查实际源码和构建目录，勿用 PATH 中的旧程序代验。其他版本按[配对表](../../docs/compatibility.md)核对。
 
 记下打印的绝对目录。这里用了 `--no-out-link`，不创建 `result` 链接。需要长期使用时请按自己的 Nix 部署方式保留该输出，再[切换用户服务](../../deploy/systemd/README.md#从旧版或其他渠道迁移)。仅构建或更新 profile 不会切换已运行的进程。
 
@@ -61,7 +61,7 @@ out=$(nix-build --no-out-link --expr '
 
 ## Local Evaluation
 
-只想看包名、主程序和支持的平台时，在源码根目录求值。需要可用的 nixpkgs。预期 `name` 为 `mcbtodo-0.12.4`，`mainProgram` 为 `mcbtodo`，平台为开头的两项。
+只想看包名、主程序和支持的平台时，在源码根目录求值。需要可用的 nixpkgs。预期 `name` 为 `mcbtodo-0.12.5`，`mainProgram` 为 `mcbtodo`，平台为开头的两项。
 
 ```bash
 nix-instantiate --eval --strict --json --expr '

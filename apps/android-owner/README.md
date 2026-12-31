@@ -23,7 +23,7 @@
 
 ## 启动与写入
 
-[宿主入口](src/lib.rs)的 `handoff` 接收应用私有文件目录和 JSON 请求。系统文件选择器返回的 URI 只交给[文件桥](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/android-v0.17.0/android/transfer)，不能当作工作区路径。在没有旧库或历史记录的全新安装中，先发送以下启动检查请求。
+[宿主入口](src/lib.rs)的 `handoff` 接收应用私有文件目录和 JSON 请求。系统文件选择器返回的 URI 只交给[文件桥](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/android-v0.17.1/android/transfer)，不能当作工作区路径。在没有旧库或历史记录的全新安装中，先发送以下启动检查请求。
 
 ```json
 {"op":"prepare","pending":null,"has_history":false}
@@ -39,7 +39,7 @@
 
 `prepare`、`import`、`confirm` 都要求提供 `pending`，无原请求才传 `null`。读取原安装的 `has_history`，确认迁入时沿用实际历史状态。已有工作区时不能用 `import` 覆盖。用户在预览页停留期间，原库或日志可能改变，确认迁入和真正创建前都要持锁复查。
 
-Android 0.17.0 通过 [SDK 0.17.0 和进程内连接](../../docs/architecture.md)访问核心 0.12.4，使用 IPC 13。提交结果不明时保留原请求编号，重开后只查原回执。尚无回执就继续核对，不能自动重发。写入已有回执、清单刷新失败时只刷新视图。
+Android 0.17.1 通过 [SDK 0.17.1 和进程内连接](../../docs/architecture.md)访问核心 0.12.5，使用 IPC 13。提交结果不明时保留原请求编号，重开后只查原回执。尚无回执就继续核对，不能自动重发。写入已有回执、清单刷新失败时只刷新视图。
 
 ## 备份边界
 
@@ -47,7 +47,7 @@ Android 0.17.0 通过 [SDK 0.17.0 和进程内连接](../../docs/architecture.md
 
 1. **捕获快照。** [持有者](src/backup.rs)在设备记录锁下检查待查写入与本机根工作区权限，借用当前写入者在请求之间生成一致快照。不能为备份另开正在使用的库。
 2. **生成私有归档。** [备份实现](../android/native/src/handoff/backup.rs)在临时目录试恢复并核对回执。`backup` 返回 `ok: true`、`count` 和 `sha256` 时，私有归档已就绪，用户选中的文件尚未核验。
-3. **写入并回读。** [系统文件桥](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.17.0/android/transfer/src/policy.rs)核对系统选择器返回的 `content` URI、读写授权和空目标。写入、关闭、重新打开并比对摘要都成功后才显示备份结果。取消或回读失败时保留原工作区。
+3. **写入并回读。** [系统文件桥](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.17.1/android/transfer/src/policy.rs)核对系统选择器返回的 `content` URI、读写授权和空目标。写入、关闭、重新打开并比对摘要都成功后才显示备份结果。取消或回读失败时保留原工作区。
 
 ## 按失败阶段排查
 
@@ -84,4 +84,4 @@ cargo +stable test --locked --workspace --manifest-path apps/android-owner/Cargo
 )
 ```
 
-[工作台多视图与重启用例](tests/android_desk.rs)只在 Android 目标上启用，主机显示零项时仍需单独验证。继续查看[宿主构建](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.17.0/android/BUILD.md)、[Android 测试说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.17.0/android/TESTING.md)和[签名 APK 隔离设备验收](../../docs/android-device.md)。
+[工作台多视图与重启用例](tests/android_desk.rs)只在 Android 目标上启用，主机显示零项时仍需单独验证。继续查看[宿主构建](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.17.1/android/BUILD.md)、[Android 测试说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/android-v0.17.1/android/TESTING.md)和[签名 APK 隔离设备验收](../../docs/android-device.md)。

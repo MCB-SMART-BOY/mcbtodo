@@ -18,6 +18,11 @@ on:
         description: Desktop and Android version without v (empty reads Cargo.toml)
         type: string
         required: false
+      staged_desktop:
+        description: Use the single reviewed release/v<desktop_version> commit above Desktop main
+        type: boolean
+        required: false
+        default: false
       confirm:
         description: Publish only. Paste the exact CORE_SHA:DESKTOP_SHA from plan, including on resume
         type: string
@@ -50,7 +55,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: MCB-SMART-BOY/mcbtodo-desktop
-          ref: main
+          ref: ${{ inputs.staged_desktop && inputs.operation != 'audit' && format('refs/heads/release/v{0}', inputs.desktop_version) || 'main' }}
           path: mcbtodo-desktop
           fetch-depth: 0
           persist-credentials: false

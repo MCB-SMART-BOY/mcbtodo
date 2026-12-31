@@ -4,10 +4,10 @@
 
 增量输入必须基于当前视图。下例让不合法的一批更新失败，检查上一个已提交视图仍可读取。要改变真正的工作，向工作区提交经过授权的决定。
 
-在 Linux 完整检出的 [mcbtodo v0.12.4](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.4) 仓库根目录验证，应看到此用例通过。
+在 Linux 完整检出的 [mcbtodo v0.12.5](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.5) 仓库根目录验证，应看到此用例通过。
 
 ```sh
 cargo +stable test --locked -p mcbtodo-meros-adapter --lib malformed_batches_do_not_change_the_committed_view
 ```
 
-[Meros 图和只读投影](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.4/docs/meros-integration.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.4/crates/meros-adapter/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.17.0)
+[Meros 图和只读投影](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/docs/meros-integration.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.5/crates/meros-adapter/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.17.1)

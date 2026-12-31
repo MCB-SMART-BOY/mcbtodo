@@ -4,9 +4,10 @@
 
 ## 从 GitHub Actions 操作
 
-1. 在两个仓库准备新版本并合入 `main`。更新核心工作区、单独定版的 crate、SDK 与投影样例。桌面 `Cargo.toml` 必须精确指定这版 SDK。同步 Android 版本、递增的版本码、签名身份检查及第三方通知。检查[发行准备](../.agents/workflows/release.md)，提前评审所有第三方依赖变化。
-2. 打开上面的工作流，选 `main` 和 `plan`。通常留空两个版本框，工具会读两份 Cargo 清单。显式填写时用 `0.12.4` 这样的三段版本，省略 `v`。对照摘要中的版本、包顺序、四个标签和源码提交。已有标签会显示 `No publication`，计划成功仅说明检查完成。
-3. 确认要发布新版本后，再选 `publish`，将计划的 `Confirmation` 一整行中的两个提交号按 `CORE_SHA:DESKTOP_SHA` 原样填进 `confirm`。这一步会向外部写入。只接受两仓经过核对的主线及本次流程可复现的配套提交。计划本身不会更改版本或上传。
+1. 在核心仓库的 `main` 和配套桌面检出中准备新版本。更新核心工作区、单独定版的 crate、SDK 与投影样例。桌面 `Cargo.toml` 必须精确指定这版 SDK。同步 Android 版本、递增的版本码、签名身份检查及第三方通知。检查[发行准备](../.agents/workflows/release.md)，提前评审所有第三方依赖变化。
+   桌面通常使用 `main`。若新 SDK 尚未上架，把版本、Android 和文档的改动合成桌面 `main` 上的一个提交，推到 `release/v0.17.1` 这样的分支。保留上次真实的注册表摘要和核心样例。运行计划和发布时勾选 `staged_desktop` 并填 `desktop_version`。工具会在操作前核对分支尖端、唯一父提交和主线。SDK 发布后，桌面候选与自动生成的锁、样例一起快进主线，再执行完整 CI。恢复中断的发布时保留原分支和原确认值。
+2. 打开上面的工作流，选 `main` 和 `plan`。通常留空两个版本框，工具会读两份 Cargo 清单。显式填写时用 `0.12.5` 这样的三段版本，省略 `v`。对照摘要中的版本、包顺序、四个标签和源码提交。已有标签会显示 `No publication`，计划成功仅说明检查完成。
+3. 确认要发布新版本后，再选 `publish`，将计划的 `Confirmation` 一整行中的两个提交号按 `CORE_SHA:DESKTOP_SHA` 原样填进 `confirm`。这一步会向外部写入。只接受核对过的主线或上述单提交候选，以及本次流程可复现的配套提交。计划本身不会更改版本或上传。
 4. 在运行摘要查看各平台任务与公开回执。下载 `ship-运行号-尝试次数` 中的 `receipt.jsonl` 查看完整摘要值。发布成功前会重新从公开地址核对所有发行件。日后可用 `audit` 重做公开核对，两个版本框此时指定已发布标签。该检查覆盖当前 AUR 头与当前 Android 签名检查所支持的组合，历史版本请查当时的回执。
 
 ## 首次配置
@@ -27,15 +28,15 @@
 - **桌面**　根据真实核心归档和 SDK 生成 `tests/core-release.json` 与五份 Cargo 锁的必要更新。出现额外第三方变更就停止。通过桌面主线和标签构建、核对归档、发布桌面 crate 与发行页。
 - **Linux 和 Windows**　组合验证 x86_64、ARM64 的 DEB 和 RPM。由 Windows 工作流生成核心与桌面的双架构 MSIX、签名证书和来源记录，分别附加到两仓，再从公开地址进行安装验收。当前使用自签名证书。保留旧版 MSI 附件，新流程不再生成 MSI。
 - **Android**　确认两仓 Android 标签、七份锁、生产签名和双 ABI。把签名 APK 放到临时草稿，交给 GitHub 托管的 API 35 设备执行安装与恢复检查。通过后向桌面发行页追加同一 APK、来源和校验表，再清理已核对的临时草稿。
+- **AUR 和收尾**　从公开发行件生成 `mcbtodo`、`mcbtodo-bin`、`mcbtodo-desktop` 和 `mcbtodo-desktop-bin` 的配方。核对后逐仓快进并匿名回读。公开审计通过后，仅把核心两份 `PKGBUILD` 和两份 `.SRCINFO` 的必要变化同步回核心主线并等待 CI，原有标签保持不动。
 
 ## 下载与校验
 
-核心和桌面分别按平台列出安装入口。Windows 用户选 MSIX，其他 Linux 用户可直接用 tar.gz。当前 0.12.4 与 0.17.0 仍保留已有的 MSI。发行说明末尾展开「SHA-256 校验清单」，即可按文件名查看全部下载摘要。
+核心和桌面分别按平台列出安装入口。Windows 用户选 MSIX，其他 Linux 用户可直接用 tar.gz。旧版 0.12.4 与 0.17.0 仍保留已有的 MSI。发行说明末尾展开「SHA-256 校验清单」，即可按文件名查看全部下载摘要。
 
 每个仓库、每个版本只保留一个 `SHA256SUMS.json` 作为校验附件。`sha256` 将下载文件名映射到摘要，`records` 通过原文件名保存各平台的构建来源及已有的 WinGet 清单。记录中的 `data`、`ending` 和 `sha256` 用于还原并核对构建时的精确字节。查看单条记录时可用 `jq '.records["provenance-windows-msix.json"].data' SHA256SUMS.json`，请勿将重新排版的输出当作原始构建文件。
 
 `ship publish` 在两仓公开检查通过后生成清单，再下载比对，更新发行说明，按原 ID 移除已收录的散件。若网站返回的文件、摘要或正文不一致，先停止写入核对。`ship audit` 读取公开文件，独立核对程序、包和来源，不依赖维护者本机的备份。
-- **AUR 和收尾**　从公开发行件生成 `mcbtodo`、`mcbtodo-bin`、`mcbtodo-desktop` 和 `mcbtodo-desktop-bin` 的配方。核对后逐仓快进并匿名回读。公开审计通过后，仅把核心两份 `PKGBUILD` 和两份 `.SRCINFO` 的必要变化同步回核心主线并等待 CI，原有标签保持不动。
 
 ## 中断后继续
 
@@ -49,7 +50,7 @@
 
 ```sh
 cargo xtask ship plan
-cargo xtask ship audit --core-version 0.12.4 --desktop-version 0.17.0
+cargo xtask ship audit --core-version 0.12.5 --desktop-version 0.17.1
 ```
 
 正式执行使用 `cargo xtask ship publish --confirm "$CONFIRM"`。本机把 `RELEASE_TOKEN` 映射到 `GH_TOKEN`，其余变量同表。`--report` 可指定两仓以外尚不存在的 JSON Lines 文件，父目录须存在。计划和发布要求干净检出。工具在临时副本中生成配套提交，完成后本机检出可能落后于远端。

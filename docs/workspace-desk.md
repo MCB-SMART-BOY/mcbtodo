@@ -10,7 +10,7 @@ Linux 上由桌面端自动启动的附属服务可供多个已认证的本机�
 
 ## 从空库开始
 
-按[安装说明](../distro/README.md#按平台安装)安装核心 0.12.4，需要图形界面时配套使用 Desktop 0.17.0。也可分别从各自仓库构建[核心程序](../examples/README.md)和 [GPUI 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)。命令示例假定程序都在 PATH 内。练习请选新的空目录。已有 SQLite 工作区请先阅读[升级和回退](release-0.12.4.md#升级和回退)，保留原件。Markdown 库不会自动转换。
+按[安装说明](../distro/README.md#按平台安装)安装核心 0.12.5，需要图形界面时配套使用 Desktop 0.17.1。也可分别从各自仓库构建[核心程序](../examples/README.md)和 [GPUI 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)。命令示例假定程序都在 PATH 内。练习请选新的空目录。已有 SQLite 工作区请先阅读[升级和回退](release-0.12.5.md#升级和回退)，保留原件。Markdown 库不会自动转换。
 
 如果刚完成[影展练习](first-project.md)，可先在原库打开工作台。下面另建一个工作室，使用两个新的 Bash 窗口，确保核心、桌面和 jq 在 PATH 的绝对目录里。在第一个终端准备一个隔离的 HOME，把第一行输出的路径也用于第二个终端。Daemon 保持运行。
 
