@@ -1,0 +1,187 @@
+name: Release mcbtodo
+run-name: Release · ${{ inputs.operation }} · ${{ inputs.core_version || 'core manifest' }} + ${{ inputs.desktop_version || 'Desktop manifest' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Plan, audit published files, or publish/resume a reviewed pair
+        type: choice
+        default: plan
+        required: true
+        options: [plan, audit, publish]
+      core_version:
+        description: Core version without v (empty reads Cargo.toml)
+        type: string
+        required: false
+      desktop_version:
+        description: Desktop and Android version without v (empty reads Cargo.toml)
+        type: string
+        required: false
+      confirm:
+        description: Publish only. Paste the exact CORE_SHA:DESKTOP_SHA from plan, including on resume
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CORE_VERSION: ${{ inputs.core_version }}
+  DESKTOP_VERSION: ${{ inputs.desktop_version }}
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main' && github.repository == 'MCB-SMART-BOY/mcbtodo' && inputs.operation != 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - &core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: mcbtodo
+          fetch-depth: 0
+          persist-credentials: false
+      - &desktop
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MCB-SMART-BOY/mcbtodo-desktop
+          ref: main
+          path: mcbtodo-desktop
+          fetch-depth: 0
+          persist-credentials: false
+      - &build
+        name: Build the locked coordinator before supplying any release credentials
+        working-directory: mcbtodo
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked -p mcbtodo-xtask
+          cargo +stable test --locked -p mcbtodo-xtask --bin xtask ship::
+      - name: Install APK inspection tools
+        if: inputs.operation == 'audit'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get install --yes libarchive-tools desktop-file-utils rpm rpm2cpio cpio
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
+      - &arch
+        name: Provision makepkg for isolated metadata generation
+        if: inputs.operation != 'plan'
+        run: |
+          set -euo pipefail
+          image='archlinux:base-devel@sha256:b24d40a3edadc14246e3a45f250e92e4f3b64a2ba56d0ba9af91e22e3f5f9dd8'
+          docker pull "$image"
+          mkdir -p "$RUNNER_TEMP/arch"
+          cat > "$RUNNER_TEMP/arch/makepkg" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          [[ $# == 1 && "$1" == --printsrcinfo ]]
+          exec docker run --rm -i --network none --read-only --cap-drop ALL --user nobody \
+            --tmpfs /tmp:mode=1777 --workdir /tmp --env HOME=/tmp --env LC_ALL=C \
+            --entrypoint /bin/bash "$ARCH_IMAGE" -ec 'cat > PKGBUILD; exec makepkg --printsrcinfo' <PKGBUILD
+          SH
+          chmod 755 "$RUNNER_TEMP/arch/makepkg"
+          echo "ARCH_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/arch" >> "$GITHUB_PATH"
+          cd mcbtodo/distro/aur
+          ARCH_IMAGE="$image" "$RUNNER_TEMP/arch/makepkg" --printsrcinfo >/dev/null
+      - name: Inspect the source pair or independently download the public release
+        working-directory: mcbtodo
+        env:
+          OPERATION: ${{ inputs.operation }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$OPERATION" == plan || "$OPERATION" == audit ]]
+          args=("$OPERATION" --report "$RUNNER_TEMP/receipt.jsonl")
+          if [[ -n "$CORE_VERSION" ]]; then args+=("--core-version=$CORE_VERSION"); fi
+          if [[ -n "$DESKTOP_VERSION" ]]; then args+=("--desktop-version=$DESKTOP_VERSION"); fi
+          cargo xtask ship "${args[@]}"
+      - &summary
+        name: Show source IDs, build runs and public receipts
+        if: always()
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/receipt.jsonl"
+          [[ -s "$file" ]] || exit 0
+          {
+            echo '### mcbtodo'
+            echo '```text'
+            jq -r 'if .stage == "confirmation" then "Confirmation  " + .data.approval
+              elif .stage == "blocked" then "No publication  " + (.data.reasons | join(", "))
+              elif .stage == "public files" then .data.repository + "  " + (.data.count|tostring) + " files"
+              elif .stage == "workflow" then .data.url
+              elif .stage == "crate verified" then .data.package + "  " + .data.sha256
+              elif .stage == "registry preflight" then empty
+              else .stage + "  " + (.data | tostring) end' "$file"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - &receipt
+        name: Preserve receipts including interrupted operations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ship-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receipt.jsonl
+          if-no-files-found: ignore
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'MCB-SMART-BOY/mcbtodo' && inputs.operation == 'publish'
+    environment: release
+    concurrency:
+      group: mcbtodo-release
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - *core
+      - *desktop
+      - name: Check the confirmation format before provisioning
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          [[ "$CONFIRM" =~ ^[0-9a-f]{40}:[0-9a-f]{40}$ && "${CONFIRM%%:*}" == "$GITHUB_SHA" ]]
+      - *build
+      - name: Install Linux and Android build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get install --yes binutils bubblewrap cpio desktop-file-utils dpkg-dev libarchive-tools \
+            libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev rpm rpm2cpio
+          rustup target add --toolchain stable aarch64-linux-android x86_64-linux-android
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+      - *arch
+      - name: Publish or resume exactly the approved pair
+        working-directory: mcbtodo
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          AUR_KNOWN_HOSTS: ${{ vars.AUR_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          args=(publish "--confirm=$CONFIRM" --report "$RUNNER_TEMP/receipt.jsonl")
+          if [[ -n "$CORE_VERSION" ]]; then args+=("--core-version=$CORE_VERSION"); fi
+          if [[ -n "$DESKTOP_VERSION" ]]; then args+=("--desktop-version=$DESKTOP_VERSION"); fi
+          ./target/debug/xtask ship "${args[@]}"
+      - *summary
+      - *receipt

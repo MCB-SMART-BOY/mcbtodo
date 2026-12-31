@@ -262,7 +262,7 @@ pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
 
 /// Cargo resolves versioned dev dependencies when preparing each crate's
 /// lockfile. Only path-only dev dependencies disappear from the archive.
-fn order(metadata: &Value) -> Result<Vec<String>> {
+pub(crate) fn order(metadata: &Value) -> Result<Vec<String>> {
     use std::collections::{BTreeMap, BTreeSet};
     let mut graph = BTreeMap::new();
     for pkg in metadata["packages"]

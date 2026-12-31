@@ -18,16 +18,16 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 
 const REPO: &str = "MCB-SMART-BOY/mcbtodo";
-const PACKAGE: &str = "io.github.mcbsmartboy.mcbtodo";
+pub(crate) const PACKAGE: &str = "io.github.mcbsmartboy.mcbtodo";
 const GPUI: &str = "dev.gpui.mobile.GpuiActivity";
-const SIGNER: &str = "7c42cc2b276e001133a710b4742d1901f5a9aa4fba2fd083fe21de22df26b278";
+pub(crate) const SIGNER: &str = "7c42cc2b276e001133a710b4742d1901f5a9aa4fba2fd083fe21de22df26b278";
 const IMAGE: &str = "system-images;android-35;google_apis;x86_64";
 const SERIAL: &str = "emulator-5554";
 const ARCHIVE_NAME: &str = "mcbtodo-backup.tar";
 const ARCHIVE_PATH: &str = "/sdcard/Download/mcbtodo-backup.tar";
 // Current signed GPUI candidate, independent of the core package version.
-const VERSION: &str = "0.17.0";
-const VERSION_CODE: &str = "10";
+pub(crate) const VERSION: &str = "0.17.0";
+pub(crate) const VERSION_CODE: &str = "10";
 const FIRST_ITEM: &str = "Meros-Offline";
 const SECOND_ITEM: &str = "GPUI-Offline-After";
 const WIDTH: usize = 720;
@@ -123,7 +123,7 @@ fn check_signer(certs: &str, expected: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_identity(badging: &str, certs: &str) -> Result<()> {
+pub(crate) fn check_identity(badging: &str, certs: &str) -> Result<()> {
     check_signer(certs, SIGNER)?;
     for expected in [
         format!("package: name='{PACKAGE}' versionCode='{VERSION_CODE}' versionName='{VERSION}'"),

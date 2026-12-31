@@ -1,4 +1,5 @@
 name: Linux system packages
+run-name: Linux ${{ inputs.core_tag }} + ${{ inputs.desktop_tag }}
 
 on:
   workflow_dispatch:

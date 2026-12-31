@@ -1,5 +1,5 @@
 name: Android signed GPUI
-run-name: GPUI · offline workbench, backup and restore, Chinese input
+run-name: Android ${{ inputs.asset_id }} / ${{ inputs.sha256 }}
 
 on:
   workflow_dispatch:

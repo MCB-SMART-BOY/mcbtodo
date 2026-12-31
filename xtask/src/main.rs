@@ -10,6 +10,8 @@ mod recovery;
 mod release;
 #[cfg(target_os = "linux")]
 mod runner;
+#[cfg(target_os = "linux")]
+mod ship;
 #[cfg(any(target_os = "linux", windows, test))]
 mod targets;
 
@@ -69,6 +71,9 @@ enum Task {
     ShellFixture { provider: String },
     /// Check routing, formatting, dependency boundaries and short contracts.
     Quick,
+    /// Plan, audit or publish a matched core, Desktop and Android release.
+    #[cfg(target_os = "linux")]
+    Ship(ship::Args),
     /// Provision sandbox dependencies on disposable GitHub-hosted runners only.
     #[cfg(target_os = "linux")]
     SetupRunner {
@@ -332,6 +337,8 @@ fn main() -> Result<()> {
         Task::AndroidDevice(args) => android_device::run(args),
         #[cfg(target_os = "linux")]
         Task::CheckClients => clients::check(root),
+        #[cfg(target_os = "linux")]
+        Task::Ship(args) => ship::run(root, args),
         Task::Quick => engineering::verify(root, Profile::Quick),
         Task::Verify => engineering::verify(root, Profile::Verify),
         Task::Ci => engineering::verify(root, Profile::Ci),

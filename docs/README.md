@@ -95,6 +95,8 @@
 
 [返回项目首页](../README.md)
 
+[两仓发布与中断恢复](ship.md)介绍 GitHub Actions 与 `cargo xtask ship`。
+
 ## 历史发行说明
 
 按[旧版配对表](compatibility.md#历史组合)选择对应说明，仅用来识别保留的程序和原始副本。当前安装看[本次发行](release-0.12.4.md)。
