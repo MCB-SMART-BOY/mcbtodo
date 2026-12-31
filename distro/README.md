@@ -49,8 +49,10 @@ Linux 上可在仓库根目录运行 `cargo build --locked --release -p mcbtodo 
 | RPM 发行版 | `sudo dnf install ./mcbtodo-0.12.4-1.x86_64.rpm`。ARM64 使用 `aarch64` |
 | 多用户 Nix | 用 [Nix 配方](nix/README.md)从本次发行源码构建核心 |
 | 其他 Linux | 按 `uname -m` 选择 `x86_64` 或 `aarch64`，可在独立目录试用 |
-| Windows | `mcbtodo-cli-windows-<架构>.zip` |
+| Windows | [CLI MSIX 通用包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.4/mcbtodo-cli-windows.msixbundle)自动匹配 x64 或 ARM64，安装前请[核对自签名证书](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/distro/windows/README.md#先核对签名)。便携版用 `mcbtodo-cli-windows-<架构>.zip` |
 | Android | 正式工作台自带本地核心。请按[应用 ID 选择迁移方式](../apps/android/README.md)，公开旧版可同签名覆盖安装，`.preview` 和 Desktop Lab 各自迁出。请勿先卸载或清除数据 |
+
+**Windows 安装**　只用图形界面时，选择[桌面通用包](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.17.0/mcbtodo-desktop-windows.msixbundle)即可，它已含核心。另装 CLI 后可在新终端中运行 `mcbtodo --version`。两款 MSIX 使用同一份[公钥证书](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.4/mcbtodo-windows-msix.cer)，请先核对文件和对应发行页的 `SHA256SUMS-windows-msix`。仅在确认来源且有权管理设备信任时按[安装步骤](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/distro/windows/README.md)操作。安装后可分别管理两个应用的命令别名或移除其中一个。请将工作区和备份保存在应用目录和 `AppData` 之外。
 
 **已有 Mac 安装请保留配套程序。** 新版不再发布 macOS 包。历史版本的下载与校验文件仍在[核心 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) 和 [Desktop 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0)。Apple Silicon 用户可参考[社区源码构建](../docs/engineering.md#在-mac-上编译核心)。
 

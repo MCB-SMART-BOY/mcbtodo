@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Linux 终端 | [核心 0.12.4](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.4) | 同一个 `mcbtodo` 提供命令行、TUI、MCP 和服务。单进程先试[影展](first-project.md)，跨进程时再启动 `serve` |
 | Linux 桌面 | 核心 0.12.4 和 [Desktop 0.17.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) | 核实[服务实际路径](../deploy/systemd/README.md)，更新服务后重启。远端客户端还要核对 [TLS 和具名会话](scope-authorization.md#同机跨账号与跨设备) |
-| Windows | 同架构的核心 0.12.4 和 Desktop 0.17.0 | 便携核心放在桌面程序旁。Windows Desktop MSI 默认含私有核心，Windows 工作区放在本机 NTFS 卷。由桌面启动私有子进程，不需要 Linux 服务 |
+| Windows | 同架构的核心 0.12.4 和 Desktop 0.17.0 | [Desktop MSIX](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/distro/windows/README.md) 自带核心。使用终端时另装 CLI。旧 MSI 默认含核心，ZIP 需将核心放在桌面程序旁。工作区放在应用目录外的本机 NTFS 卷上。桌面启动私有子进程 |
 | Android | [Android 0.17.0 正式签名 APK](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.17.0) | 已包含核心，数据保存在手机。GPUI 0.12.0、0.13.0、0.14.0 和 0.15.0 先导出、核验备份再[同签名覆盖](release-0.12.4.md#android)。旧原生版与预览版先[核对应用 ID](../apps/android/README.md) |
 | 自己编写客户端 | [mcbtodo-client 0.17.0](https://crates.io/crates/mcbtodo-client/0.17.0) 和核心 0.12.4 | 重新编译。先做[只读连接](client-sdk.md)，再试写入和丢回执后的恢复 |
 | 可选邮件来源 | [mcbmail 0.2.0](https://github.com/MCB-SMART-BOY/mcbmail/releases/tag/v0.2.0) | Linux 上由[资料服务](vault-sources.md)单独授权。资料协议与工作区 IPC 分开检查 |
