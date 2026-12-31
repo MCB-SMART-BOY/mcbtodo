@@ -43,14 +43,7 @@ fn preflight(pair: &Pair) -> Result<()> {
                 "existing release is not owned by ship"
             );
         }
-        for name in [p.tag(), pair.android_tag()] {
-            let tag = actions::owned_tag(p, &name)?;
-            ensure!(
-                tag.as_ref().is_none_or(|h| h == &p.sha),
-                "{} {name} is already published at another revision",
-                p.repo
-            );
-        }
+        actions::check_tag_pair(pair, p)?;
     }
     let missing: Vec<_> = SECRETS
         .iter()
@@ -125,9 +118,10 @@ fn prepare(pair: &Pair, p: &Product, run: u64) -> Result<()> {
 
 fn publish(pair: &Pair, p: &Product, prior: checks::Table) -> Result<checks::Table> {
     let tag = p.tag();
-    actions::tag(pair, p, &tag)?;
+    actions::release_tags(pair, p)?;
     let run = if p.repo == CORE {
         actions::pushed(pair, p, "android.yml", &tag, 1)?;
+        actions::pushed(pair, p, "android.yml", &pair.android_tag(), 1)?;
         actions::pushed(pair, p, "release-preparation.yml", &tag, 8)?
     } else {
         actions::pushed(pair, p, "ci.yml", &tag, 5)?

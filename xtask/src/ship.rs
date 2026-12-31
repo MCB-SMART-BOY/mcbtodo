@@ -11,6 +11,8 @@ mod io;
 mod publish;
 mod registry;
 mod windows;
+#[cfg(test)]
+mod workflow;
 
 use anyhow::{Context, Result, ensure};
 use clap::ValueEnum;
@@ -237,11 +239,11 @@ fn plan(pair: &Pair) -> Result<()> {
         json!(packages.iter().map(|p| p.stem()).collect::<Vec<_>>()),
     )?;
     pair.record("steps",json!([
-        "Core CI + Android / v tag / Linux + Windows + Nix + source",
+        "Core CI / atomic version + Android tags / Android CI + Linux + Windows + Nix + source",
         "crates.io in dependency order / core release",
-        "Desktop SDK locks + core fixture / CI / v tag / crates.io / Desktop release",
+        "Desktop SDK locks + core fixture / CI / atomic version + Android tags / crates.io / Desktop release",
         "Linux DEB + RPM / native Windows MSIX x64 + ARM64 / public install",
-        "Android tags / SDK build / original signing key / private upload / API 35 / public APK",
+        "Recheck both tag pairs / SDK build / original signing key / private upload / API 35 / public APK",
         "AUR source + binary x 2 / independent public audit / mirror verified core recipes"
     ]))?;
     if pair.desktop.version != crate::android_device::VERSION {

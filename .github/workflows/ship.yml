@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Plan, audit published files, or publish/resume a reviewed pair
+        description: 'publish includes the plan and release approval. plan and audit are read-only'
         type: choice
         default: plan
         required: true
@@ -24,7 +24,7 @@ on:
         required: false
         default: false
       confirm:
-        description: Publish only. Paste the exact CORE_SHA:DESKTOP_SHA from plan, including on resume
+        description: 'Leave empty for a new release. For a separate resume use the original CORE_SHA:DESKTOP_SHA'
         type: string
         required: false
       coordinator:
@@ -45,9 +45,12 @@ env:
 
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/main' && github.repository == 'MCB-SMART-BOY/mcbtodo' && inputs.operation != 'publish'
+    if: github.ref == 'refs/heads/main' && github.repository == 'MCB-SMART-BOY/mcbtodo'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      confirmation: ${{ steps.sources.outputs.confirmation }}
+      desktop_sha: ${{ steps.sources.outputs.desktop_sha }}
     steps:
       - &core
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,11 +58,10 @@ jobs:
           path: mcbtodo
           fetch-depth: 0
           persist-credentials: false
-      - &desktop
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: MCB-SMART-BOY/mcbtodo-desktop
-          ref: ${{ inputs.staged_desktop && inputs.operation != 'audit' && format('refs/heads/release/v{0}', inputs.desktop_version) || 'main' }}
+          ref: ${{ inputs.staged_desktop && inputs.operation != 'audit' && format('refs/heads/release/v{0}', inputs.desktop_version) || 'refs/heads/main' }}
           path: mcbtodo-desktop
           fetch-depth: 0
           persist-credentials: false
@@ -82,7 +84,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
       - &arch
         name: Provision makepkg for isolated metadata generation
-        if: inputs.operation != 'plan'
+        if: inputs.operation == 'audit' || github.job == 'publish'
         run: |
           set -euo pipefail
           image='archlinux:base-devel@sha256:b24d40a3edadc14246e3a45f250e92e4f3b64a2ba56d0ba9af91e22e3f5f9dd8'
@@ -102,17 +104,53 @@ jobs:
           cd mcbtodo/distro/aur
           ARCH_IMAGE="$image" "$RUNNER_TEMP/arch/makepkg" --printsrcinfo >/dev/null
       - name: Inspect the source pair or independently download the public release
+        if: inputs.operation != 'publish' || inputs.confirm == ''
         working-directory: mcbtodo
         env:
           OPERATION: ${{ inputs.operation }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$OPERATION" == plan || "$OPERATION" == audit ]]
-          args=("$OPERATION" --report "$RUNNER_TEMP/receipt.jsonl")
+          case "$OPERATION" in
+            publish|plan) mode=plan ;;
+            audit) mode=audit ;;
+            *) exit 1 ;;
+          esac
+          args=("$mode" --report "$RUNNER_TEMP/receipt.jsonl")
           if [[ -n "$CORE_VERSION" ]]; then args+=("--core-version=$CORE_VERSION"); fi
           if [[ -n "$DESKTOP_VERSION" ]]; then args+=("--desktop-version=$DESKTOP_VERSION"); fi
           cargo xtask ship "${args[@]}"
+      - name: Pin both commits before requesting release approval
+        id: sources
+        if: inputs.operation == 'publish'
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          COORDINATOR: ${{ inputs.coordinator }}
+        run: |
+          set -euo pipefail
+          [[ "$(git -C mcbtodo rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          if [[ -z "$CONFIRM" ]]; then
+            [[ -z "$COORDINATOR" ]] || { echo 'A repair needs the original confirmation.' >&2; exit 1; }
+            CONFIRM=$(jq -ers '
+              if any(.stage == "blocked") then error("Blocked plan. Check the summary or resume the original run.")
+              else map(select(.stage == "confirmation")) | select(length == 1) | .[0].data.approval end
+            ' "$RUNNER_TEMP/receipt.jsonl")
+            [[ "$CONFIRM" == "$GITHUB_SHA:$(git -C mcbtodo-desktop rev-parse HEAD)" ]]
+          fi
+          [[ "$CONFIRM" =~ ^[0-9a-f]{40}:[0-9a-f]{40}$ ]]
+          if [[ -z "$COORDINATOR" ]]; then
+            [[ "${CONFIRM%%:*}" == "$GITHUB_SHA" ]]
+          else
+            [[ "$COORDINATOR" == "$GITHUB_SHA" && "${CONFIRM%%:*}" != "$GITHUB_SHA" ]]
+          fi
+          echo "confirmation=$CONFIRM" >> "$GITHUB_OUTPUT"
+          echo "desktop_sha=${CONFIRM#*:}" >> "$GITHUB_OUTPUT"
+          {
+            echo '### Sources for release approval'
+            echo "- [Core ${CONFIRM%%:*}](https://github.com/MCB-SMART-BOY/mcbtodo/commit/${CONFIRM%%:*})"
+            echo "- [Desktop ${CONFIRM#*:}](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/commit/${CONFIRM#*:})"
+            if [[ -n "$COORDINATOR" ]]; then echo "- Coordinator $COORDINATOR"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - &summary
         name: Show source IDs, build runs and public receipts
         if: always()
@@ -137,12 +175,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ship-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ship-${{ github.job == 'inspect' && inputs.operation == 'publish' && 'plan-' || '' }}${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/receipt.jsonl
           if-no-files-found: ignore
 
   publish:
-    if: github.ref == 'refs/heads/main' && github.repository == 'MCB-SMART-BOY/mcbtodo' && inputs.operation == 'publish'
+    needs: inspect
+    if: github.ref == 'refs/heads/main' && github.repository == 'MCB-SMART-BOY/mcbtodo' && inputs.operation == 'publish' && needs.inspect.outputs.confirmation != ''
     environment: release
     concurrency:
       group: mcbtodo-release
@@ -151,18 +190,20 @@ jobs:
     timeout-minutes: 350
     steps:
       - *core
-      - *desktop
-      - name: Check the confirmation format before provisioning
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MCB-SMART-BOY/mcbtodo-desktop
+          ref: ${{ needs.inspect.outputs.desktop_sha }}
+          path: mcbtodo-desktop
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the approved checkouts before provisioning
         env:
-          CONFIRM: ${{ inputs.confirm }}
-          COORDINATOR: ${{ inputs.coordinator }}
+          CONFIRM: ${{ needs.inspect.outputs.confirmation }}
         run: |
-          [[ "$CONFIRM" =~ ^[0-9a-f]{40}:[0-9a-f]{40}$ ]]
-          if [[ -z "$COORDINATOR" ]]; then
-            [[ "${CONFIRM%%:*}" == "$GITHUB_SHA" ]]
-          else
-            [[ "$COORDINATOR" == "$GITHUB_SHA" && "${CONFIRM%%:*}" != "$GITHUB_SHA" ]]
-          fi
+          set -euo pipefail
+          [[ "$(git -C mcbtodo rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git -C mcbtodo-desktop rev-parse HEAD)" == "${CONFIRM#*:}" ]]
       - *build
       - name: Install Linux and Android build dependencies
         run: |
@@ -183,7 +224,7 @@ jobs:
       - name: Publish or resume exactly the approved pair
         working-directory: mcbtodo
         env:
-          CONFIRM: ${{ inputs.confirm }}
+          CONFIRM: ${{ needs.inspect.outputs.confirmation }}
           COORDINATOR: ${{ inputs.coordinator }}
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

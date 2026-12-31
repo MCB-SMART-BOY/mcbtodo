@@ -283,8 +283,7 @@ pub(super) fn verify(pair: &Pair, dir: &Path, crates: &Table) -> Result<()> {
 
 pub(super) fn ship(pair: &Pair, crates: &Table) -> Result<()> {
     for p in [&pair.core, &pair.desktop] {
-        actions::tag(pair, p, &pair.android_tag())?;
+        actions::verify_release_tags(pair, p)?;
     }
-    actions::pushed(pair, &pair.core, "android.yml", &pair.android_tag(), 1)?;
     draft::deliver(pair, crates)
 }

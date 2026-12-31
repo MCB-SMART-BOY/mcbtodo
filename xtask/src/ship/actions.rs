@@ -5,9 +5,13 @@ use std::{
     collections::BTreeSet,
     fs,
     path::Path,
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
+
+mod tags;
+pub(super) use tags::{check_tag_pair, release_tags, verify_release_tags};
 
 pub(super) fn main_sha(p: &Product) -> Result<String> {
     let head = get(&format!("repos/{}/git/ref/heads/main", p.repo))?;
@@ -28,7 +32,12 @@ pub(super) fn main_at(p: &Product, sha: &str) -> Result<()> {
     Ok(())
 }
 
-fn tag_target(p: &Product, tag: &str, coordinated: bool) -> Result<Option<String>> {
+struct Tag {
+    object: String,
+    commit: String,
+}
+
+fn tag_target(p: &Product, tag: &str, coordinated: bool) -> Result<Option<Tag>> {
     let refs = get(&format!("repos/{}/git/matching-refs/tags/{tag}", p.repo))?;
     let name = format!("refs/tags/{tag}");
     let Some(r) = refs
@@ -60,25 +69,28 @@ fn tag_target(p: &Product, tag: &str, coordinated: bool) -> Result<Option<String
         object["type"] == "commit" && checked_hex(sha, 40),
         "expected a commit"
     );
-    Ok(Some(sha.to_owned()))
+    Ok(Some(Tag {
+        object: field(&r["object"], "sha")?.to_owned(),
+        commit: sha.to_owned(),
+    }))
 }
 
 pub(super) fn owned_tag(p: &Product, tag: &str) -> Result<Option<String>> {
-    tag_target(p, tag, true)
+    Ok(tag_target(p, tag, true)?.map(|tag| tag.commit))
 }
 
 pub(super) fn require_tag(p: &Product, tag: &str) -> Result<()> {
     ensure!(
-        tag_target(p, tag, false)?.as_deref() == Some(&p.sha),
+        tag_target(p, tag, false)?.is_some_and(|tag| tag.commit == p.sha),
         "{} {tag} is missing or points elsewhere",
         p.repo
     );
     Ok(())
 }
 
-pub(super) fn push(p: &Product, refspec: &str) -> Result<()> {
-    run(child("git")
-        .current_dir(&p.root)
+fn push_command(p: &Product) -> Result<Command> {
+    let mut cmd = child("git");
+    cmd.current_dir(&p.root)
         .env("GH_TOKEN", secret("GH_TOKEN")?)
         .args([
             "-c",
@@ -88,66 +100,14 @@ pub(super) fn push(p: &Product, refspec: &str) -> Result<()> {
             "push",
             "--no-follow-tags",
             "--porcelain",
-            &format!("https://github.com/{}.git", p.repo),
-            refspec,
-        ]))
+        ]);
+    Ok(cmd)
 }
 
-pub(super) fn tag(pair: &Pair, p: &Product, tag: &str) -> Result<()> {
-    p.require_clean()?;
-    main_at(p, p.main_revision())?;
-    let existing = owned_tag(p, tag)?;
-    let reference = format!("refs/tags/{tag}");
-    if let Some(ref other) = existing {
-        ensure!(
-            other == &p.sha,
-            "{} {tag} belongs to a different commit. Never retag.",
-            p.repo
-        );
-        if git(&p.root, &["tag", "--list", tag])?.is_empty() {
-            git(
-                &p.root,
-                &[
-                    "fetch",
-                    "--no-tags",
-                    &format!("https://github.com/{}.git", p.repo),
-                    &format!("{reference}:{reference}"),
-                ],
-            )?;
-        }
-    } else {
-        ensure!(
-            git(&p.root, &["tag", "--list", tag])?.is_empty(),
-            "unexpected local tag {tag}"
-        );
-        git(
-            &p.root,
-            &[
-                "tag",
-                "-a",
-                tag,
-                &p.sha,
-                "-m",
-                &format!("mcbtodo ship {tag}"),
-            ],
-        )?;
-        let result = push(p, &format!("{reference}:{reference}"));
-        if result.is_err() {
-            require_tag(p, tag).context("tag push was not confirmed. Inspect before resuming")?;
-        }
-    }
-    ensure!(
-        git(&p.root, &["rev-parse", &format!("{reference}^{{commit}}")])? == p.sha,
-        "local tag mismatch"
-    );
-    ensure!(
-        owned_tag(p, tag)?.as_deref() == Some(&p.sha),
-        "annotated tag {tag} changed"
-    );
-    pair.record(
-        "tag verified",
-        json!({"repo":p.repo,"tag":tag,"reused":existing.is_some()}),
-    )
+pub(super) fn push(p: &Product, refspec: &str) -> Result<()> {
+    run(push_command(p)?
+        .arg(format!("https://github.com/{}.git", p.repo))
+        .arg(refspec))
 }
 
 struct Workflow<'a> {
