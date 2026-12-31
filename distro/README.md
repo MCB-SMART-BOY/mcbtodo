@@ -18,7 +18,7 @@ Linux 上可在仓库根目录运行 `cargo build --locked --release -p mcbtodo 
 
 ### 选择安装包
 
-从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.5)选择与目标系统和架构匹配的归档，在页末展开「SHA-256 校验清单」按文件名比对。脚本可用[核心清单](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.5/SHA256SUMS.json)中的 `sha256` 字段核对。桌面应用和 Android 工作台都从 [Desktop 0.17.1 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.17.1)下载。
+从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.5)选择与目标系统和架构匹配的归档，点页末的「SHA-256 校验清单」，按文件名比对摘要。脚本可用[核心清单](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.5/SHA256SUMS.json)中的 `sha256` 字段核对。桌面应用和 Android 工作台都从 [Desktop 0.17.1 发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.17.1)下载。
 
 | 需求 | 发行文件与使用方式 |
 | --- | --- |

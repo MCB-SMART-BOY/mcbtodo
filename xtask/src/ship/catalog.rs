@@ -1,6 +1,5 @@
-//! One readable download index per release. The first section is the same
-//! name → SHA-256 table displayed on the release page. The remaining records
-//! retain the original build evidence, including signed Windows line endings.
+//! The release page links to one index. It lists file digests first, followed
+//! by the original build records, including signed Windows line endings.
 mod finalize;
 mod notes;
 #[cfg(test)]
@@ -17,6 +16,7 @@ use std::{
 
 pub(super) use finalize::finish;
 pub(super) use notes::{matches_notes, notes};
+const MAX_INDEX_BYTES: u64 = 4 * 1024 * 1024;
 pub(super) const NAME: &str = "SHA256SUMS.json";
 
 #[derive(Serialize, Deserialize)]
@@ -198,7 +198,7 @@ pub(super) fn restore(p: &Product, sdk: &str, dir: &Path) -> Result<()> {
         return Ok(());
     }
     ensure!(
-        file.metadata()?.len() <= 4 * 1024 * 1024,
+        file.metadata()?.len() <= MAX_INDEX_BYTES,
         "oversized release index"
     );
     let names = checks::names(dir)?;
@@ -255,7 +255,7 @@ pub(crate) fn linux_inputs(
         return Ok(());
     }
     ensure!(
-        file.symlink_metadata()?.is_file() && file.metadata()?.len() <= 4 * 1024 * 1024,
+        file.symlink_metadata()?.is_file() && file.metadata()?.len() <= MAX_INDEX_BYTES,
         "invalid Linux release index"
     );
     let c: Catalog = serde_json::from_slice(&fs::read(file)?)?;

@@ -230,16 +230,12 @@ pub(super) fn supplement(p: &Product, dir: &Path, files: &BTreeSet<String>) -> R
 }
 
 pub(super) fn notes(p: &Product, pair: &Pair) -> String {
-    catalog::notes(p, pair, None)
+    catalog::notes(p, pair, false)
 }
 
 pub(super) fn owned(p: &Product, pair: &Pair, r: &Value) -> Result<bool> {
     if r["body"] == notes(p, pair) {
         return Ok(true);
-    }
-    let existing = index(r)?;
-    if !existing.contains_key(catalog::NAME) {
-        return Ok(false);
     }
     catalog::matches_notes(p, pair, r)
 }

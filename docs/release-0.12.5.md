@@ -6,7 +6,7 @@
 
 - **Windows**　[桌面通用 MSIX](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/download/v0.17.1/mcbtodo-desktop-windows.msixbundle) 已含核心。单独使用终端时可选 [CLI 通用 MSIX](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.12.5/mcbtodo-cli-windows.msixbundle)。安装前先按[签名说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/v0.17.1/distro/windows/README.md)核对本次构建的自签名证书。上版的证书仅适用于上次签发的安装包。
 - **Linux**　优先使用发行版的 DEB、RPM 或 Arch 配方。其他发行版可按[安装指南](../distro/README.md#按平台安装)取同架构的核心与桌面 tar.gz。
-- **核对下载**　在对应发行页末尾展开 SHA-256 校验清单，按文件名查找。脚本可直接读取该页的 `SHA256SUMS.json`。
+- **核对下载**　点发行页末尾的「SHA-256 校验清单」，按文件名查找摘要。脚本可直接读取该页的 `SHA256SUMS.json`。
 
 ## 升级和回退
 

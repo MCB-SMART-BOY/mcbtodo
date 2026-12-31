@@ -24,7 +24,7 @@ fn sample() -> Result<Pair> {
 }
 
 #[test]
-fn release_table_keeps_installers_and_excludes_zip_files_and_loose_records() -> Result<()> {
+fn release_index_keeps_installers_and_excludes_zip_files_and_loose_records() -> Result<()> {
     let pair = sample()?;
     for p in [&pair.core, &pair.desktop] {
         for legacy in [true, false] {
@@ -50,17 +50,15 @@ fn release_table_keeps_installers_and_excludes_zip_files_and_loose_records() -> 
             names.remove("unrelated.txt");
             names.remove("mcbtodo-windows-msix.cer");
             assert!(layout.check_names(&names).is_err());
-            let hashes = layout
-                .downloads
-                .iter()
-                .map(|n| (n.clone(), "a".repeat(64)))
-                .collect();
-            let body = notes(p, &pair, Some(&hashes));
-            assert!(!body.contains(".zip"));
-            assert!(body.ends_with("</details>") && body.contains("SHA256SUMS.json"));
             for n in &layout.downloads {
-                assert_eq!(body.matches(&format!("  {n}\n")).count(), 1);
+                fs::write(p.dist.join(n), n)?;
             }
+            for n in &layout.records {
+                fs::write(p.dist.join(n), "{}")?;
+            }
+            let index = Catalog::build(p, &layout, &p.dist)?;
+            assert_eq!(index.sha256, checks::hashes(&p.dist, &layout.downloads)?);
+            assert_eq!(index.sha256.len(), layout.downloads.len());
         }
     }
     Ok(())
@@ -111,35 +109,76 @@ fn raw_build_records_round_trip_including_powershell_and_winget() -> Result<()> 
     Ok(())
 }
 
+fn assert_single_table(body: &str, rows: usize) {
+    for forbidden in ["<details", "<summary", "```", ".zip", "/blob/main/"] {
+        assert!(!body.contains(forbidden), "{forbidden}");
+    }
+    let table = body
+        .split("\n\n")
+        .filter(|part| part.starts_with('|'))
+        .collect::<Vec<_>>();
+    assert_eq!(table.len(), 1);
+    assert!(table[0].starts_with("| 平台 | 下载 |\n| --- | --- |\n"));
+    assert_eq!(table[0].lines().count(), rows + 2);
+    for row in table[0].lines() {
+        assert!(row.ends_with('|') && row.matches('|').count() == 3, "{row}");
+    }
+}
+
 #[test]
-fn original_release_notes_only_link_to_installer_names_in_the_right_repository() -> Result<()> {
+fn linux_pairs_share_the_architecture_and_format_on_each_row() -> Result<()> {
+    let pair = sample()?;
+    let body = assets::notes(&pair.desktop, &pair);
+    for (cpu, deb, rpm) in [("x64", "amd64", "x86_64"), ("ARM64", "arm64", "aarch64")] {
+        for (label, suffix) in [
+            ("DEB", format!("_{deb}.deb)")),
+            ("RPM", format!(".{rpm}.rpm)")),
+            ("tar.gz", format!("-{rpm}.tar.gz)")),
+        ] {
+            let prefix = format!("| Linux {cpu} · {label} | [核心](");
+            let row = body
+                .lines()
+                .find(|row| row.starts_with(&prefix))
+                .context("Linux row missing")?;
+            assert_eq!(row.matches(&suffix).count(), 2);
+            let (cli, desk) = row
+                .split_once(" · [桌面](")
+                .context("missing Desktop link")?;
+            assert!(cli.contains(&format!("/{CORE}/releases/download/")));
+            assert!(desk.contains(&format!("/{DESKTOP}/releases/download/")));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn release_links_match_their_repository_stage_and_target() -> Result<()> {
     let pair = sample()?;
     let core = Layout::new(&pair.core, &pair.sdk, false);
     let desktop = Layout::new(&pair.desktop, &pair.sdk, false);
-    for (p, layout) in [(&pair.core, &core), (&pair.desktop, &desktop)] {
-        let rows: checks::Table = layout
-            .downloads
-            .iter()
-            .map(|n| (n.clone(), "1".repeat(64)))
-            .collect();
-        let body = notes(p, &pair, Some(&rows));
-        let (front, appendix) = body.split_once("<details>").unwrap();
-        assert!(!front.contains("SHA256") && !front.contains(&"1".repeat(64)));
-        assert_eq!(appendix.matches(NAME).count(), 1);
-        assert!(front.contains(".msixbundle") && front.contains(".cer"));
-        assert_eq!(front.contains(".apk"), p.repo != CORE);
+    for p in [&pair.core, &pair.desktop] {
+        let body = notes(p, &pair, true);
+        assert_single_table(&body, if p.repo == CORE { 6 } else { 9 });
         assert_eq!(
-            front.matches(".tar.gz)").count(),
-            if p.repo == CORE { 2 } else { 4 }
+            body.contains(&format!("IPC {}", mcbtodo_client::WORKSPACE_IPC)),
+            p.repo == CORE
         );
-        let rendered = appendix
-            .split_once("```text\n")
-            .unwrap()
-            .1
-            .split_once("```")
-            .unwrap()
-            .0;
-        assert_eq!(checks::parse(rendered)?, rows);
+        assert_eq!(body.matches(NAME).count(), 1);
+        assert!(body.ends_with(&format!("/{NAME})")));
+        assert!(body.contains("自签名证书") && body.contains(".cer)"));
+        assert!(body.contains(".msixbundle)"));
+        assert_eq!(body.contains(".apk)"), p.repo != CORE);
+        assert_eq!(body.contains("卸载会删除本机工作区"), p.repo != CORE);
+        let pending = assets::notes(p, &pair);
+        assert_single_table(&pending, if p.repo == CORE { 3 } else { 6 });
+        for unavailable in [".apk)", ".msixbundle)", ".cer)", NAME, "aur.archlinux.org"] {
+            assert!(!pending.contains(unavailable), "{unavailable}");
+        }
+        let linux_count = if p.repo == CORE { 2 } else { 4 };
+        for fmt in [".tar.gz)", ".deb)", ".rpm)"] {
+            assert_eq!(body.matches(fmt).count(), linux_count);
+            assert_eq!(pending.matches(fmt).count(), linux_count);
+        }
         let mut links = BTreeSet::new();
         for part in body.split("](").skip(1) {
             let (url, _) = part.split_once(')').unwrap();
@@ -157,20 +196,46 @@ fn original_release_notes_only_link_to_installer_names_in_the_right_repository()
             assert!(files.downloads.contains(file) || (file == NAME && product.repo == p.repo));
             assert!(links.insert(url));
         }
-        let assets = layout
-            .downloads
-            .iter()
-            .chain(std::iter::once(&NAME.to_string()))
-            .enumerate()
-            .map(|(i, n)| {
-                json!({
-                    "id": i + 1, "name":n, "state":"uploaded", "size":1,
-                    "digest":format!("sha256:{}", "1".repeat(64))
-                })
-            })
-            .collect::<Vec<_>>();
+    }
+    Ok(())
+}
+
+#[test]
+fn resume_compares_the_manifest_with_the_published_files() -> Result<()> {
+    let pair = sample()?;
+    for p in [&pair.core, &pair.desktop] {
+        let layout = Layout::new(p, &pair.sdk, false);
+        for n in &layout.downloads {
+            fs::write(p.dist.join(n), n)?;
+        }
+        for n in &layout.records {
+            fs::write(p.dist.join(n), "{}")?;
+        }
+        let index = Catalog::build(p, &layout, &p.dist)?;
+        let file = p.dist.join(NAME);
+        fs::write(&file, serde_json::to_vec_pretty(&index)?)?;
+        let body = notes(p, &pair, true);
+        let mut assets = Vec::new();
+        for (i, (n, hash)) in index.sha256.iter().enumerate() {
+            assert!(!body.contains(hash));
+            assets.push(json!({
+                "id": i + 1, "name": n, "state": "uploaded", "size": n.len(),
+                "digest": format!("sha256:{hash}"),
+            }));
+        }
         let mut release = json!({"body":body,"assets":assets});
+        assert!(!assets::owned(p, &pair, &release)?);
+        assets.push(json!({
+            "id": 99, "name": NAME, "state": "uploaded", "size": file.metadata()?.len(),
+            "digest": format!("sha256:{}",digest(&file)?),
+        }));
+        release["assets"] = json!(assets);
         assert!(assets::owned(p, &pair, &release)?);
+        release["assets"][0]["digest"] = json!(format!("sha256:{}", "2".repeat(64)));
+        assert!(!assets::owned(p, &pair, &release)?);
+        release["assets"] = json!(assets);
+        fs::write(&file, b"{}")?;
+        assert!(assets::owned(p, &pair, &release).is_err());
         release["body"] = json!("manually updated notes");
         assert!(!assets::owned(p, &pair, &release)?);
     }

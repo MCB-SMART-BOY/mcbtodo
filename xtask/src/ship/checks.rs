@@ -81,6 +81,17 @@ pub(super) fn check(dir: &Path, sums: &str, files: &BTreeSet<String>) -> Result<
     Ok(rows)
 }
 
+pub(super) fn linux_packages(p: &Product, cpu: &str) -> [(&'static str, String); 3] {
+    let version = &p.version;
+    let name = p.repo.split_once('/').unwrap().1;
+    let deb = if cpu == "x86_64" { "amd64" } else { "arm64" };
+    [
+        ("DEB", format!("{name}_{version}-1_{deb}.deb")),
+        ("RPM", format!("{name}-{version}-1.{cpu}.rpm")),
+        ("tar.gz", format!("{name}-linux-{cpu}.tar.gz")),
+    ]
+}
+
 fn filenames(p: &Product, sdk: &str) -> BTreeSet<String> {
     let version = &p.version;
     let name = p.repo.split_once('/').unwrap().1;
@@ -89,12 +100,7 @@ fn filenames(p: &Product, sdk: &str) -> BTreeSet<String> {
         files.insert(format!("mcbtodo-client-{sdk}.tar.gz"));
     }
     for cpu in ARCHES {
-        let deb = if cpu == "x86_64" { "amd64" } else { "arm64" };
-        files.extend([
-            format!("{name}_{version}-1_{deb}.deb"),
-            format!("{name}-{version}-1.{cpu}.rpm"),
-            format!("{name}-linux-{cpu}.tar.gz"),
-        ]);
+        files.extend(linux_packages(p, cpu).map(|(_, file)| file));
         if p.repo == CORE {
             files.insert(format!("provenance-core-packages-linux-{cpu}.json"));
         }

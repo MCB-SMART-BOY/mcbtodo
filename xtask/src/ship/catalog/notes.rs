@@ -1,101 +1,157 @@
 use super::*;
 use std::fmt::Write;
 
-pub(in crate::ship) fn notes(p: &Product, pair: &Pair, files: Option<&checks::Table>) -> String {
-    let core = p.repo == CORE;
-    let tag = p.tag();
-    let name = p.repo.split_once('/').unwrap().1;
-    let link = format!("https://github.com/{}/releases/download/{tag}", p.repo);
-    let desk = format!("https://github.com/{}", super::super::DESKTOP);
-    let cli = format!(
-        "https://github.com/{CORE}/releases/download/{}",
-        pair.core.tag()
-    );
-    let core_version = &pair.core.version;
-    let version = &p.version;
-    let mut body = if core {
-        format!(
-            "**mcbtodo 命令行工具**　需要图形界面或 Android 应用，请前往 [mcbtodo Desktop {}]({desk}/releases/tag/{})。",
-            pair.desktop.version,
-            pair.desktop.tag()
-        )
-    } else {
-        format!(
-            "**mcbtodo Desktop**　Windows 和 Android 自带核心。Linux 请同时安装下表中同一架构的核心 {core_version} 和桌面包。"
-        )
-    };
-    if let Some(hashes) = files {
-        let variant = if core { "cli" } else { "desktop" };
-        write!(
-            body,
-            "\n\n**[Windows 安装包 · x64 / ARM64]({link}/mcbtodo-{variant}-windows.msixbundle)**"
-        )
-        .unwrap();
-        if !core {
-            write!(
-                body,
-                "　·　**[Android APK]({link}/mcbtodo-android-{version}.apk)**"
-            )
-            .unwrap();
-        }
-        write!(body,"\n\nWindows 使用自签名 MSIX。首次安装前，请按[安装说明]({desk}/blob/main/distro/windows/README.md)核对[公钥证书]({link}/mcbtodo-windows-msix.cer)，仅在确认来源可信后导入“受信任人”。").unwrap();
-        if !core {
-            write!(body,"Android 请[直接覆盖安装]({desk}/blob/{tag}/android/README.md#保留旧工作区)，卸载会删除本机工作区。").unwrap();
-        }
-        debug_assert!(hashes.contains_key("mcbtodo-windows-msix.cer"));
-    } else {
-        body.push_str("\n\nWindows 和 Android 安装包正在准备中。");
-    }
-    body.push_str("\n\n| Linux | x86_64 | ARM64 |\n| --- | --- | --- |");
-    for (os, fmt) in [
-        ("Ubuntu / Debian", "DEB"),
-        ("Fedora / RHEL", "RPM"),
-        ("其他 Linux", "tar.gz"),
-    ] {
-        write!(body, "\n| {os} |").unwrap();
-        for arch in ARCHES {
-            let filename = |app: &str, ver: &str| match fmt {
-                "DEB" => format!(
-                    "{app}_{ver}-1_{}.deb",
-                    if arch == "x86_64" { "amd64" } else { "arm64" }
-                ),
-                "RPM" => format!("{app}-{ver}-1.{arch}.rpm"),
-                _ => format!("{app}-linux-{arch}.tar.gz"),
-            };
-            let path = filename(name, version);
-            if core {
-                write!(body, " [下载 {fmt}]({link}/{path}) |").unwrap();
-            } else {
-                let required = filename("mcbtodo", core_version);
-                write!(body, " [核心]({cli}/{required}) · [桌面]({link}/{path}) |").unwrap();
+fn downloads(p: &Product) -> String {
+    format!(
+        "https://github.com/{}/releases/download/{}",
+        p.repo,
+        p.tag()
+    )
+}
+
+fn linux_rows(body: &mut String, pair: &Pair, core: bool) {
+    let cli = downloads(&pair.core);
+    let desk = downloads(&pair.desktop);
+    for arch in ARCHES {
+        let cpu = if arch == "x86_64" { "x64" } else { "ARM64" };
+        let packages = checks::linux_packages(&pair.core, arch);
+        if core {
+            let links = packages.map(|(fmt, name)| format!("[{fmt}]({cli}/{name})"));
+            writeln!(body, "| Linux {cpu} | {} |", links.join(" · ")).unwrap();
+        } else {
+            for ((fmt, first), (_, second)) in packages
+                .into_iter()
+                .zip(checks::linux_packages(&pair.desktop, arch))
+            {
+                writeln!(
+                    body,
+                    "| Linux {cpu} · {fmt} | [核心]({cli}/{first}) · [桌面]({desk}/{second}) |"
+                )
+                .unwrap();
             }
         }
     }
-    if core {
-        write!(body,"\n\nArch Linux 可安装 `mcbtodo-bin`。开发者可使用 [Rust SDK {}](https://crates.io/crates/mcbtodo-client/{})。",pair.sdk,pair.sdk).unwrap();
+}
+
+pub(in crate::ship) fn notes(p: &Product, pair: &Pair, complete: bool) -> String {
+    let core = p.repo == CORE;
+    let name = p.repo.split_once('/').unwrap().1;
+    let link = downloads(p);
+    let desk = format!("https://github.com/{}", pair.desktop.repo);
+    let tag = pair.desktop.tag();
+    let docs = format!("{desk}/blob/{tag}");
+    let mut body = if core {
+        format!(
+            "mcbtodo 命令行版，配套 Desktop {} 和 Rust SDK {}。",
+            pair.desktop.version, pair.sdk
+        )
     } else {
-        write!(body,"\n\nArch Linux 可安装 `mcbtodo-desktop-bin`。升级前先备份工作区，退出旧程序。[安装和升级]({desk}/blob/main/docs/install.md)").unwrap();
+        format!(
+            "Windows 和 Android 已内置核心 {}。Linux 请安装同一行的两个包。",
+            pair.core.version
+        )
+    };
+    body.push_str("\n\n| 平台 | 下载 |\n| --- | --- |\n");
+    if complete {
+        let (label, variant) = if core {
+            writeln!(
+                body,
+                "| 图形界面 | [桌面和 Android]({desk}/releases/tag/{tag}) |"
+            )
+            .unwrap();
+            ("Windows CLI", "cli")
+        } else {
+            writeln!(
+                body,
+                "| Android 8.0+ | [APK]({link}/mcbtodo-android-{}.apk) |",
+                p.version
+            )
+            .unwrap();
+            ("Windows x64 / ARM64", "desktop")
+        };
+        writeln!(body, "| {label} | [MSIX]({link}/mcbtodo-{variant}-windows.msixbundle) · [证书]({link}/mcbtodo-windows-msix.cer) |").unwrap();
+        writeln!(
+            body,
+            "| Arch Linux | [AUR](https://aur.archlinux.org/packages/{name}-bin) |"
+        )
+        .unwrap();
     }
-    if let Some(hashes) = files {
-        write!(body,"\n\n<details>\n<summary>SHA-256 校验清单</summary>\n\n[下载清单和构建来源 · JSON]({link}/{NAME})\n\n```text\n").unwrap();
-        for (name, h) in hashes {
-            writeln!(body, "{h}  {name}").unwrap();
-        }
-        body.push_str("```\n\n</details>");
+    linux_rows(&mut body, pair, core);
+    if core {
+        writeln!(
+            body,
+            "| Rust SDK | [{0}](https://crates.io/crates/mcbtodo-client/{0}) · IPC {1} |",
+            pair.sdk,
+            mcbtodo_client::WORKSPACE_IPC
+        )
+        .unwrap();
     }
+    if !complete {
+        body.push_str("\n其余平台的安装包正在准备中。");
+        return body;
+    }
+
+    let guide = if core {
+        body.push_str("\nWindows 桌面版已含核心。单装命令行版，请先");
+        format!(
+            "[备份与升级](https://github.com/{CORE}/blob/{}/docs/release-{}.md#升级和回退)",
+            p.tag(),
+            p.version
+        )
+    } else {
+        write!(
+            body,
+            "\nAndroid 请[覆盖升级]({docs}/android/README.md#保留旧工作区)，卸载会删除本机工作区。Windows 请先"
+        )
+        .unwrap();
+        format!("[安装与升级]({docs}/docs/install.md)")
+    };
+    write!(body, "[核对自签名证书]({docs}/distro/windows/README.md#先核对签名)，确认可信后再导入。\n\n{guide} · [SHA-256 校验清单]({link}/{NAME})").unwrap();
     body
 }
 
+// The table links to the manifest. On resume compare the actual published
+// digests with that manifest even before re-downloading the larger packages.
 pub(in crate::ship) fn matches_notes(p: &Product, pair: &Pair, r: &Value) -> Result<bool> {
+    if r["body"] != notes(p, pair, true) {
+        return Ok(false);
+    }
     let all = assets::index(r)?;
+    let Some(index) = all.get(NAME) else {
+        return Ok(false);
+    };
     let layout = Layout::new(p, &pair.sdk, all.keys().any(|n| n.ends_with(".msi")));
     layout.check_names(&all.keys().cloned().collect())?;
-    let mut table = checks::Table::new();
-    for n in layout.downloads {
-        let hash = field(all[&n], "digest")?
-            .strip_prefix("sha256:")
-            .context("invalid asset hash")?;
-        table.insert(n, hash.to_owned());
+    let expected = field(index, "digest")?
+        .strip_prefix("sha256:")
+        .context("missing SHA-256")?;
+    let size = index["size"].as_u64().context("missing manifest size")?;
+    ensure!(size <= MAX_INDEX_BYTES, "oversized release index");
+    let mut path = p.dist.join(NAME);
+    let temp;
+    if !path.try_exists()? {
+        temp = tempfile::tempdir_in(pair.tmp.path())?;
+        path = temp.path().join(NAME);
+        download_api(
+            &format!("repos/{}/releases/assets/{}", p.repo, id(index)?),
+            &path,
+            expected,
+        )?;
     }
-    Ok(r["body"] == notes(p, pair, Some(&table)))
+    ensure!(
+        path.symlink_metadata()?.is_file()
+            && path.metadata()?.len() == size
+            && digest(&path)? == expected,
+        "release index changed"
+    );
+    let catalog: Catalog = serde_json::from_slice(&fs::read(path)?)?;
+    Ok(catalog.repository == p.repo
+        && catalog.tag == p.tag()
+        && catalog.commit == p.sha
+        && catalog.records.keys().eq(layout.records.iter())
+        && catalog.sha256.keys().eq(layout.downloads.iter())
+        && catalog
+            .sha256
+            .iter()
+            .all(|(n, h)| all[n]["digest"] == format!("sha256:{h}")))
 }

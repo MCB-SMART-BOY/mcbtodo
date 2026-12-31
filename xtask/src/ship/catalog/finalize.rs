@@ -32,8 +32,7 @@ impl<'a> Page<'a> {
             )?;
             super::super::windows::check_payload(p, arch, &record)?;
         }
-        let catalog = Catalog::build(p, &layout, &p.dist)?;
-        let body = notes(p, pair, Some(&catalog.sha256));
+        let body = notes(p, pair, true);
         Ok(Self {
             product: p,
             layout,
