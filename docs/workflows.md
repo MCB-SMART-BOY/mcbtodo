@@ -4,7 +4,7 @@
 
 ## 在源码目录验证和模拟
 
-在 Linux 的完整核心仓库根目录操作，需要 Bash、最新 Rust stable、本机链接器及能静态链接的 C 运行时。先按[安装说明](../distro/README.md#按平台安装)把 Linux 核心 0.12.5 加入 PATH。如果只有源码，可直接按[三种输入演练](../examples/workflow/README.md)用 Cargo 运行，无需配置服务。
+在 Linux 的完整核心仓库根目录操作，需要 Bash、最新 Rust stable、本机链接器及能静态链接的 C 运行时。先按[安装说明](../distro/README.md#按平台安装)把 Linux 核心 0.12.6 加入 PATH。如果只有源码，可直接按[三种输入演练](../examples/workflow/README.md)用 Cargo 运行，无需配置服务。
 
 在当前 Bash **逐段**执行。先检查程序路径和版本，再生成示例。生成器会覆盖输出目录中同名的图、脚本和检查程序，改过 `project_id` 或其他内容时先另存。下例每次都用 `--out-dir` 指定新空目录，已改过的图请按下面的接续方法直接验证。
 

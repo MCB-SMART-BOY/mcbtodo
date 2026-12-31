@@ -3,7 +3,7 @@
 This file records third-party material used by the workspace where attribution
 or license handling needs to be visible outside Cargo metadata. The project's
 own code and documentation remain under Apache-2.0 as stated in the root
-[`LICENSE`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/LICENSE).
+[`LICENSE`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.6/LICENSE).
 
 ## Oh My Pi RPC adapter
 
@@ -106,7 +106,7 @@ The Meros and libmeros repositories both include `LICENSE-APACHE` and
 review date. The Linux binary archive carries the Apache-2.0 text at
 `usr/share/licenses/mcbtodo/LICENSE`.
 Review the exact Meros revision and any updated notices when preparing a
-release. See [Meros release inputs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/docs/licensing.md#meros-release-inputs).
+release. See [Meros release inputs](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.6/docs/licensing.md#meros-release-inputs).
 
 ## Windows workspace access
 
@@ -222,7 +222,7 @@ SOFTWARE.
 
 The workspace client and daemon use [rustls](https://github.com/rustls/rustls)
 0.23.49 with the AWS-LC provider. The registry packages and versions below
-come from [Cargo.lock](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/Cargo.lock). The [Apache-2.0 text](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/LICENSE)
+come from [Cargo.lock](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.6/Cargo.lock). The [Apache-2.0 text](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.6/LICENSE)
 accompanies the distribution. We select Apache-2.0 wherever the following
 packages offer that choice and retain the additional notices below.
 

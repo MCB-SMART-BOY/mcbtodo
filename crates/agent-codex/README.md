@@ -12,10 +12,10 @@ Linux 工作流节点使用单次调用。`run_turn` 通过标准输入输出与
 
 调用方负责选择程序、准备隔离的 `/scratch` 与 `/scratch/.codex`、提供非阻塞流，并在取消或超时时终止和回收进程。下例验证能力不匹配时甚至不会启动程序。
 
-在 Linux 完整检出的 [mcbtodo v0.12.5](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.5) 仓库根目录验证，应看到此用例通过。
+在 Linux 完整检出的 [mcbtodo v0.12.6](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.6) 仓库根目录验证，应看到此用例通过。
 
 ```sh
 cargo +stable test --locked -p mcbtodo-agent-codex --lib capability_mismatch_is_rejected_before_launch
 ```
 
-[工作流的 Codex 适配](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/docs/agent-adapter.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.5/crates/agent-codex/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.17.1)
+[工作流的 Codex 适配](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.6/docs/agent-adapter.md) · [本包源代码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.12.6/crates/agent-codex/src) · [应用开发用 Rust SDK](https://crates.io/crates/mcbtodo-client/0.17.2)

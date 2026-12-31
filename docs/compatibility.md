@@ -6,11 +6,11 @@
 
 | 你在哪儿工作 | 需要的程序 | 启动和核对 |
 | --- | --- | --- |
-| Linux 终端 | [核心 0.12.5](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.5) | 同一个 `mcbtodo` 提供命令行、TUI、MCP 和服务。单进程先试[影展](first-project.md)，跨进程时再启动 `serve` |
-| Linux 桌面 | 核心 0.12.5 和 [Desktop 0.17.1](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) | 核实[服务实际路径](../deploy/systemd/README.md)，更新服务后重启。远端客户端还要核对 [TLS 和具名会话](scope-authorization.md#同机跨账号与跨设备) |
-| Windows | 同架构的核心 0.12.5 和 Desktop 0.17.1 | [Desktop MSIX](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/distro/windows/README.md) 自带核心。使用终端时另装 CLI。工作区放在应用目录外的本机 NTFS 卷上。桌面启动私有子进程 |
-| Android | [Android 0.17.1 正式签名 APK](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.17.1) | 已包含核心，数据保存在手机。GPUI 0.12.0、0.13.0、0.14.0 和 0.15.0 先导出、核验备份再[同签名覆盖](release-0.12.5.md#android)。旧原生版与预览版先[核对应用 ID](../apps/android/README.md) |
-| 自己编写客户端 | [mcbtodo-client 0.17.1](https://crates.io/crates/mcbtodo-client/0.17.1) 和核心 0.12.5 | 重新编译。先做[只读连接](client-sdk.md)，再试写入和丢回执后的恢复 |
+| Linux 终端 | [核心 0.12.6](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.6) | 同一个 `mcbtodo` 提供命令行、TUI、MCP 和服务。单进程先试[影展](first-project.md)，跨进程时再启动 `serve` |
+| Linux 桌面 | 核心 0.12.6 和 [Desktop 0.17.2](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) | 核实[服务实际路径](../deploy/systemd/README.md)，更新服务后重启。远端客户端还要核对 [TLS 和具名会话](scope-authorization.md#同机跨账号与跨设备) |
+| Windows | 同架构的核心 0.12.6 和 Desktop 0.17.2 | [Desktop MSIX](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/distro/windows/README.md) 自带核心。使用终端时另装 CLI。工作区放在应用目录外的本机 NTFS 卷上。桌面启动私有子进程 |
+| Android | [Android 0.17.2 正式签名 APK](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.17.2) | 已包含核心，数据保存在手机。GPUI 0.12.0、0.13.0、0.14.0 和 0.15.0 先导出、核验备份再[同签名覆盖](release-0.12.6.md#android)。旧原生版与预览版先[核对应用 ID](../apps/android/README.md) |
+| 自己编写客户端 | [mcbtodo-client 0.17.2](https://crates.io/crates/mcbtodo-client/0.17.2) 和核心 0.12.6 | 重新编译。先做[只读连接](client-sdk.md)，再试写入和丢回执后的恢复 |
 | 可选邮件来源 | [mcbmail 0.2.0](https://github.com/MCB-SMART-BOY/mcbmail/releases/tag/v0.2.0) | Linux 上由[资料服务](vault-sources.md)单独授权。资料协议与工作区 IPC 分开检查 |
 
 官方桌面发行只覆盖 Linux 和 Windows 的 x86_64、aarch64。Android 单独配套。Mac 用户请继续按原标签核对[核心 0.12.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.0) 与 [Desktop 0.13.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.13.0) 的同架构文件，新版不再提供 Mac 安装包。
@@ -32,13 +32,13 @@ mcbtodo-desktop --build-info
 
 | 现有数据 | 应采取的操作 |
 | --- | --- |
-| 核心 0.12.0 至 0.12.4 的正常 SQLite 工作区 | 沿用原目录，无需转换。切换前核对程序版本和原会话中的未决请求 |
+| 核心 0.12.0 至 0.12.5 的正常 SQLite 工作区 | 沿用原目录，无需转换。切换前核对程序版本和原会话中的未决请求 |
 | 核心 0.11.0 的正常 SQLite 工作区 | 沿用同一目录，保留原根、世代和提交记录。无需 `upgrade`。旧计划证明已失效，重新审阅选中行和阻断项 |
 | 更早的 SQLite 库或预览格式 | 对照[可识别格式](release-0.12.md#可转换的-sqlite-工作区)，仅对支持的来源执行[离线转换到空的新目录](migration.md#升级旧-sqlite-工作区)。未知格式停止，不改清单 |
 | 当前 SQLite 库的快照 | [恢复到新目录](migration.md#单根-sqlite-换机演练)会保留根身份，开启新世代。重新授权、签发会话，只让一份副本接纳后续写入 |
 | 原始工作文件是 Markdown | 先看[独立文件库](daily-loop.md)和[该模式的备份](migration.md#默认-markdown-工作区)。SQLite 工作说明里的 Markdown 正文不改变库的类型 |
 
-若升级后已经产生新写入，保全两边再对照，不要拿旧副本覆盖现状。[回退步骤](release-0.12.5.md#升级和回退) · [结果未明怎么处理](error-contract.md)
+若升级后已经产生新写入，保全两边再对照，不要拿旧副本覆盖现状。[回退步骤](release-0.12.6.md#升级和回退) · [结果未明怎么处理](error-contract.md)
 
 ## 历史组合
 
@@ -46,6 +46,7 @@ mcbtodo-desktop --build-info
 
 | 核心 | SDK | Desktop | 工作区 IPC |
 | --- | --- | --- | --- |
+| [0.12.5](release-0.12.5.md) | 0.17.1 | 0.17.1 | 13 |
 | [0.12.4](release-0.12.4.md) | 0.17.0 | 0.17.0 | 13 |
 | [0.12.3](release-0.12.3.md) | 0.16.0 | 0.16.0 | 13 |
 | [0.12.2](release-0.12.2.md) | 0.15.0 | 0.15.0 | 13 |
@@ -55,4 +56,4 @@ mcbtodo-desktop --build-info
 | [0.10.1](release-0.10.1.md) | 0.11.1 | 0.11.1 至 0.11.4 | 9 |
 | [0.9.1](release-0.9.1.md) | 0.10.1 | 0.10.1 | 5 |
 
-[本次变化](release-0.12.5.md) · [手册目录](README.md)
+[本次变化](release-0.12.6.md) · [手册目录](README.md)

@@ -15,18 +15,18 @@
 grep -E '^[[:space:]]*(pkgver|pkgrel|provides|conflicts) =' distro/aur/.SRCINFO distro/aur-bin/.SRCINFO
 ```
 
-核对 0.12.5-1 时，两份配方都应有 `pkgver = 0.12.5`、`pkgrel = 1`，并提供下面的完整 IPC 能力。若版本或协议有差异，请先核对配方出处，别靠改版本号强行配对。发行用的构建源码包没有这两份 `.SRCINFO`，不能在解包目录做配方维护。
+核对 0.12.6-1 时，两份配方都应有 `pkgver = 0.12.6`、`pkgrel = 1`，并提供下面的完整 IPC 能力。若版本或协议有差异，请先核对配方出处，别靠改版本号强行配对。发行用的构建源码包没有这两份 `.SRCINFO`，不能在解包目录做配方维护。
 
-**核对配方版本。** [核心 0.12.5](../../docs/release-0.12.5.md) 对应 `mcbtodo-workspace-ipc-13-segments-v2.plan-set-v2.vault-v1.errors-v1`。安装前请核对实际配方的 `.SRCINFO` 中的 `pkgver` 和 `provides`。
+**核对配方版本。** [核心 0.12.6](../../docs/release-0.12.6.md) 对应 `mcbtodo-workspace-ipc-13-segments-v2.plan-set-v2.vault-v1.errors-v1`。安装前请核对实际配方的 `.SRCINFO` 中的 `pkgver` 和 `provides`。
 
-`v0.12.5` 标签里的 `distro/aur` 与 `distro/aur-bin` 各有两类文件。
+`v0.12.6` 标签里的 `distro/aur` 与 `distro/aur-bin` 各有两类文件。
 
-- `PKGBUILD` 与 `.SRCINFO` 仍固定上一版核心 0.12.4 和 IPC 13。两版的协议相同，单看 IPC 无法分辨核心版本。更早的 `v0.12.0` 标签里则是核心 0.11.0 和 IPC 12。
+- `PKGBUILD` 与 `.SRCINFO` 仍固定上一版核心 0.12.5 和 IPC 13。两版的协议相同，单看 IPC 无法分辨核心版本。更早的 `v0.12.0` 标签里则是核心 0.11.0 和 IPC 12。
 - `PKGBUILD.in` 是生成模板。核心发行并校验源码和两种架构的归档后，维护者用 [`cargo xtask aur --pin`](#更新发行配方) 填入版本、完整能力名和 SHA-256，另行更新配方。请勿手改旧包的版本或协议标记。
 
 两个包均安装 `/usr/bin/mcbtodo`、`/usr/lib/systemd/user/mcbtodo-daemon.service`、版本记录和许可文件。用户服务执行 `/usr/bin/mcbtodo serve`。核心可单独安装和升级，不拉取图形栈、字体或任何桌面归档。
 
-图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。Desktop 0.15.0 至 0.17.1 的预编译包依赖 `mcbtodo-bin` 和完整的 IPC 13 能力，请同时选用两份预编译配方。Desktop 0.13.0 和 0.14.0 也要求 IPC 13，0.12.0 要求 IPC 12，Desktop 0.11.1 至 0.11.4 使用 IPC 9。Desktop 0.10.1 要求 IPC 5，使用该版桌面时请保留核心 0.9.1 和原工作区。若包管理器报告契约冲突，请先核对所需版本。
+图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。Desktop 0.15.0 至 0.17.2 的预编译包依赖 `mcbtodo-bin` 和完整的 IPC 13 能力，请同时选用两份预编译配方。Desktop 0.13.0 和 0.14.0 也要求 IPC 13，0.12.0 要求 IPC 12，Desktop 0.11.1 至 0.11.4 使用 IPC 9。Desktop 0.10.1 要求 IPC 5，使用该版桌面时请保留核心 0.9.1 和原工作区。若包管理器报告契约冲突，请先核对所需版本。
 
 <a id="从-ipc-5-升级到-ipc-9"></a>
 
@@ -64,4 +64,4 @@ cargo xtask aur --build
 cargo xtask aur
 ```
 
-版本取自工作区核心包。工具使用对应的 Git 标签重建源码 tar，比对完整内容，并从标签锁文件核对发行二进制所使用的 SDK。两种架构都要通过来源清单、摘要、ELF 和服务单元检查。全部通过后才根据 [源码模板](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/distro/aur/PKGBUILD.in) 与 [预编译模板](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.5/distro/aur-bin/PKGBUILD.in) 更新各自的 `PKGBUILD` 和 `.SRCINFO`。命令只修改本地配方，不向 AUR 发布。
+版本取自工作区核心包。工具使用对应的 Git 标签重建源码 tar，比对完整内容，并从标签锁文件核对发行二进制所使用的 SDK。两种架构都要通过来源清单、摘要、ELF 和服务单元检查。全部通过后才根据 [源码模板](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.6/distro/aur/PKGBUILD.in) 与 [预编译模板](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.12.6/distro/aur-bin/PKGBUILD.in) 更新各自的 `PKGBUILD` 和 `.SRCINFO`。命令只修改本地配方，不向 AUR 发布。

@@ -6,7 +6,7 @@
 
 ## 运行独立示例
 
-**想先看到结果**，在 Linux 上按[两个终端的影展练习](../examples/sdk-daily/README.md)从临时空库开始。使用 [0.12.5 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.5)中的核心程序和 `mcbtodo-client-0.17.1.tar.gz`，也可以使用源码中的 `examples/sdk-daily`。练习包含一次取消、一次确认和一次撤回。
+**想先看到结果**，在 Linux 上按[两个终端的影展练习](../examples/sdk-daily/README.md)从临时空库开始。使用 [0.12.6 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.12.6)中的核心程序和 `mcbtodo-client-0.17.2.tar.gz`，也可以使用源码中的 `examples/sdk-daily`。练习包含一次取消、一次确认和一次撤回。
 
 | 演练进度 | `sdk-daily` 看到的看板 | 从服务核对 |
 |---|---|---|
@@ -22,10 +22,10 @@
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.17.1"
+mcbtodo-client = "=0.17.2"
 ```
 
-SDK 0.17.1、Desktop 0.17.1 配套核心 0.12.5。先比对 `mcbtodo --build-info` 与 SDK 的 `WORKSPACE_IPC`、`WORKSPACE_CONTRACT`，应为 `13` 与 `segments-v2.plan-set-v2.vault-v1.errors-v1`。`SDK_VERSION` 标识实际链接的包版本。服务端构建号可供排查，握手还会验证能力、票据、库类型和身份。遇到旧进程先查看[配套关系](compatibility.md#当前组合)，不要直接转换数据库。
+SDK 0.17.2、Desktop 0.17.2 配套核心 0.12.6。先比对 `mcbtodo --build-info` 与 SDK 的 `WORKSPACE_IPC`、`WORKSPACE_CONTRACT`，应为 `13` 与 `segments-v2.plan-set-v2.vault-v1.errors-v1`。`SDK_VERSION` 标识实际链接的包版本。服务端构建号可供排查，握手还会验证能力、票据、库类型和身份。遇到旧进程先查看[配套关系](compatibility.md#当前组合)，不要直接转换数据库。
 
 ### 创建会话
 
@@ -213,7 +213,7 @@ Codex 的 `interrupt_confirmed` 要求对应的 `turn/interrupt` 应答与 `turn
 
 ## 会话接续
 
-SDK 0.17.1 提供以下接口。使用注册表包时锁定 `mcbtodo-client = "=0.17.1"`，使用便携 SDK 时选择核心 0.12.5 随附的归档。两者的[清单](../crates/client/Cargo.toml)都在 `[package.metadata.mcbtodo]` 下声明 `conversation-api = 1`。已有应用从 0.15.0 升级后须重新编译，原有 `ask_checked` 可继续使用。
+SDK 0.17.2 提供以下接口。使用注册表包时锁定 `mcbtodo-client = "=0.17.2"`，使用便携 SDK 时选择核心 0.12.6 随附的归档。两者的[清单](../crates/client/Cargo.toml)都在 `[package.metadata.mcbtodo]` 下声明 `conversation-api = 1`。已有应用从 0.15.0 升级后须重新编译，原有 `ask_checked` 可继续使用。
 
 ### 保留原讨论，另试一版字幕
 
@@ -315,7 +315,7 @@ Linux 启用 `native-agent`，使用 `Desk::calendar` 另加 `host`。原有[本
 
 ### 从源码验证
 
-如果在相邻应用中联调，按[本地开发布局](../CONTRIBUTING.md#在本地运行)改用 `mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.17.1" }`。正式应用使用发布版本及对应注册表锁。跨仓检查见[依赖维护](dependency-maintenance.md#desktop-gui-dependencies)。
+如果在相邻应用中联调，按[本地开发布局](../CONTRIBUTING.md#在本地运行)改用 `mcbtodo-client = { path = "../mcbtodo/crates/client", version = "=0.17.2" }`。正式应用使用发布版本及对应注册表锁。跨仓检查见[依赖维护](dependency-maintenance.md#desktop-gui-dependencies)。
 
 在 mcbtodo 仓库根目录使用 stable Rust。先检查文档示例与默认依赖，再运行 Linux 真实服务演练。
 

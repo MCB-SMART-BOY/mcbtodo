@@ -5,8 +5,8 @@
 ## 从 GitHub Actions 操作
 
 1. 在核心仓库的 `main` 和配套桌面检出中准备新版本。更新核心工作区、单独定版的 crate、SDK 与投影样例。桌面 `Cargo.toml` 必须精确指定这版 SDK。同步 Android 版本、递增的版本码、签名身份检查及第三方通知。检查[发行准备](../.agents/workflows/release.md)，提前评审所有第三方依赖变化。
-   桌面通常使用 `main`。若新 SDK 尚未上架，把版本、Android 和文档的改动合成桌面 `main` 上的一个提交，推到 `release/v0.17.1` 这样的分支。保留上次真实的注册表摘要和核心样例。工具会在操作前核对分支尖端、唯一父提交和主线。SDK 发布后，桌面候选与自动生成的锁、样例一起快进主线，再执行完整 CI。
-2. 选择 `publish`。两边都从 `main` 发布时，其他输入可留空。使用上述候选分支时勾选 `staged_desktop` 并填 `desktop_version`，如 `0.17.1`。版本框只核对版本，省略 `v`。首次发布留空 `confirm` 和 `coordinator`。
+   桌面通常使用 `main`。若新 SDK 尚未上架，把版本、Android 和文档的改动合成桌面 `main` 上的一个提交，推到 `release/v0.17.2` 这样的分支。保留上次真实的注册表摘要和核心样例。工具会在操作前核对分支尖端、唯一父提交和主线。SDK 发布后，桌面候选与自动生成的锁、样例一起快进主线，再执行完整 CI。
+2. 选择 `publish`。两边都从 `main` 发布时，其他输入可留空。使用上述候选分支时勾选 `staged_desktop` 并填 `desktop_version`，如 `0.17.2`。版本框只核对版本，省略 `v`。首次发布留空 `confirm` 和 `coordinator`。
 3. 等 `inspect` 完成，在本次运行的摘要核对核心和桌面提交链接、版本、包顺序与四个标签。确认后选择 **Review deployments**，批准 `release`。发布任务按计划锁定的提交号检出，重新核对远端。只有锁文件和核心样例等指定的配套变化可以由工具生成。计划缺失、冲突或已有同名标签时，普通新发布会在申请审批前停止。
 4. 在运行摘要查看各平台任务与公开回执。`ship-plan-运行号-尝试次数` 保存本次新发布的计划，`ship-运行号-尝试次数` 中的 `receipt.jsonl` 保存发布回执。只有最终 `complete` 回执和成功的发布作业共同表示完成。
 
@@ -60,7 +60,7 @@
 
 ```sh
 cargo xtask ship plan
-cargo xtask ship audit --core-version 0.12.5 --desktop-version 0.17.1
+cargo xtask ship audit --core-version 0.12.6 --desktop-version 0.17.2
 ```
 
 正式执行使用 `cargo xtask ship publish --confirm "$CONFIRM"`。本机把 `RELEASE_TOKEN` 映射到 `GH_TOKEN`，其余变量同表。`--report` 可指定两仓以外尚不存在的 JSON Lines 文件，父目录须存在。计划和发布要求干净检出。工具在临时副本中生成配套提交，完成后本机检出可能落后于远端。

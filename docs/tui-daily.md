@@ -12,7 +12,7 @@
 
 ## 在影展中核对字幕
 
-下面用 Linux 的 Bash 和能显示中文的交互终端。按[当前组合](compatibility.md#当前组合)安装核心，运行 `mcbtodo --version`，应看到 `mcbtodo 0.12.5`。下载 Linux 压缩包的读者可在解压目录先运行 `export PATH="$PWD/usr/bin:$PATH"`。演练无需桌面、Agent 或模型账号。
+下面用 Linux 的 Bash 和能显示中文的交互终端。按[当前组合](compatibility.md#当前组合)安装核心，运行 `mcbtodo --version`，应看到 `mcbtodo 0.12.6`。下载 Linux 压缩包的读者可在解压目录先运行 `export PATH="$PWD/usr/bin:$PATH"`。演练无需桌面、Agent 或模型账号。
 
 ### 沿用已有影展练习
 
