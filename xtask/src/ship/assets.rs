@@ -37,16 +37,27 @@ pub(super) fn read(p: &Product, release: u64, tag: &str) -> Result<Value> {
     Ok(r)
 }
 
+// The annotated tag already exists. Supplying its old SHA as target_commitish
+// needlessly invokes GitHub's workflow-file check after a coordinator repair.
+fn draft_payload(tag: &str, title: &str, notes: &str) -> Value {
+    json!({
+        "tag_name": tag,
+        "name": title,
+        "body": notes,
+        "draft": true,
+        "prerelease": false
+    })
+}
+
 pub(super) fn create(p: &Product, tag: &str, title: &str, notes: &str) -> Result<Value> {
     actions::require_tag(p, tag)?;
     let created = write_api(
         "POST",
         &format!("repos/{}/releases", p.repo),
-        &json!({
-            "tag_name":tag, "target_commitish":p.sha, "name":title, "body":notes,"draft":true,"prerelease":false
-        }),
+        &draft_payload(tag, title, notes),
     )?;
     let r = read(p, id(&created)?, tag)?;
+    actions::require_tag(p, tag)?;
     ensure!(
         r["draft"] == true && r["name"] == title && r["body"] == notes,
         "unexpected draft"
@@ -302,6 +313,19 @@ pub(super) fn release(pair: &Pair, p: &Product) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drafts_reference_existing_tags_without_requesting_a_new_target() {
+        for tag in ["v0.12.5", "android-v0.17.1"] {
+            let request = draft_payload(tag, "title", "notes");
+            assert_eq!(request["tag_name"], tag);
+            assert_eq!(request["name"], "title");
+            assert_eq!(request["body"], "notes");
+            assert_eq!(request["draft"], true);
+            assert_eq!(request["prerelease"], false);
+            assert!(request.get("target_commitish").is_none());
+        }
+    }
 
     #[test]
     fn partial_upload_reuses_identical_bytes_and_rejects_conflicts() -> Result<()> {
