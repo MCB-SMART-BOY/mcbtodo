@@ -155,13 +155,32 @@ fn download_accept(path: &str) -> Result<&'static str> {
     }
 }
 
+// A transport failure can include a signed redirect URL for a private
+// artifact or draft APK. Only report a numeric HTTP status from gh.
+fn download_status(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    text.split("HTTP ")
+        .skip(1)
+        .filter_map(|s| s.get(..3))
+        .find(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        .map(|s| format!(", HTTP {s}"))
+        .unwrap_or_default()
+}
+
 pub(super) fn download_api(path: &str, dest: &Path, expected: &str) -> Result<()> {
     ensure!(checked_hex(expected, 64), "bad GitHub digest");
     let accept = download_accept(path)?;
     lookup(|| {
-        run(github()
+        let response = github()
             .args(["-H", accept, path])
-            .stdout(fs::File::create(dest)?))?;
+            .stdout(fs::File::create(dest)?)
+            .output()?;
+        ensure!(
+            response.status.success(),
+            "GitHub download failed: {path} ({}{})",
+            response.status,
+            download_status(&response.stderr)
+        );
         ensure!(digest(dest)? == expected, "GitHub download changed: {path}");
         Ok(())
     })
@@ -246,6 +265,17 @@ pub(super) fn download(url: &str, file: &Path, allow_missing: bool) -> Result<bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redirected_download_errors_do_not_disclose_signed_urls() {
+        let failure = "GET https://example.invalid/archive?sig=sensitive: EOF";
+        assert_eq!(download_status(failure.as_bytes()), "");
+        assert_eq!(
+            download_status(format!("{failure} (HTTP 415)").as_bytes()),
+            ", HTTP 415"
+        );
+        assert_eq!(download_status(b"HTTP secret"), "");
+    }
 
     #[test]
     fn actions_zip_and_release_assets_request_different_representations() -> Result<()> {
